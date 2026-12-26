@@ -530,6 +530,31 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
     cppView->_handleKeyUp(glint_key_press_from_event(event, false));
 }
 
+// ── Files dragged from outside ──────────────────────────────────────────────
+- (BOOL) files:(id<NSDraggingInfo>) info what:(glint_file_drag) what
+{
+  if (!cppView) return NO;
+  std::vector<std::string> paths;
+  NSArray* urls = [[info draggingPasteboard] readObjectsForClasses:@[[NSURL class]]
+                                                           options:@{ NSPasteboardURLReadingFileURLsOnlyKey : @YES }];
+  for (NSURL* url in urls)
+    if (const char* path = [url fileSystemRepresentation]) paths.push_back(path);
+  if (paths.empty()) return NO;
+  const NSPoint pt = [self convertPoint:[info draggingLocation] fromView:nil];
+  return cppView->_handleFiles(what, static_cast<float>(pt.x), static_cast<float>(pt.y), paths);
+}
+- (NSDragOperation) draggingEntered:(id<NSDraggingInfo>) info { return [self draggingUpdated:info]; }
+- (NSDragOperation) draggingUpdated:(id<NSDraggingInfo>) info
+{
+  return [self files:info what:glint_file_drag::over] ? NSDragOperationCopy : NSDragOperationNone;
+}
+- (void) draggingExited:(id<NSDraggingInfo>) info
+{
+  (void) info;
+  if (cppView) cppView->_handleFiles(glint_file_drag::leave, 0.f, 0.f, {});
+}
+- (BOOL) performDragOperation:(id<NSDraggingInfo>) info { return [self files:info what:glint_file_drag::drop]; }
+
 - (void) handleAnimationTimer:(NSTimer*) timer
 {
   (void) timer;
@@ -603,6 +628,8 @@ bool glint_view_mac::open()
   // Fixed-size plugin UI: do NOT autoresize with the host window.
   // resize() is the only correct way to change the view size.
   [view setAutoresizingMask:NSViewNotSizable];
+  if (mOptions.onFiles)
+    [view registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
 
   if (mActiveBackend == glint_backend::Metal)
   {
@@ -882,6 +909,14 @@ bool glint_view_mac::_handleKeyDown(const glint_key_press& kp)
   mDocument->OnKeyDown(kp);
   requestRedraw();
   return !mDocument->mKeyPrevented;
+}
+
+bool glint_view_mac::_handleFiles(glint_file_drag what, float x, float y, const std::vector<std::string>& paths)
+{
+  if (!mDocument || !mOptions.onFiles) return false;
+  const bool taken = mOptions.onFiles(what, x, y, paths);
+  requestRedraw();
+  return taken;
 }
 
 void glint_view_mac::_handleKeyUp(const glint_key_press& kp)

@@ -34,6 +34,8 @@
 
 #include <functional>
 #include <memory>
+#include <string>
+#include <vector>
 
 enum class glint_backend
 {
@@ -46,6 +48,8 @@ enum class glint_backend
   Vulkan
 };
 
+enum class glint_file_drag { over, leave, drop };
+
 struct glint_view_options
 {
   void*         parent = nullptr;
@@ -55,6 +59,9 @@ struct glint_view_options
   glint_backend gpu = glint_backend::Auto;
   std::function<void(glint_document&)> onDocumentCreated;
   SkColor       clearColor = SkColorSetARGB(255, 20, 20, 20);
+  /** Files dragged from outside, at x, y in the view; false refuses them.
+   *  Unset: the view takes no drops. macOS only so far. */
+  std::function<bool(glint_file_drag, float x, float y, const std::vector<std::string>& paths)> onFiles;
 };
 
 class glint_view_base
