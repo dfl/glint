@@ -27,6 +27,8 @@ using sk_mouse_mod = glint_mouse_mod;
 #include "include/gpu/ganesh/GrTypes.h"
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <IOSurface/IOSurface.h>
+#include "include/core/SkSurface.h"
 
 // ---------------------------------------------------------------------------
 // Cursor helpers
@@ -292,7 +294,7 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
   if (cppView)
   {
     // Metal renders directly from the animation timer; drawRect is a no-op.
-    if (cppView->_metalEnabled())
+    if (cppView->_metalEnabled() || cppView->_cpuLayer())
       return;
     CGContextRef ctx = [[NSGraphicsContext currentContext] CGContext];
     cppView->_paint((void*) ctx, (__bridge void*) self);
@@ -639,6 +641,15 @@ bool glint_view_mac::open()
     [view setLayer:(__bridge CAMetalLayer*) mMetalLayer];
     [view setWantsLayer:YES];
   }
+  else
+  {
+    CALayer* layer = [[CALayer alloc] init];
+    layer.opaque = YES;
+    layer.actions = @{ @"contents" : [NSNull null], @"bounds" : [NSNull null], @"position" : [NSNull null] };
+    mCpuLayer = (void*) layer;
+    [view setLayer:layer];
+    [view setWantsLayer:YES];
+  }
 
   if (parent)
     [parent addSubview:view];
@@ -718,6 +729,79 @@ void glint_view_mac::close()
   mRedrawRequested = false;
 
   teardownMetal();
+  _releaseCpuSurfaces();
+  [(CALayer*) mCpuLayer release];
+  mCpuLayer = nullptr;
+}
+
+void glint_view_mac::_releaseCpuSurfaces()
+{
+  for (auto& s : mCpuSurfaces)
+  {
+    if (s) CFRelease(s);
+    s = nullptr;
+  }
+}
+
+void glint_view_mac::_paintCpu()
+{
+  if (!mDocument || !mCpuLayer || mW <= 0 || mH <= 0)
+    return;
+  @autoreleasepool
+  {
+    CALayer* layer = (CALayer*) mCpuLayer;
+    NSWindow* window = [(GlintMacView*) mViewHandle window];
+    const CGFloat scale = window ? std::max<CGFloat>([window backingScaleFactor], 1.0) : 1.0;
+    const int pw = static_cast<int>(std::lround(mW * scale)), ph = static_cast<int>(std::lround(mH * scale));
+    if (pw != mCpuW || ph != mCpuH)
+    {
+      _releaseCpuSurfaces();
+      mCpuW = pw;
+      mCpuH = ph;
+    }
+
+    mRedrawRequested = false;
+    mDocument->devicePixelRatio = static_cast<float>(scale);
+    if (!mCpuPainter.record(pw, ph, static_cast<float>(scale), mOptions.clearColor,
+                            [this](SkCanvas& canvas) { mDocument->DrawToCanvas(canvas); }))
+      return;   // looks the same as what is on screen
+
+    // One the window server isn't reading; made on first need.
+    IOSurfaceRef target = nullptr;
+    int index = 0;
+    for (; index < kCpuSurfaces; ++index)
+    {
+      auto& s = mCpuSurfaces[index];
+      if (!s)
+      {
+        s = (void*) IOSurfaceCreate((CFDictionaryRef) @{
+          (id) kIOSurfaceWidth : @(pw), (id) kIOSurfaceHeight : @(ph),
+          (id) kIOSurfaceBytesPerElement : @4, (id) kIOSurfacePixelFormat : @((uint32_t) (kN32_SkColorType == kRGBA_8888_SkColorType ? 'RGBA' : 'BGRA')) });
+        if (!s) return;
+        IOSurfaceSetValue((IOSurfaceRef) s, kIOSurfaceColorSpace, kCGColorSpaceSRGB);
+        mCpuPainter.invalidate(index);
+      }
+      if (!IOSurfaceIsInUse((IOSurfaceRef) s))
+      {
+        target = (IOSurfaceRef) s;
+        break;
+      }
+    }
+    if (!target)
+    {
+      mRedrawRequested = true;   // all on screen or queued: the next tick tries again
+      return;
+    }
+
+    IOSurfaceLock(target, 0, nullptr);
+    // Skia has its fast blitters for N32 only; others cost about twice as much.
+    const auto info = SkImageInfo::MakeN32Premul(pw, ph);
+    if (auto surface = SkSurfaces::WrapPixels(info, IOSurfaceGetBaseAddress(target), IOSurfaceGetBytesPerRow(target)))
+      mCpuPainter.paint(index, *surface->getCanvas());
+    IOSurfaceUnlock(target, 0, nullptr);
+    layer.contentsScale = scale;
+    layer.contents = (id) target;
+  }
 }
 
 void glint_view_mac::initDocument()
@@ -938,7 +1022,7 @@ void glint_view_mac::_handleAnimationTimer()
     return;
   }
   if (glint_should_schedule_redraw(mDocument.get(), mRedrawRequested))
-    requestRedraw();
+    _paintCpu();
 }
 
 // ---------------------------------------------------------------------------

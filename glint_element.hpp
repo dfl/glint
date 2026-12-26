@@ -49,6 +49,7 @@
 #include "include/core/SkFontMetrics.h"
 #include "include/core/SkFontMgr.h"
 #include "include/core/SkMaskFilter.h"
+#include "render/glint_shadow_cache.hpp"
 #include "include/core/SkRRect.h"
 #ifdef OS_WIN
 #include "include/ports/SkTypeface_win.h"  // SkFontMgr_New_DirectWrite

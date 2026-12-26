@@ -107,9 +107,7 @@
     SkPaint paint;
     paint.setAntiAlias(true);
     paint.setColor(skColor(ApplyOpacity(s.shadowColor, s.opacity)));
-    if (const float sigma = _shadowSigma(s.shadowBlur); sigma > 0.f)
-      paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, sigma));
-    canvas->drawRRect(_makeSkRRect(shadowRect, s), paint);
+    glint_shadow_cache::draw(canvas, _makeSkRRect(shadowRect, s), paint, _shadowSigma(s.shadowBlur));
   }
 
   void _drawInsetShadowSkia(SkCanvas* canvas, const glint_style& s, const glint_rect& rect) const

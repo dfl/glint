@@ -65,3 +65,9 @@ if(TARGET glint::html)
     target_link_libraries(glint_html_test PRIVATE glint::html glint::host_linux)
   endif()
 endif()
+
+# glint_partial_test - partial repaints against full ones.
+if(APPLE AND TARGET glint::html)
+  add_executable(glint_partial_test glint_partial_test.cpp)
+  target_link_libraries(glint_partial_test PRIVATE glint::html glint::host_mac)
+endif()
