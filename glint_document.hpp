@@ -1098,8 +1098,13 @@ public:
   // then calls the virtual OnKeyDown/Up on it.
   // Returns true if the event was consumed and should not bubble further.
 
+  /** The last keydown's default was prevented by a listener: hosts that send
+   *  its text separately leave that out. */
+  bool mKeyPrevented = false;
+
   bool OnKeyDown(const glint_key_press& key)
   {
+    mKeyPrevented = false;
     if (onGlobalKeyDown && onGlobalKeyDown(key)) return true;
 
     // ── Inspector keyboard shortcuts ────────────────────────────────────────
@@ -1166,12 +1171,15 @@ public:
     e.bubbles   = true;
     e.cancelable = true;
     e.key       = key;
+    e.repeat    = key.repeat;
     if (!mFocusedNode)
     {
       _keyTargetWithoutFocus()->dispatchDOMEvent(e);
+      mKeyPrevented = e.defaultPrevented;
       return e.defaultPrevented;
     }
     mFocusedNode->dispatchDOMEvent(e);
+    mKeyPrevented = e.defaultPrevented;
     if (e.defaultPrevented) return true;
     // A listener that destroyed the focused node (nulled by
     // _onComponentDestroyed) has handled the key.

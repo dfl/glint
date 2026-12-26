@@ -160,8 +160,17 @@ glint_key_press glint_key_press_from_event(NSEvent* event, bool includeText)
   kp.ctrl  = (flags & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) != 0;
   kp.alt   = (flags & NSEventModifierFlagOption) != 0;
 
+  kp.repeat = [event type] == NSEventTypeKeyDown && [event isARepeat];
+
   if (!includeText)
+  {
+    // Not the private characters of arrows and function keys, nor controls.
+    NSString* typed = [event characters];
+    const unichar ch = [typed length] ? [typed characterAtIndex:0] : 0;
+    if (ch >= 0x20 && ch != 0x7F && !(ch >= 0xF700 && ch <= 0xF8FF))
+      [typed getCString:kp.key maxLength:sizeof kp.key encoding:NSUTF8StringEncoding];
     return kp;
+  }
 
   NSString* chars = [event characters];
   if ([chars length] == 0)
@@ -470,8 +479,8 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
 
 - (void) keyDown:(NSEvent*) event
 {
-  if (cppView)
-    cppView->_handleKeyDown(glint_key_press_from_event(event, false));
+  if (cppView && !cppView->_handleKeyDown(glint_key_press_from_event(event, false)))
+    return;   // a listener prevented it
   // Route through AppKit so dead-key composition is resolved.
   [self interpretKeyEvents:@[event]];
 }
@@ -494,6 +503,7 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
   const NSUInteger len = std::min<NSUInteger>([utf8data length], 32u);
   std::memcpy(kp.utf8, [utf8data bytes], len);
   kp.utf8[len] = '\0';
+  kp.textOnly = true;
   cppView->_handleKeyDown(kp);
 }
 
@@ -519,6 +529,31 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
   if (cppView)
     cppView->_handleKeyUp(glint_key_press_from_event(event, false));
 }
+
+// ── Files dragged from outside ──────────────────────────────────────────────
+- (BOOL) files:(id<NSDraggingInfo>) info what:(glint_file_drag) what
+{
+  if (!cppView) return NO;
+  std::vector<std::string> paths;
+  NSArray* urls = [[info draggingPasteboard] readObjectsForClasses:@[[NSURL class]]
+                                                           options:@{ NSPasteboardURLReadingFileURLsOnlyKey : @YES }];
+  for (NSURL* url in urls)
+    if (const char* path = [url fileSystemRepresentation]) paths.push_back(path);
+  if (paths.empty()) return NO;
+  const NSPoint pt = [self convertPoint:[info draggingLocation] fromView:nil];
+  return cppView->_handleFiles(what, static_cast<float>(pt.x), static_cast<float>(pt.y), paths);
+}
+- (NSDragOperation) draggingEntered:(id<NSDraggingInfo>) info { return [self draggingUpdated:info]; }
+- (NSDragOperation) draggingUpdated:(id<NSDraggingInfo>) info
+{
+  return [self files:info what:glint_file_drag::over] ? NSDragOperationCopy : NSDragOperationNone;
+}
+- (void) draggingExited:(id<NSDraggingInfo>) info
+{
+  (void) info;
+  if (cppView) cppView->_handleFiles(glint_file_drag::leave, 0.f, 0.f, {});
+}
+- (BOOL) performDragOperation:(id<NSDraggingInfo>) info { return [self files:info what:glint_file_drag::drop]; }
 
 - (void) handleAnimationTimer:(NSTimer*) timer
 {
@@ -593,6 +628,8 @@ bool glint_view_mac::open()
   // Fixed-size plugin UI: do NOT autoresize with the host window.
   // resize() is the only correct way to change the view size.
   [view setAutoresizingMask:NSViewNotSizable];
+  if (mOptions.onFiles)
+    [view registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
 
   if (mActiveBackend == glint_backend::Metal)
   {
@@ -866,11 +903,20 @@ void glint_view_mac::_handleGesture(float x, float y, glint_gesture_kind kind,
   requestRedraw();
 }
 
-void glint_view_mac::_handleKeyDown(const glint_key_press& kp)
+bool glint_view_mac::_handleKeyDown(const glint_key_press& kp)
 {
-  if (!mDocument) return;
+  if (!mDocument) return false;
   mDocument->OnKeyDown(kp);
   requestRedraw();
+  return !mDocument->mKeyPrevented;
+}
+
+bool glint_view_mac::_handleFiles(glint_file_drag what, float x, float y, const std::vector<std::string>& paths)
+{
+  if (!mDocument || !mOptions.onFiles) return false;
+  const bool taken = mOptions.onFiles(what, x, y, paths);
+  requestRedraw();
+  return taken;
 }
 
 void glint_view_mac::_handleKeyUp(const glint_key_press& kp)
