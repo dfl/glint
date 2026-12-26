@@ -155,7 +155,7 @@ std::string resolveUrl(const std::string& base, const std::string& ref)
 bool isInlineLevelTag(const std::string& t)
 {
   static const char* kTags[] = {
-    "a", "abbr", "b", "bdi", "bdo", "big", "br", "button", "cite", "code", "data", "del",
+    "a", "abbr", "b", "bdi", "bdo", "big", "br", "button", "canvas", "cite", "code", "data", "del",
     "dfn", "em", "font", "i", "img", "input", "ins", "kbd", "label", "mark", "meter",
     "output", "progress", "q", "s", "samp", "select", "small", "span", "strong", "sub",
     "sup", "svg", "textarea", "time", "tt", "u", "var" };
@@ -432,7 +432,7 @@ struct Translator
     }
 
     // Presentational width/height (img, table cells...): below inline style.
-    if (tag == "img" || tag == "td" || tag == "th" || tag == "table" || tag == "canvas" || tag == "video")
+    if (tag == "img" || tag == "td" || tag == "th" || tag == "table" || tag == "video")
     {
       std::string w, h;
       auto dim = [](const std::string& s) { return s.find('%') != std::string::npos ? s : s + "px"; };
@@ -441,6 +441,7 @@ struct Translator
     }
     if (hasInlineStyle)
     {
+      node->setAttribute("style", inlineStyle);   // scripts can read it back
       // url()s in a style attribute are relative to the page.
       for (const auto& d : GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(inlineStyle, baseUrl)))
         glint_document::setInlineStyle(node, d.property, d.value);
@@ -464,6 +465,7 @@ struct Translator
       if (getAttr(el, "src", src)) img->src = resolveUrl(baseUrl, src);
       return true;
     }
+    if (tag == "canvas") return true;   // its content is a fallback; glint::js reads width and height
     if (tag == "input")
     {
       auto* in = static_cast<glint_input*>(node);
@@ -614,6 +616,7 @@ struct Translator
     if (tag == "progress") return new glint_progress();
     if (tag == "meter")    return new glint_meter();
     if (tag == "input" || tag == "img" || tag == "button" || tag == "select" || tag == "form" ||
+        tag == "canvas" ||   // registered by glint::js
         tag.find('-') != std::string::npos)   // custom elements: registerElement("my-tag", ...)
     {
       glint_element* n = glint_element::createElement(tag);

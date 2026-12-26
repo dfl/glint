@@ -595,6 +595,36 @@ if(GLINT_WITH_HTML)
   target_link_libraries(glint_html PUBLIC glint::core PRIVATE lexbor_static)
 endif()
 
+# JavaScript (glint_js/): QuickJS with a DOM-like API. Opt-in: link glint::js.
+option(GLINT_WITH_JS "Build glint::js (scripting backed by the vendored QuickJS)" OFF)
+
+if(GLINT_WITH_JS)
+  if(NOT GLINT_WITH_HTML)
+    message(FATAL_ERROR "GLINT_WITH_JS needs GLINT_WITH_HTML.")
+  endif()
+  set(_GLINT_QUICKJS_DIR "${CMAKE_CURRENT_LIST_DIR}/third_party/quickjs")
+  if(NOT EXISTS "${_GLINT_QUICKJS_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "third_party/quickjs is missing. Run: git submodule update --init")
+  endif()
+  add_subdirectory("${_GLINT_QUICKJS_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/quickjs" EXCLUDE_FROM_ALL)
+  set_property(TARGET qjs PROPERTY
+    MSVC_RUNTIME_LIBRARY "${GLINT_MSVC_RUNTIME_LIBRARY_EXPR}")
+
+  set(_GLINT_JS_INC "${CMAKE_CURRENT_BINARY_DIR}/glint_js/glint_js_dom.inc")
+  add_custom_command(OUTPUT "${_GLINT_JS_INC}"
+    COMMAND ${CMAKE_COMMAND} "-DIN=${CMAKE_CURRENT_LIST_DIR}/glint_js/glint_js_dom.js"
+            "-DOUT=${_GLINT_JS_INC}" -P "${CMAKE_CURRENT_LIST_DIR}/glint_js/embed.cmake"
+    DEPENDS "${CMAKE_CURRENT_LIST_DIR}/glint_js/glint_js_dom.js"
+            "${CMAKE_CURRENT_LIST_DIR}/glint_js/embed.cmake" VERBATIM)
+  add_library(glint_js STATIC "${CMAKE_CURRENT_LIST_DIR}/glint_js/glint_js.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/glint_js/glint_js_canvas.cpp" "${_GLINT_JS_INC}")
+  add_library(glint::js ALIAS glint_js)
+  set_property(TARGET glint_js PROPERTY
+    MSVC_RUNTIME_LIBRARY "${GLINT_MSVC_RUNTIME_LIBRARY_EXPR}")
+  target_include_directories(glint_js PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/glint_js")
+  target_link_libraries(glint_js PUBLIC glint::html PRIVATE qjs)
+endif()
+
 if(NOT GLINT_ENABLE_INSPECTOR)
   target_compile_definitions(glint_host_win32 INTERFACE GLINT_INSPECTOR_DISABLED)
   if(TARGET glint_host_win32_support)

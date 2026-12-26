@@ -72,6 +72,10 @@ if(APPLE AND TARGET glint::html)
   target_link_libraries(glint_partial_test PRIVATE glint::html glint::host_mac)
   add_executable(glint_shot glint_shot.cpp)
   target_link_libraries(glint_shot PRIVATE glint::html glint::host_mac)
+  if(TARGET glint::js)
+    target_link_libraries(glint_shot PRIVATE glint::js)
+    target_compile_definitions(glint_shot PRIVATE GLINT_SHOT_JS)
+  endif()
 endif()
 
 # glint_css_test - layout and styles of web pages.
@@ -85,5 +89,47 @@ if(TARGET glint::html)
     target_link_libraries(glint_css_test PRIVATE glint::html glint::host_mac)
   else()
     target_link_libraries(glint_css_test PRIVATE glint::html glint::host_linux)
+  endif()
+endif()
+
+# glint_js_test - checks for glint::js (configure with -DGLINT_WITH_JS=ON).
+if(TARGET glint::js)
+  add_executable(glint_js_test ../glint_js/glint_js_test.cpp)
+  set_property(TARGET glint_js_test PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  if(WIN32)
+    target_link_libraries(glint_js_test PRIVATE glint::js glint::host_win32)
+  elseif(APPLE)
+    target_link_libraries(glint_js_test PRIVATE glint::js glint::host_mac)
+  else()
+    target_link_libraries(glint_js_test PRIVATE glint::js glint::host_linux)
+  endif()
+
+  if(APPLE)
+    add_executable(glint_js_demo ../glint_js/demo/main.mm)
+    target_link_libraries(glint_js_demo PRIVATE glint::js glint::host_mac)
+    add_executable(webview_demo ../glint_js/demo/webview_main.mm)
+    target_link_libraries(webview_demo PRIVATE "-framework Cocoa" "-framework WebKit")
+    set_source_files_properties(../glint_js/demo/main.mm ../glint_js/demo/webview_main.mm
+      PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
+
+    # The same page in a DAW: -DCLAP_INCLUDE_DIR=<clap>/include
+    if(CLAP_INCLUDE_DIR)
+      set(_page "${GLINT_DIR}/glint_js/demo/index.html" "${GLINT_DIR}/glint_js/demo/page.js"
+        "${GLINT_DIR}/glint_js/demo/wave.html" "${GLINT_DIR}/glint_js/demo/wave.js")
+      add_library(glint_ui_test MODULE ../glint_js/demo/clap/plugin.mm ${_page})
+      target_include_directories(glint_ui_test PRIVATE "${CLAP_INCLUDE_DIR}")
+      target_link_libraries(glint_ui_test PRIVATE glint::js glint::host_mac "-framework WebKit")
+      set_target_properties(glint_ui_test PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION clap OUTPUT_NAME GlintUITest
+        CXX_VISIBILITY_PRESET hidden MACOSX_BUNDLE_GUI_IDENTIFIER org.glint.uitest)
+      set_source_files_properties(${_page} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/page)
+      add_custom_command(TARGET glint_ui_test POST_BUILD
+        COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:glint_ui_test>")
+      add_executable(uitest_host ../glint_js/demo/clap/host.mm)
+      target_include_directories(uitest_host PRIVATE "${CLAP_INCLUDE_DIR}")
+      target_link_libraries(uitest_host PRIVATE "-framework Cocoa" "-framework CoreImage" "-framework IOSurface")
+      set_source_files_properties(../glint_js/demo/clap/plugin.mm ../glint_js/demo/clap/host.mm
+        PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
+    endif()
   endif()
 endif()
