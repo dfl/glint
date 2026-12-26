@@ -271,6 +271,13 @@ public:
     std::vector<Entry> rules;   // flattened in cascade source order
     std::unordered_map<std::string, std::vector<uint32_t>> byId, byClass, byTag;
     std::vector<uint32_t> universal;
+    // Rules for ::before and ::after, bucketed by the element's keys, so
+    // elements don't test them for themselves.
+    std::vector<RuleIndex> pseudo;   // empty, or { before, after }
+    const RuleIndex* forPseudo(int which) const   // 1: before, 2: after
+    {
+      return pseudo.empty() || pseudo[which - 1].rules.empty() ? nullptr : &pseudo[which - 1];
+    }
 
     // ── Invalidation dependencies ──────────────────────────────────────────
     // A pseudo-class or class in a NON-subject compound ("A:hover B",
@@ -326,7 +333,7 @@ public:
 
     void clear()
     {
-      rules.clear(); byId.clear(); byClass.clear(); byTag.clear(); universal.clear();
+      rules.clear(); pseudo.clear(); byId.clear(); byClass.clear(); byTag.clear(); universal.clear();
       pseudoDeps.clear(); classDeps.clear();
       childListDeps.clear(); emptyDeps.clear();
       hasDeps.clear(); hasClasses.clear(); hasPseudos.clear(); hasSiblingRelative = false;
@@ -464,6 +471,8 @@ public:
       for (const auto& complexSel : rule->selectorList.selectors)
       {
         if (complexSel.steps.empty()) { push(universal); continue; }
+        const std::string& pe = complexSel.pseudoElement();
+        const bool generated = pe == "before" || pe == "after";
         const auto& simples = complexSel.steps[0].compound.simples;
         const GlintSimpleSelector* idSel = nullptr;
         const GlintSimpleSelector* classSel = nullptr;
@@ -474,10 +483,16 @@ public:
           else if (ss.kind == GlintSimpleKind::CLASS && !classSel) classSel = &ss;
           else if (ss.kind == GlintSimpleKind::TYPE  && !typeSel && ss.name != "*") typeSel = &ss;
         }
-        if      (idSel)    push(byId[idSel->name]);
-        else if (classSel) push(byClass[classSel->name]);
-        else if (typeSel)  push(byTag[lower(typeSel->name)]);
-        else               push(universal);
+        if (generated && pseudo.empty()) pseudo.resize(2);
+        RuleIndex& to = generated ? pseudo[pe == "after" ? 1 : 0] : *this;
+        if (generated && (to.rules.empty() || to.rules.back().rule != rule)) to.rules.push_back({ rule, origin });
+        const auto put = [n = static_cast<uint32_t>(to.rules.size() - 1)](std::vector<uint32_t>& bucket) {
+          if (bucket.empty() || bucket.back() != n) bucket.push_back(n);
+        };
+        if      (idSel)    put(to.byId[idSel->name]);
+        else if (classSel) put(to.byClass[classSel->name]);
+        else if (typeSel)  put(to.byTag[lower(typeSel->name)]);
+        else               put(to.universal);
 
         // steps[k].combinator links compound k to compound k-1 (toward the
         // subject): a sibling combinator there puts the subject under a
@@ -572,7 +587,7 @@ public:
       GlintCssSpecificity spec{};
       for (const auto& sel : entry.rule->selectorList.selectors)
       {
-        if (!sel.matches(element)) continue;
+        if (!sel.matchesRule(element)) continue;
         const GlintCssSpecificity s = sel.specificity();
         if (!any || spec < s) spec = s;
         any = true;

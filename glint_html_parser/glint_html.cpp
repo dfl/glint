@@ -441,8 +441,8 @@ struct Translator
     if (hasInlineStyle)
     {
       // url()s in a style attribute are relative to the page.
-      GlintCssApply::apply(GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(inlineStyle, baseUrl)),
-                           node->style);
+      for (const auto& d : GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(inlineStyle, baseUrl)))
+        glint_document::setInlineStyle(node, d.property, d.value);
     }
   }
 
@@ -780,7 +780,8 @@ glint_html_result glint_html_load_string(glint_document& doc, std::string_view h
       target->className = target->className.empty() ? v : std::string(target->className) + " " + v;
     if (getAttr(bodyEl, "style", v))
     {
-      GlintCssApply::apply(GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(v, baseUrl)), target->style);
+      for (const auto& d : GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(v, baseUrl)))
+        glint_document::setInlineStyle(target, d.property, d.value);
       target->notifyStyleChanged();
     }
     target->setAttribute("data-glint-html-root", "");   // see parseFragmentInto

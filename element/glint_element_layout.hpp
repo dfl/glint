@@ -403,7 +403,7 @@
       const glint_element& child = *childPtr;
       const auto& cs = child.computedStyle;
       if (cs.display == "none" || cs.position == "absolute") continue;
-      const bool isBlockLevel = (cs.display == "block" || cs.display == "flex") ||
+      const bool isBlockLevel = (cs.display == "block" || cs.display == "flex" || cs.display == "grid") ||
                                 (!_isInlineLevelDisplay(cs.display) && child.innerText.empty() && !child.mChildren.empty());
       if (isBlockLevel)
       {
@@ -541,7 +541,7 @@
     const glint_element* edge = _edgeInFlowChild(e, top);
     if (!edge) return false;
     const auto& ed = edge->computedStyle.display;
-    return ed.empty() || ed == "block" || ed == "flex" || ed == "table";   // block-level child
+    return ed.empty() || ed == "block" || ed == "flex" || ed == "grid" || ed == "table";   // block-level child
   }
   static bool _topMarginCollapsesThrough(const glint_element& e)    { return _marginCollapsesThrough(e, true); }
   static bool _bottomMarginCollapsesThrough(const glint_element& e) { return _marginCollapsesThrough(e, false); }
@@ -569,7 +569,7 @@
     if (!w.empty() && w != "auto" && w != "fit-content" && w != "min-content" && w != "max-content")
       return true;
     if (cs.position == "absolute" || cs.position == "fixed") return false;
-    if (cs.display != "" && cs.display != "block" && cs.display != "flex") return false;
+    if (cs.display != "" && cs.display != "block" && cs.display != "flex" && cs.display != "grid") return false;
     const glint_element* p = c.mParent;
     if (!p) return true;
     const auto& pd = p->computedStyle.display;
@@ -598,10 +598,10 @@
     const float insetB = padB + brdB;
     const float insetL = padL + brdL;
     const float insetR = padR + brdR;
-    const float gap  = c.computedStyle.gap.toFloat();
     const bool  isRow = (c.computedStyle.display == "flex" &&
                          c.computedStyle.flexDirection != "column" &&
                          c.computedStyle.flexDirection != "column-reverse");
+    const float gap  = c.computedStyle.gapBetween(isRow);
     // The content area available to percentage-height children is refH minus
     // this component's own padding+border.  Pass that as parentH so grandchildren
     // with height="50%" resolve against THIS component's content height, not
@@ -610,6 +610,12 @@
     // Available content width for this container's children (for text-wrap measurement).
     const float contentRefW = std::max(0.f, refW - insetL - insetR);
 
+    if (_isGridDisplay(c.computedStyle.display))
+    {
+      const float w = flowW > 0.f ? std::max(0.f, flowW - insetL - insetR) : contentRefW;
+      const auto g = _gridMeasure(c, w, w > 0.f, 0.f, false);
+      return insetT + _gridSpan(g.rows, 0, static_cast<int>(g.rows.size()), g.rowGap) + insetB;
+    }
     if (_isTableDisplay(c.computedStyle.display))
     {
       const auto rows = _collectTableRows(c);
@@ -948,12 +954,17 @@
     const float brdR = c.computedStyle.resolvedBorderWidth(1);
     const float insetL = padL + brdL;
     const float insetR = padR + brdR;
-    const float gap  = c.computedStyle.gap.toFloat();
     const bool  isRow = (c.computedStyle.display == "flex" &&
                          c.computedStyle.flexDirection != "column" &&
                          c.computedStyle.flexDirection != "column-reverse");
+    const float gap  = c.computedStyle.gapBetween(isRow);
     const float contentRefW = std::max(0.f, refW - insetL - insetR);
 
+    if (_isGridDisplay(c.computedStyle.display))
+    {
+      const auto g = _gridMeasure(c, 0.f, false, 0.f, false);
+      return insetL + _gridSpan(g.cols, 0, static_cast<int>(g.cols.size()), g.colGap) + insetR;
+    }
     if (_isTableDisplay(c.computedStyle.display))
     {
       const auto rows = _collectTableRows(c);
@@ -1427,7 +1438,7 @@
     const bool  isReverse = (flexDir == "row-reverse" || flexDir == "column-reverse");
     const float mainAvail = isRow ? cW : cH;
     const float crsAvail  = isRow ? cH : cW;
-    const float gap       = computedStyle.gap.toFloat();
+    const float gap       = computedStyle.gapBetween(isRow);
     const bool  doStretch = (computedStyle.alignItems == "stretch");
     constexpr float kNoMax = 1e30f;
 
@@ -2083,7 +2094,7 @@
       const auto& disp = child->computedStyle.display;
 
       const bool isBlockLevel =
-        (disp == "block" || disp == "flex") ||
+        (disp == "block" || disp == "flex" || disp == "grid") ||
         (!_isInlineLevelDisplay(disp) && child->innerText.empty() && !child->mChildren.empty());
 
       if (isBlockLevel)
@@ -2921,6 +2932,8 @@
       auto layoutForRect = [&](const glint_rect& r) {
         if (computedStyle.display == "flex")
           layoutFlex(g, r, r.W(), r.H());
+        else if (_isGridDisplay(computedStyle.display))
+          layoutGrid(g, r, r.W(), r.H());
         else if (_isTableDisplay(computedStyle.display))
           layoutTable(g, r, r.W(), r.H());
         else
@@ -2977,6 +2990,8 @@
       _bumpLayoutPass();
       if (computedStyle.display == "flex")
         layoutFlex(g, contentR, contentR.W(), contentR.H());
+      else if (_isGridDisplay(computedStyle.display))
+        layoutGrid(g, contentR, contentR.W(), contentR.H());
       else if (_isTableDisplay(computedStyle.display))
         layoutTable(g, contentR, contentR.W(), contentR.H());
       else

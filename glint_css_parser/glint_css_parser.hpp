@@ -734,6 +734,8 @@ private:
       if (current().isIdent())
       {
         ss.name = toLower(consume().value);
+        // CSS 2 spelling with one colon.
+        if (ss.name == "before" || ss.name == "after") ss.kind = GlintSimpleKind::PSEUDO_ELEMENT;
       }
       else if (current().type == GlintCssTokenType::FUNCTION)
       {

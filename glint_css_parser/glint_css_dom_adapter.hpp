@@ -42,7 +42,16 @@ struct GlintCssDomAdapter : GlintCssDomElement
   mutable std::vector<std::shared_ptr<GlintCssDomAdapter>> mChildAdapters;
   mutable std::shared_ptr<GlintCssDomAdapter>              mNextSiblingAdapter;
 
-  explicit GlintCssDomAdapter(glint_element* e) : el(e) {}
+  // A generated ::before / ::after box is matched as its element.
+  int pseudo = 0;   // 1: before, 2: after
+
+  explicit GlintCssDomAdapter(glint_element* e) : el(e)
+  {
+    if (el && el->mPseudo) { pseudo = el->mPseudo; el = el->mParent; }
+  }
+  GlintCssDomAdapter(glint_element* e, int pseudoElement) : el(e), pseudo(pseudoElement) {}
+
+  const char* pseudoElement() const override { return pseudo == 1 ? "before" : pseudo == 2 ? "after" : ""; }
 
   // ── GlintCssDomElement interface ──────────────────────────────────────────
 
@@ -133,7 +142,7 @@ struct GlintCssDomAdapter : GlintCssDomElement
     for (const auto& c : el->mParent->mChildren)
     {
       if (c.get() == el) return idx;
-      ++idx;
+      if (!c->mPseudo) ++idx;
     }
     return 0;
   }
@@ -142,7 +151,7 @@ struct GlintCssDomAdapter : GlintCssDomElement
   size_t siblingCount() const override
   {
     if (!el || !el->mParent) return 1;
-    return el->mParent->mChildren.size();
+    return realChildren(el->mParent);
   }
 
   // 0-based index among siblings of the same type.
@@ -181,7 +190,7 @@ struct GlintCssDomAdapter : GlintCssDomElement
       for (const auto& c : el->mParent->mChildren)
       {
         if (c.get() == el) break;
-        prev = c.get();
+        if (!c->mPseudo) prev = c.get();
       }
       if (!prev) return nullptr;
       mPrevSiblingAdapter = std::make_shared<GlintCssDomAdapter>(prev);
@@ -192,12 +201,13 @@ struct GlintCssDomAdapter : GlintCssDomElement
 
   size_t childCount() const override
   {
-    return el ? el->mChildren.size() : 0;
+    return el ? realChildren(el) : 0;
   }
 
   const GlintCssDomElement* child(size_t i) const override
   {
-    if (!el || i >= el->mChildren.size()) return nullptr;
+    if (!el || i >= realChildren(el)) return nullptr;
+    if (!el->mChildren.empty() && el->mChildren[0]->mPseudo) ++i;   // skip ::before
     if (mChildAdapters.size() != el->mChildren.size()) mChildAdapters.assign(el->mChildren.size(), nullptr);
     auto& a = mChildAdapters[i];
     if (!a || a->el != el->mChildren[i].get())
@@ -217,6 +227,7 @@ struct GlintCssDomAdapter : GlintCssDomElement
       for (size_t k = 0; k + 1 < kids.size(); ++k)
         if (kids[k].get() == el)
         {
+          if (kids[k + 1]->mPseudo) break;   // ::after comes last
           mNextSiblingAdapter = std::make_shared<GlintCssDomAdapter>(kids[k + 1].get());
           mNextSiblingAdapter->forcePseudoClasses = forcePseudoClasses;
           break;
@@ -239,6 +250,13 @@ struct GlintCssDomAdapter : GlintCssDomElement
   // True when the element has no children and no text content.
   bool isEmpty() const override
   {
-    return el && el->mChildren.empty() && el->innerText.empty();
+    return el && realChildren(el) == 0 && el->innerText.empty();
+  }
+
+  static size_t realChildren(const glint_element* e)
+  {
+    size_t n = 0;
+    for (const auto& c : e->mChildren) if (!c->mPseudo) ++n;
+    return n;
   }
 };

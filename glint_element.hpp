@@ -507,6 +507,9 @@ public:
    *  to every child in addChild().  Never owned — lifetime is that of glint_document. */
   std::mutex* mTreeMutex = nullptr;
 
+  /** Generated box: 1 ::before, 2 ::after, 0 a real element. */
+  uint8_t mPseudo = 0;
+
   // Owned children — may be added either in constructors or during attachment.
   std::vector<std::unique_ptr<glint_element>> mChildren;
 
@@ -2356,6 +2359,11 @@ public:
       const glint_rect c = getContent();
       layoutFlex(g, c, c.W(), c.H());
     }
+    else if (_isGridDisplay(computedStyle.display))
+    {
+      const glint_rect c = getContent();
+      layoutGrid(g, c, c.W(), c.H());
+    }
     else if (computedStyle.display == "table")
     {
       const glint_rect c = getContent();
@@ -2985,6 +2993,7 @@ protected:
 
   #include "element/glint_element_style.hpp"
   #include "element/glint_element_layout.hpp"
+  #include "element/glint_element_grid.hpp"
   #include "element/glint_element_render.hpp"
   // Called after addChild() and notifyStyleChanged() respectively.
   // Implemented as out-of-line inlines at the bottom of glint_document.hpp so

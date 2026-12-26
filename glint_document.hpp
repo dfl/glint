@@ -34,6 +34,7 @@ class glint_window_linux;  // forward declaration for linuxWindow field
 #endif
 #include "glint_css_parser/glint_css.hpp"
 #include "glint_css_parser/glint_css_dom_adapter.hpp"
+#include "glint_css_parser/glint_css_values.hpp"
 #include "glint_style_diff.hpp"
 
 #include <array>
@@ -810,7 +811,7 @@ public:
       if (!flatRule.rule) continue;
       for (const auto& complexSel : flatRule.rule->selectorList.selectors)
       {
-        if (!complexSel.matches(adapter)) continue;
+        if (!complexSel.matchesRule(adapter)) continue;
 
         GlintMatchedCssRule matched;
         matched.selectorText = flatRule.selectorText;
@@ -1250,6 +1251,10 @@ public:
     bool                               hasCss = false;
   };
   std::unordered_map<std::string, _CssLayerEntry> mCssLayerCache;
+  // The same for declarations with var(), color-mix() or math, keyed by the
+  // resolved text. Small: an animated variable makes a new entry per value.
+  std::unordered_map<std::string, _CssLayerEntry> mDynamicLayerCache;
+  std::vector<std::pair<glint_element*, std::weak_ptr<void>>> mPendingPseudos;
   /** Use the indexed cascade (same results; off = reference path). */
   static inline bool sCascadeIndexEnabled = true;
   /** Also run the reference cascade and count mismatches in
@@ -1594,6 +1599,7 @@ public:
     // tick merges styles and layout reads them.
     _flushChildListRestyles();
     _flushHasRestyles();
+    _flushPseudos();
     {
       glint_perf_timer t(perf.tickMs);
       mCanvas.tickTransitionsAll();
@@ -2661,6 +2667,250 @@ private:
   uint8_t _applyCssToElement(glint_element* el)
   {
     if (!el) return glint_restyle_none;
+    const auto varsBefore = el->mVars_;
+    const bool known = el->mCssDeclRecordValid_;
+    uint8_t flags = _cascadeElement(el);
+    flags |= _applyInlineDynamic(el);
+    if (known && varsBefore != el->mVars_ && !(varsBefore && el->mVars_ && *varsBefore == *el->mVars_))
+      _restyleVarReaders(el);
+    if (!el->mPseudo) flags |= _restylePseudos(el);
+    return flags;
+  }
+
+  /** The element's variables: the parent's and the ones it sets itself. */
+  template <class Decls>
+  static void _updateVars(glint_element* el, const Decls& decls)
+  {
+    GlintCssVars own;
+    for (const auto& d : decls)
+    {
+      const GlintCssDeclaration& decl = _decl(d);
+      if (GlintCssValues::isCustom(decl.property)) own[decl.property] = decl.value;
+    }
+    for (const auto& kv : el->mInlineDynamic_)
+      if (GlintCssValues::isCustom(kv.first)) own[kv.first] = kv.second;
+    el->mSetsVars_ = !own.empty();
+    auto vars = GlintCssValues::inherit(el->mParent ? el->mParent->mVars_ : nullptr, own);
+    if (!(vars && el->mVars_ && *vars == *el->mVars_)) el->mVars_ = std::move(vars);
+    else if (own.empty()) el->mVars_ = std::move(vars);   // equal: share the parent's
+  }
+  static const GlintCssDeclaration& _decl(const GlintCssDeclaration& d) { return d; }
+  static const GlintCssDeclaration& _decl(const GlintCssDeclaration* d) { return *d; }
+
+  /** Take the custom properties out of `decls` and resolve the other values. */
+  static void _resolveDecls(glint_element* el, std::vector<GlintCssDeclaration>& decls)
+  {
+    _updateVars(el, decls);
+    el->mReadsVars_ = false;
+    std::vector<GlintCssDeclaration> out;
+    out.reserve(decls.size());
+    for (auto& d : decls)
+    {
+      if (GlintCssValues::isCustom(d.property))
+      {
+        el->mReadsVars_ |= GlintCssValues::usesVars(d.value);
+        continue;
+      }
+      if (GlintCssValues::isDynamic(d.value))
+      {
+        el->mReadsVars_ |= GlintCssValues::usesVars(d.value);
+        if (!GlintCssValues::resolve(d.value, el->mVars_.get())) continue;
+      }
+      out.push_back(std::move(d));
+    }
+    decls = std::move(out);
+  }
+
+  static uint8_t _applyInlineDynamic(glint_element* el)
+  {
+    if (el->mInlineDynamic_.empty() && el->mInlineResolved_.empty()) return glint_restyle_none;
+    std::map<std::string, std::string> now;
+    for (const auto& kv : el->mInlineDynamic_)
+    {
+      el->mReadsVars_ |= GlintCssValues::usesVars(kv.second);
+      if (GlintCssValues::isCustom(kv.first)) continue;
+      std::string v = kv.second;
+      if (GlintCssValues::resolve(v, el->mVars_.get())) now[kv.first] = std::move(v);
+    }
+    if (now == el->mInlineResolved_) return glint_restyle_none;
+    const uint8_t flags = _classifyCssChange(*el, el->mInlineResolved_, now);
+    for (const auto& kv : now) GlintCssApply::applyOne(kv.first, kv.second, el->style);
+    el->mInlineResolved_ = std::move(now);
+    return flags;
+  }
+
+  /** `el`'s variables changed: restyle what reads them below it. */
+  void _restyleVarReaders(glint_element* el)
+  {
+    uint8_t flags = glint_restyle_none;
+    std::vector<glint_element*> restyled;
+    std::function<void(glint_element*)> walk = [&](glint_element* p) {
+      for (auto& c : p->mChildren)
+      {
+        if (c->mReadsVars_ || c->mSetsVars_)
+        {
+          const auto was = c->mVars_;
+          const uint8_t f = _cascadeElement(c.get()) | _applyInlineDynamic(c.get());
+          flags |= f;
+          if (f != glint_restyle_none) restyled.push_back(c.get());
+          if (was != c->mVars_) walk(c.get());
+        }
+        else
+        {
+          c->mVars_ = p->mVars_;
+          walk(c.get());
+        }
+      }
+    };
+    walk(el);
+    if (flags != glint_restyle_none) _invalidateAfterRestyle(flags, restyled);
+  }
+
+  // ── ::before / ::after ─────────────────────────────────────────────────────
+  // Boxes generated as first and last child, so layout and painting need no
+  // special case. They are made and removed before the next frame, never
+  // during a cascade: callers iterate child lists.
+
+  static glint_element* _pseudoChild(const glint_element* el, int which)
+  {
+    if (which == 1) return !el->mChildren.empty() && el->mChildren.front()->mPseudo == 1 ? el->mChildren.front().get() : nullptr;
+    for (auto it = el->mChildren.rbegin(); it != el->mChildren.rend(); ++it)
+      if ((*it)->mPseudo == 2) return it->get();
+    return nullptr;
+  }
+
+  /** The text of ::before / ::after; false when it isn't generated. */
+  bool _pseudoContent(glint_element* el, int which, std::string& text)
+  {
+    const auto* index = mCascadeIndex.forPseudo(which);
+    if (!index) return false;
+    GlintCssDomAdapter adapter(el, which);
+    std::vector<const GlintCssDeclaration*> winners;
+    GlintCssCascade::computeWinnersIndexed(adapter, GlintCssCascade::RuleIndex::lower(adapter.tagName()), adapter.id(),
+                                           adapter._classTokens(), *index, mCascadeCandScratch, mCascadeMatchScratch, winners);
+    std::string value;
+    for (const auto* d : winners)
+    {
+      if (d->property == "content") value = d->value;
+      if (d->property == "display" && d->value == "none") return false;
+    }
+    if (GlintCssValues::isDynamic(value) && !GlintCssValues::resolve(value, el->mVars_.get())) return false;
+    if (value.empty() || value == "none" || value == "normal") return false;
+    text.clear();
+    for (size_t i = 0; i < value.size();)
+    {
+      const char q = value[i];
+      if (q == '"' || q == '\'')
+      {
+        for (++i; i < value.size() && value[i] != q; ++i) text += value[i];
+        ++i;
+      }
+      else if (value.compare(i, 5, "attr(") == 0 && value.find(')', i) != std::string::npos)
+      {
+        const size_t end = value.find(')', i);
+        bool found = false;
+        text += el->getAttribute(value.substr(i + 5, end - i - 5), found);
+        i = end + 1;
+      }
+      else ++i;
+    }
+    return true;
+  }
+
+  uint8_t _restylePseudos(glint_element* el)
+  {
+    _ensureCascadeIndex();
+    uint8_t flags = glint_restyle_none;
+    bool queue = false;
+    for (int which : { 1, 2 })
+    {
+      glint_element* box = _pseudoChild(el, which);
+      if (!box && !mCascadeIndex.forPseudo(which)) continue;
+      std::string text;
+      const bool wanted = _pseudoContent(el, which, text);
+      if (wanted != (box != nullptr) || (box && box->innerText != text)) queue = true;
+      else if (box) flags |= _applyCssToElement(box);
+    }
+    if (queue) mPendingPseudos.emplace_back(el, el->lifeToken());
+    return flags;
+  }
+
+  void _flushPseudos()
+  {
+    if (mPendingPseudos.empty()) return;
+    auto pending = std::move(mPendingPseudos);
+    mPendingPseudos.clear();
+    _ensureCascadeIndex();
+    mPlacingPseudos = true;
+    for (const auto& [el, life] : pending)
+    {
+      if (life.expired() || el->mRoot != this) continue;
+      for (int which : { 1, 2 })
+      {
+        glint_element* box = _pseudoChild(el, which);
+        // Children were added in front of ::before.
+        if (!box && which == 1)
+          for (auto& c : el->mChildren) if (c->mPseudo == 1) box = c.get();
+        std::string text;
+        if (!_pseudoContent(el, which, text))
+        {
+          if (box) el->removeChild(box);
+          continue;
+        }
+        glint_element* first = el->mChildren.empty() ? nullptr : el->mChildren.front().get();
+        if (!box)
+        {
+          box = new glint_element();
+          box->mPseudo = static_cast<uint8_t>(which);
+          box->typeNameOverride = which == 1 ? "::before" : "::after";
+          box->innerText = text;
+          el->insertBefore(box, which == 1 ? first : nullptr);
+          continue;
+        }
+        if (static_cast<const std::string&>(box->innerText) != text) { box->innerText = text; mLayoutDirty = true; }
+        if (which == 1 && first != box) el->insertBefore(box, first);
+        if (which == 2 && el->mChildren.back().get() != box) el->insertBefore(box, nullptr);
+        _applyCssToElement(box);
+      }
+    }
+    mPlacingPseudos = false;
+  }
+  bool mPlacingPseudos = false;
+
+public:
+  /** Set one inline declaration (an empty value removes a --x). Values with
+   *  var() or color-mix() stay live: they follow the variables. */
+  static void setInlineStyle(glint_element* el, const std::string& prop, const std::string& value)
+  {
+    if (GlintCssValues::isCustom(prop) && value.empty()) el->mInlineDynamic_.erase(prop);
+    else if (GlintCssValues::isCustom(prop) || GlintCssValues::isDynamic(value))
+    {
+      el->mInlineDynamic_[prop] = value;
+      el->mInlineResolved_.erase(prop);
+    }
+    else
+    {
+      el->mInlineDynamic_.erase(prop);
+      el->mInlineResolved_.erase(prop);
+      GlintCssApply::applyOne(prop, value, el->style);
+    }
+  }
+  static void clearInlineStyle(glint_element* el)
+  {
+    el->style = glint_style{};
+    el->mInlineDynamic_.clear();
+    el->mInlineResolved_.clear();
+  }
+  /** After setInlineStyle() with a variable or a value that uses one. */
+  void refreshInlineStyle(glint_element* el)
+  {
+    const uint8_t flags = _applyCssToElement(el);
+    if (flags != glint_restyle_none) _invalidateAfterRestyle(flags, { el });
+  }
+
+private:
+  uint8_t _cascadeElement(glint_element* el)
+  {
     glint_perf_timer perfTimer(glint_perf().cascadeMs);
     GLINT_PERF_INC(applyCss);
     el->mCascadedClassName_ = el->className;
@@ -2679,7 +2929,8 @@ private:
     {
       // Use resolveSkipping: disabled entries are skipped DURING reduction so
       // the next-best non-disabled declaration for the same property wins.
-      const auto decls = GlintCssCascade::resolveSkipping(adapter, sheets, {}, *mInspDisabledDecls, uaSheets, &mMediaContext);
+      auto decls = GlintCssCascade::resolveSkipping(adapter, sheets, {}, *mInspDisabledDecls, uaSheets, &mMediaContext);
+      _resolveDecls(el, decls);
       glint_style cssStyle;
       GlintCssApply::apply(decls, cssStyle);
       el->setCssStyleLayer(cssStyle, !decls.empty());
@@ -2697,12 +2948,47 @@ private:
       _ensureCascadeIndex();
       const std::string tag = GlintCssCascade::RuleIndex::lower(adapter.tagName());
       const std::string id  = adapter.id();
-      GlintCssCascade::computeWinnersIndexed(adapter, tag, id, adapter._classTokens(), mCascadeIndex,
+      static const GlintCssCascade::RuleIndex sNoRules;
+      const auto* pseudoIndex = el->mPseudo ? mCascadeIndex.forPseudo(el->mPseudo) : nullptr;
+      const auto& index = !el->mPseudo ? mCascadeIndex : pseudoIndex ? *pseudoIndex : sNoRules;
+      GlintCssCascade::computeWinnersIndexed(adapter, tag, id, adapter._classTokens(), index,
                                              mCascadeCandScratch, mCascadeMatchScratch, mCascadeWinners);
       if (sVerifyCascadeIndex) _verifyIndexedCascade(adapter, sheets, uaSheets);
       el->mCssImportantProps_.clear();
       for (const auto* d : mCascadeWinners)
         if (d->important) el->mCssImportantProps_.insert(d->property);
+      bool dynamic = false;
+      for (const auto* d : mCascadeWinners)
+        dynamic |= GlintCssValues::isCustom(d->property) || GlintCssValues::isDynamic(d->value);
+      if (dynamic)
+      {
+        std::vector<GlintCssDeclaration> decls;
+        decls.reserve(mCascadeWinners.size());
+        for (const auto* d : mCascadeWinners)
+        {
+          GlintCssDeclaration c;
+          c.property  = d->property;
+          c.value     = d->value;
+          c.important = d->important;
+          decls.push_back(std::move(c));
+        }
+        _resolveDecls(el, decls);
+        std::string key;
+        for (const auto& d : decls) { key += d.property; key += ':'; key += d.value; key += ';'; }
+        auto it = mDynamicLayerCache.find(key);
+        if (it == mDynamicLayerCache.end())
+        {
+          if (mDynamicLayerCache.size() >= 256) mDynamicLayerCache.clear();
+          glint_style cssStyle;
+          GlintCssApply::apply(decls, cssStyle);
+          it = mDynamicLayerCache.emplace(key, _CssLayerEntry{
+                 decls.empty() ? nullptr : std::make_shared<const glint_style>(std::move(cssStyle)), !decls.empty() }).first;
+        }
+        el->_setCssLayerShared(it->second.layer, it->second.hasCss);
+        return _recordCssDecls(el, decls);
+      }
+      _updateVars(el, std::vector<GlintCssDeclaration>{});
+      el->mReadsVars_ = false;
       // The CSS layer is a pure function of the winning declarations: elements
       // with the same winners (e.g. 2000 identical rows) share one layer.
       const std::string key(reinterpret_cast<const char*>(mCascadeWinners.data()),
@@ -2738,6 +3024,7 @@ private:
         decls.push_back(md->decl);
         if (md->decl.important) el->mCssImportantProps_.insert(md->decl.property);
       }
+      _resolveDecls(el, decls);
       glint_style cssStyle;
       GlintCssApply::apply(decls, cssStyle);
       el->setCssStyleLayer(cssStyle, !decls.empty());
@@ -3511,6 +3798,9 @@ private:
    */
   void _queueChildListRestyle(glint_element* parent)
   {
+    if (mPlacingPseudos) return;   // generated boxes don't count as children
+    _ensureCascadeIndex();
+    if (!mCascadeIndex.pseudo.empty() && !parent->mPseudo) mPendingPseudos.emplace_back(parent, parent->lifeToken());
     _queueHasCheck(parent, true);
     _ensureCascadeIndex();
     if (!mCascadeIndex.hasChildListDeps()) return;
@@ -3607,6 +3897,7 @@ private:
   {
     mCascadeIndexValid = false;
     mCssLayerCache.clear();
+    mDynamicLayerCache.clear();
     mQualifiedRuleCache.clear();
 
     size_t sourceOrder = 0;
@@ -3655,6 +3946,7 @@ private:
   {
     mCascadeIndexValid = false;   // rules may have been edited in place (inspector)
     mCssLayerCache.clear();
+    mDynamicLayerCache.clear();
     if (bumpStylesheetRevision)
       ++mStylesheetRevision;
     mMatchedCssRulesCache.clear();

@@ -88,6 +88,10 @@ struct GlintCssDomElement
   // The underlying element: adapters may be created per hop, so two adapters
   // of one element compare equal through this, not through their address.
   virtual const void* identity() const { return this; }
+
+  // "before" / "after" when this stands for that pseudo-element of an element;
+  // everything else then answers for the element itself.
+  virtual const char* pseudoElement() const { return ""; }
 };
 
 // ── Specificity ───────────────────────────────────────────────────────────────
@@ -281,6 +285,22 @@ struct GlintComplexSelector
 
   // Match this complex selector against `el` (right-to-left traversal)
   bool matches(const GlintCssDomElement& el) const;
+
+  /** The pseudo-element this selects, "" for elements. */
+  const std::string& pseudoElement() const
+  {
+    static const std::string none;
+    if (!steps.empty())
+      for (const auto& ss : steps[0].compound.simples)
+        if (ss.kind == GlintSimpleKind::PSEUDO_ELEMENT) return ss.name;
+    return none;
+  }
+
+  /** Match a rule's selector: `.a` doesn't style `.a::before`, nor the reverse. */
+  bool matchesRule(const GlintCssDomElement& el) const
+  {
+    return pseudoElement() == el.pseudoElement() && matches(el);
+  }
 };
 
 // ── Selector list ─────────────────────────────────────────────────────────────
@@ -291,7 +311,7 @@ struct GlintSelectorList
   bool matches(const GlintCssDomElement& el) const
   {
     for (const auto& sel : selectors)
-      if (sel.matches(el)) return true;
+      if (sel.matchesRule(el)) return true;
     return false;
   }
 
@@ -301,7 +321,7 @@ struct GlintSelectorList
     GlintCssSpecificity best{};
     for (const auto& sel : selectors)
     {
-      if (sel.matches(el))
+      if (sel.matchesRule(el))
       {
         const GlintCssSpecificity s = sel.specificity();
         if (best < s) best = s;
@@ -440,9 +460,7 @@ inline bool GlintSimpleSelector::matches(const GlintCssDomElement& el) const
     }
 
     case GlintSimpleKind::PSEUDO_ELEMENT:
-      // Pseudo-elements don't "match" a live element in the usual sense;
-      // callers handle ::before / ::after separately.
-      return false;
+      return name == el.pseudoElement();
   }
   return false;
 }

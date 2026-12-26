@@ -2784,7 +2784,7 @@ struct glint_style
     , minWidth(o.minWidth), maxWidth(o.maxWidth), minHeight(o.minHeight), maxHeight(o.maxHeight)
     , zIndex(o.zIndex)
     , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection)
-    , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
+    , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), columnGap(o.columnGap), alignSelf(o.alignSelf), justifyItems(o.justifyItems), gridTemplateColumns(o.gridTemplateColumns), gridTemplateRows(o.gridTemplateRows), gridAutoRows(o.gridAutoRows), gridColumn(o.gridColumn), gridRow(o.gridRow), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
     , overflowX(o.overflowX), overflowY(o.overflowY)
     , overflow(&overflowX, &overflowY)                   // rebind to THIS
     , scrollbarWidth(o.scrollbarWidth)
@@ -2910,6 +2910,14 @@ struct glint_style
     justifyContent  = o.justifyContent;
     alignItems      = o.alignItems;
     gap             = o.gap;
+    columnGap       = o.columnGap;
+    alignSelf       = o.alignSelf;
+    justifyItems    = o.justifyItems;
+    gridTemplateColumns = o.gridTemplateColumns;
+    gridTemplateRows    = o.gridTemplateRows;
+    gridAutoRows    = o.gridAutoRows;
+    gridColumn      = o.gridColumn;
+    gridRow         = o.gridRow;
     borderSpacing   = o.borderSpacing;
     flexGrow        = o.flexGrow;
     flexShrink      = o.flexShrink;
@@ -3086,6 +3094,13 @@ struct glint_style
   std::string justifyContent  = "flex-start";  // main-axis alignment
   std::string alignItems      = "flex-start";  // cross-axis alignment
   glint_length gap           = 0.f;           // gap between items (px or "8px" string)
+  glint_length columnGap;                     // between columns; unset: same as gap
+  std::string alignSelf;                      // grid items only
+  // display: grid (element/glint_element_grid.hpp)
+  std::string justifyItems;
+  std::string gridTemplateColumns, gridTemplateRows, gridAutoRows;
+  std::string gridColumn, gridRow;
+  float gapBetween(bool columns) const { return columns && !columnGap.raw.empty() ? columnGap.toFloat() : gap.toFloat(); }
   glint_length borderSpacing = 0.f;           // table: space between/around cells ("2px" or "2px 4px": h v)
   float       flexGrow        = 0.f;           // CSS flex-grow: expand to fill remaining space
   // CSS flex-shrink.  -1 (unset) keeps glint's original rule, which existing

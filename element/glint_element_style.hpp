@@ -483,6 +483,16 @@
   std::map<std::string, std::string> mCssDeclRecord_;
   bool                               mCssDeclRecordValid_ = false;
 
+  /** Custom properties in effect here; shared with the parent unless this
+   *  element sets some. */
+  std::shared_ptr<const std::map<std::string, std::string>> mVars_;
+  bool mSetsVars_  = false;   // sets some itself
+  bool mReadsVars_ = false;   // some winning or inline declaration depends on them
+  /** Inline declarations that need resolving on each cascade: --x, and values
+   *  with var() or color-mix(). Written through glint_document::setInlineStyle(). */
+  std::map<std::string, std::string> mInlineDynamic_;
+  std::map<std::string, std::string> mInlineResolved_;
+
   /** CSS property names (e.g. "background-color") whose winning cascade declaration
    *  carried !important.  Inline styles must not override these in _mergedStyle(). */
   std::unordered_set<std::string> mCssImportantProps_;
@@ -609,7 +619,8 @@
     H.l(st.minWidth); H.l(st.maxWidth); H.l(st.minHeight); H.l(st.maxHeight);
     H.i(st.zIndex);
     H.s(st.display); H.s(st.flexDirection); H.s(st.justifyContent);
-    H.s(st.alignItems); H.l(st.gap); H.l(st.borderSpacing); H.f(st.flexGrow); H.f(st.flexShrink); H.l(st.flexBasis);
+    H.s(st.alignItems); H.l(st.gap); H.l(st.columnGap); H.s(st.alignSelf); H.s(st.justifyItems);
+    H.s(st.gridTemplateColumns); H.s(st.gridTemplateRows); H.s(st.gridAutoRows); H.s(st.gridColumn); H.s(st.gridRow); H.l(st.borderSpacing); H.f(st.flexGrow); H.f(st.flexShrink); H.l(st.flexBasis);
     H.s(st.pointerEvents); H.s(st.cursor); H.s(st.userSelect); H.s(st.whiteSpace);
     H.s(st.overflowX); H.s(st.overflowY);
     H.f(st.scrollbarWidth);
@@ -779,7 +790,8 @@
     _IW_F(zIndex);
     // Flex / layout
     _IW_S(display);  _IW_S(flexDirection);  _IW_S(justifyContent);
-    _IW_S(alignItems);  _IW_L(gap);  _IW_L(borderSpacing);  _IW_F(flexGrow);  _IW_F(flexShrink);  _IW_L(flexBasis);
+    _IW_S(alignItems);  _IW_L(gap);  _IW_L(columnGap);  _IW_S(alignSelf);  _IW_S(justifyItems);
+    _IW_S(gridTemplateColumns);  _IW_S(gridTemplateRows);  _IW_S(gridAutoRows);  _IW_S(gridColumn);  _IW_S(gridRow);  _IW_L(borderSpacing);  _IW_F(flexGrow);  _IW_F(flexShrink);  _IW_L(flexBasis);
     _IW_S(pointerEvents);  _IW_S(cursor);  _IW_S(userSelect);  _IW_S(whiteSpace);
     // Overflow / scrollbar
     _IW_S(overflowX);  _IW_S(overflowY);

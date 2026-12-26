@@ -289,7 +289,41 @@ public:
     if (prop == "flex-direction")   { style.flexDirection  = val; return; }
     if (prop == "justify-content")  { style.justifyContent = val; return; }
     if (prop == "align-items")      { style.alignItems     = val; return; }
-    if (prop == "gap")              { style.gap            = val.c_str(); return; }
+    if (prop == "gap")
+    {
+      const auto two = splitCssTokens(val);   // row, then column
+      style.gap       = two.empty() ? val : two[0];
+      style.columnGap = two.size() > 1 ? two[1] : std::string();
+      return;
+    }
+    if (prop == "row-gap")          { style.gap            = val.c_str(); return; }
+    if (prop == "column-gap")       { style.columnGap      = val.c_str(); return; }
+    if (prop == "align-self")       { style.alignSelf      = val; return; }
+    if (prop == "justify-items")    { style.justifyItems   = val; return; }
+    if (prop == "place-items")
+    {
+      const auto two = splitCssTokens(val);
+      if (two.empty()) return;
+      style.alignItems   = two[0];
+      style.justifyItems = two.back();
+      return;
+    }
+    if (prop == "grid-template-columns") { style.gridTemplateColumns = val; return; }
+    if (prop == "grid-template-rows")    { style.gridTemplateRows    = val; return; }
+    if (prop == "grid-auto-rows")        { style.gridAutoRows        = val; return; }
+    if (prop == "grid-column")           { style.gridColumn          = val; return; }
+    if (prop == "grid-row")              { style.gridRow             = val; return; }
+    if (prop == "inset")
+    {
+      const auto t = splitCssTokens(val);
+      if (t.empty()) return;
+      style.top    = t[0];
+      style.right  = t.size() > 1 ? t[1] : t[0];
+      style.bottom = t.size() > 2 ? t[2] : t[0];
+      style.left   = t.size() > 3 ? t[3] : style.right.raw;
+      return;
+    }
+    if (prop == "content") return;   // read when ::before and ::after are made
     if (prop == "border-spacing")   { style.borderSpacing  = val.c_str(); return; }
     if (prop == "flex-grow")        { style.flexGrow       = std::max(0.f, toFloat(val)); return; }
     if (prop == "flex-shrink")      { style.flexShrink     = std::max(0.f, toFloat(val)); return; }
