@@ -47,6 +47,13 @@ jobs:
 
       - name: Skia
         run: node third_party/glint/scripts/init_skia.mjs --prebuilt
+      # The prebuilt package for Linux has the libraries of Skia's modules, not their headers.
+      - name: Skia's module headers
+        if: runner.os == 'Linux'
+        run: |
+          git clone -q --depth 1 --branch chrome/m130 --filter=blob:none --sparse https://skia.googlesource.com/skia.git "$RUNNER_TEMP/skia"
+          git -C "$RUNNER_TEMP/skia" sparse-checkout set modules src include
+          cp -Rn "$RUNNER_TEMP"/skia/{modules,src,include} third_party/skia/src/skia/
       - name: iPlug2
         run: $EXAMPLE/setup.sh
 
