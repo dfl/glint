@@ -1,5 +1,5 @@
-# iPlug2 plugins with a web page drawn by glint instead of a WebView, on macOS
-# and Windows. Include after find_package(iPlug2) and glint's add_subdirectory():
+# iPlug2 plugins with a web page drawn by glint instead of a WebView, on macOS,
+# Windows and Linux. Include after find_package(iPlug2) and glint's add_subdirectory():
 #
 #   glint_iplug2_use()                      # before iplug_add_plugin(... UI WEBVIEW)
 #   iplug_add_plugin(Name ... UI WEBVIEW)
@@ -25,11 +25,23 @@ elseif(WIN32)
   target_sources(glint_page PRIVATE "${GLINT_IPLUG2_DIR}/glint_page_win32.cpp")
   target_link_libraries(glint_page PRIVATE glint::js glint::host_win32)
 else()
-  message(FATAL_ERROR "glint has no embedded view on this platform yet: use iPlug2's WebView")
+  target_sources(glint_page PRIVATE "${GLINT_IPLUG2_DIR}/glint_page_linux.cpp")
+  target_link_libraries(glint_page PRIVATE glint::js glint::host_linux)
 endif()
 
 # iPlug2::WebView carries its sources; ours takes the place of the platform's.
 function(glint_iplug2_use)
+  if(NOT APPLE AND NOT WIN32)
+    # Not WebView.cmake, which wants WebKitGTK
+    include("${IPLUG2_CMAKE_DIR}/IPlug.cmake")
+    set(_dir "${IPLUG2_DIR}/IPlug/Extras/WebView")
+    add_library(iPlug2::WebView INTERFACE IMPORTED GLOBAL)
+    target_sources(iPlug2::WebView INTERFACE "${_dir}/IPlugWebViewEditorDelegate.cpp" "${GLINT_IPLUG2_DIR}/glint_iwebview_linux.cpp")
+    target_include_directories(iPlug2::WebView INTERFACE "${_dir}" "${IPLUG2_DIR}/Dependencies/Extras/nlohmann")
+    target_compile_definitions(iPlug2::WebView INTERFACE WEBVIEW_EDITOR_DELEGATE NO_IGRAPHICS)
+    target_link_libraries(iPlug2::WebView INTERFACE iPlug2::IPlug glint_page ${CMAKE_DL_LIBS})
+    return()
+  endif()
   include("${IPLUG2_CMAKE_DIR}/WebView.cmake")
   if(APPLE)
     set(_source "${GLINT_IPLUG2_DIR}/glint_iwebview_mac.mm")
@@ -60,7 +72,14 @@ function(glint_iplug2_finish name web_dir)
         target_link_options(${name}-${_format} PRIVATE -Wl,-dead_strip)
       endif()
     endforeach()
-  elseif(WIN32)
+  elseif(NOT WIN32)
+    # As on macOS: only the entry points, which are marked in the sources
+    foreach(_format app clap vst3)
+      if(TARGET ${name}-${_format})
+        target_link_options(${name}-${_format} PRIVATE -Wl,--exclude-libs,ALL -Wl,--gc-sections)
+      endif()
+    endforeach()
+  else()
     # iPlug2 copies web resources on macOS and Linux; see findPage() in
     # glint_iwebview_win32.cpp for these places.
     foreach(_format app clap vst3)

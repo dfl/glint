@@ -426,10 +426,23 @@ protected:
     const int selectedId = (selectedIndex >= 0 && selectedIndex < static_cast<int>(options.size()))
       ? selectedIndex + 1
       : 0;
-    const auto life = lifeToken();
+    const std::weak_ptr<void> life = lifeToken();
+    if (mRoot && mRoot->onShowMenu)
+    {
+      float x = mRect.L, y = mRect.T;
+      for (const glint_element* p = mParent; p; p = p->mParent) { x -= p->mScrollLeft; y -= p->mScrollTop; }
+      mRoot->onShowMenu(glint_rect(x, y, x + mRect.W(), y + mRect.H()), items, selectedId, disabled, [this, life](int id) {
+        if (!life.expired()) _picked(id);
+      });
+      return;
+    }
     const int result = glint_platform::showSelectMenu(0, 0, items, selectedId, disabled);
-    if (life.expired()) return;   // the page went away meanwhile
-    if (result >= 1 && result - 1 < static_cast<int>(options.size()) && result != selectedId)
+    if (!life.expired()) _picked(result);   // the page may have gone away meanwhile
+  }
+
+  void _picked(int result)
+  {
+    if (result >= 1 && result - 1 < static_cast<int>(options.size()) && result - 1 != selectedIndex)
     {
       selectedIndex = result - 1;
       setDirty(false);

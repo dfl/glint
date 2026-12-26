@@ -961,6 +961,12 @@ public:
   /** Called when that or the size of the view changed. */
   std::function<void()> onMediaChange;
 
+  /** Set by a view that shows a <select>'s list itself, without blocking: under
+   *  the box (in the view), (id, text) items, the selected id, disabled ids, and
+   *  what to call with the id picked. */
+  std::function<void(const glint_rect&, std::vector<std::pair<int, std::string>>, int, std::vector<int>,
+                     std::function<void(int)>)> onShowMenu;
+
   /** Whether a media query list holds now. */
   bool matchesMedia(const std::string& query) const { return glint_css_media_matches(query, _currentMediaContext()); }
 

@@ -20,7 +20,7 @@ public:
   using message_fn = std::function<void(const std::string& json)>;
   using log_fn     = std::function<void(const std::string& level, const std::string& text)>;
 
-  /** A page of w x h points in `parent` (NSView*, HWND); null when it can't open.
+  /** A page of w x h points in `parent` (NSView*, HWND, XID); null when it can't open.
    *  Scripts send to onMessage with IPlugSendMsg(object). */
   static std::unique_ptr<glint_page> open(void* parent, int w, int h, message_fn onMessage, log_fn onLog = {});
   ~glint_page();
@@ -34,7 +34,15 @@ public:
 
   void  resize(int w, int h);
   void  hide(bool hidden);
-  void* nativeView() const;   // NSView*, HWND
+  void* nativeView() const;   // NSView*, HWND, XID
+
+#ifdef __linux__
+  /** The place in the parent and the pixels per point; a new page is at 0, 0 with one. */
+  void place(int x, int y, float scale);
+  /** To be called from a timer on the UI thread, about 50 times a second:
+   *  input, drawing and the timers of all pages. */
+  static void pump();
+#endif
 
 private:
   struct impl;

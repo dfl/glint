@@ -223,5 +223,15 @@ void glint_page::resize(int w, int h)
   eval("window.dispatchEvent(new Event('resize'))");
 }
 
+#ifdef __linux__
+void glint_page::hide(bool hidden) { mImpl->view->show(!hidden); }
+void glint_page::place(int x, int y, float scale) { mImpl->view->place(x, y, scale); }
+void glint_page::pump()
+{
+  glint_view::pump();
+  glint_page_run_timers();
+}
+#else
 void  glint_page::hide(bool hidden) { glint_page_show(nativeView(), !hidden); }
+#endif
 void* glint_page::nativeView() const { return mImpl->view->nativeHandle(); }

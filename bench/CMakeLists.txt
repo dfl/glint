@@ -121,6 +121,8 @@ if(TARGET glint::js)
     target_link_libraries(glint_js_test PRIVATE glint::js glint::host_mac)
   else()
     target_link_libraries(glint_js_test PRIVATE glint::js glint::host_linux)
+    add_executable(glint_view_linux_test glint_view_linux_test.cpp)   # xvfb-run it
+    target_link_libraries(glint_view_linux_test PRIVATE glint::js glint::host_linux)
   endif()
 
   if(APPLE)

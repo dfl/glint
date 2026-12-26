@@ -1107,6 +1107,9 @@ function main() {
         copyAppleLibraries(outDir, configName, arch, options.target);
       } else if (process.platform === 'linux') {
         copyLinuxLibraries(outDir, configName, arch);
+        writeBuildInfo(path.join(depsDir, 'linux', arch, configName), {
+          compiler: 'clang', config: configName, backend: options.backend, builtAt: new Date().toISOString()
+        });
       } else {
         copyLibraries(outDir, configName, arch);
         writeBuildInfo(path.join(depsDir, 'win', arch, configName), {

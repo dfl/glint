@@ -345,7 +345,10 @@ if(WIN32)
     "${CMAKE_CURRENT_LIST_DIR}/components/input/week/glint_week_input_bridge.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/components/input/time/glint_time_input_bridge.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/components/input/color/glint_input_colorpicker_bridge.cpp"
-    "${CMAKE_CURRENT_LIST_DIR}/platform/win32/glint_accessibility_win32.cpp")
+    "${CMAKE_CURRENT_LIST_DIR}/platform/win32/glint_accessibility_win32.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/render/glint_partial_paint.cpp")
+  set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/render/glint_partial_paint.cpp"
+    PROPERTIES COMPILE_FLAGS "/GR-")
   set_property(TARGET glint_host_win32_support PROPERTY
     MSVC_RUNTIME_LIBRARY "${GLINT_MSVC_RUNTIME_LIBRARY_EXPR}")
   target_link_libraries(glint_host_win32_support PRIVATE glint::host)
@@ -481,7 +484,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     "${CMAKE_CURRENT_LIST_DIR}/components/input/week/glint_week_input_bridge.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/components/input/time/glint_time_input_bridge.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/components/input/color/glint_input_colorpicker_bridge.cpp"
-    "${CMAKE_CURRENT_LIST_DIR}/platform/linux/glint_window_linux.cpp")
+    "${CMAKE_CURRENT_LIST_DIR}/platform/linux/glint_window_linux.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/platform/linux/glint_view_linux.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/render/glint_partial_paint.cpp")
+  set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/render/glint_partial_paint.cpp"
+    PROPERTIES COMPILE_FLAGS "-fno-rtti")
   target_compile_options(glint_host_linux_support PRIVATE
     -Wall -Wextra -Wno-unused-parameter)
   target_link_libraries(glint_host_linux_support PRIVATE glint::core)
@@ -496,9 +503,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # is omitted and the Skia lib's virtual destructor (compiled with SK_DEBUG)
   # fires "NVRefCnt was 0". On glint_core, so that glint::html and glint::js
   # get them too.
-  target_compile_definitions(glint_core INTERFACE
-    SK_TRIVIAL_ABI=[[clang::trivial_abi]]
-    SK_DEBUG)
+  # init_skia.mjs --source --config Release leaves a record: such a Skia has neither.
+  if(EXISTS "${_SKIA_LIB_ROOT}/${_SKIA_CONFIG_DIR}/glint_skia_build.json" AND _SKIA_CONFIG_DIR STREQUAL "Release")
+    set(_glint_skia_defs "")
+  else()
+    set(_glint_skia_defs "SK_TRIVIAL_ABI=[[clang::trivial_abi]]" SK_DEBUG)
+  endif()
+  target_compile_definitions(glint_core INTERFACE ${_glint_skia_defs})
   target_link_libraries(glint_host_linux INTERFACE
     glint::core
     glint_host_linux_support
