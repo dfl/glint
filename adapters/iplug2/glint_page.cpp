@@ -7,6 +7,7 @@
 #include "glint/glint_js/glint_js.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <deque>
 #include <filesystem>
@@ -78,6 +79,7 @@ struct glint_page::impl : std::enable_shared_from_this<impl>
   log_fn onLog;
   std::deque<std::string> messages;   // from the page, not delivered yet
   glint_page_timer pumpTimer, messageTimer;
+  std::chrono::steady_clock::time_point pumpAt;   // when pumpTimer fires
   bool running = false;               // a script is on the stack
 
   void log(const std::string& level, const std::string& text)
@@ -86,15 +88,19 @@ struct glint_page::impl : std::enable_shared_from_this<impl>
     else glint_page_print("glint_page " + level + ": " + text);
   }
 
-  // The page's timers and frames: a wake-up when one is due, none while idle.
+  // The page's timers and frames: a wake-up when the first is due, none while idle.
   void schedulePump()
   {
-    if (pumpTimer.pending() || running || !js) return;
+    if (running || !js) return;
     running = true;
     const double ms = js->nextDelayMs();
     running = false;
     if (ms < 0) return;
-    pumpTimer.start(std::max(ms, 1.0), [weak = weak_from_this()] {
+    const auto wait = std::chrono::duration<double, std::milli>(std::max(ms, 1.0));
+    const auto at = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(wait);
+    if (pumpTimer.pending() && pumpAt <= at) return;
+    pumpAt = at;
+    pumpTimer.start(wait.count(), [weak = weak_from_this()] {
       if (const auto self = weak.lock()) self->run([&] { self->js->pump(); });
     });
   }

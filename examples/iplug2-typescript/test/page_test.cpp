@@ -340,6 +340,10 @@ int main(int argc, char** argv)
                       "let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 2] < 120 && d[i + 3] > 200) n++; String(n > 0) }");
   };
   check(waitFor([&] { return trace() == "true"; }), "the scope draws the output");
+  page->eval("setTimeout(() => {}, 5000); 0");
+  waitFor([] { return false; }, 0.1);   // now it waits for that one
+  page->eval("window.soon = 0; setTimeout(() => { window.soon = 1; }, 50); 0");
+  check(waitFor([&] { return page->eval("String(window.soon)") == "1"; }, 1), "a timer runs in time while a longer one waits");
 
   page->resize(900, 500);
   check(page->eval("innerWidth + ' ' + innerHeight") == "900 500", "resizes", page->eval("innerWidth + ' ' + innerHeight"));
