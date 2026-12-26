@@ -473,6 +473,52 @@ void windowChecks()
     check(!d.doc.mKeyPrevented, "keydown: the next key starts afresh");
   }
 
+  // tabindex: in the Tab order (0) or only focused by a click (-1), also on its content.
+  {
+    Doc d;
+    glint_html_load_string(d.doc, "<style>div{position:absolute;left:0;width:100px;height:20px}#b{top:40px}#c{top:80px}</style>"
+                                  "<div id=a tabindex=0><span>text</span></div><div id=b tabindex=-1></div><div id=c>text</div>");
+    d.doc.updateStyleAndLayout();
+    const auto at = [&](int i) { return d.doc.mCanvas.mChildren.at(i).get(); };
+    const auto click = [&](float x, float y) {
+      glint_mouse_mod mod{}; mod.L = true;
+      d.doc.OnMouseDown(x, y, mod);
+      d.doc.OnMouseUp(x, y, mod);
+    };
+    const auto tab = [&] { glint_key_press k; k.vk = 0x09; d.doc.OnKeyDown(k); };
+    click(5, 8);
+    check(d.doc.getFocusedNode() == at(0), "tabindex: a click on its text focuses the element");
+    click(50, 50);
+    check(d.doc.getFocusedNode() == at(1), "tabindex: -1 is focused by a click");
+    tab();
+    check(d.doc.getFocusedNode() == at(0), "tabindex: Tab goes to 0, not to -1");
+    at(0)->removeAttribute("tabindex");
+    click(50, 50);
+    click(90, 8);
+    check(d.doc.getFocusedNode() != at(0), "tabindex: removed, a click doesn't focus");
+    at(2)->setAttribute("tabindex", "0");
+    tab();
+    check(d.doc.getFocusedNode() == at(2), "tabindex: set later");
+  }
+
+  // A button with a tabindex: Enter and Space click it.
+  {
+    Doc d;
+    glint_html_load_string(d.doc, "<button tabindex=0>Go</button>");
+    d.doc.updateStyleAndLayout();
+    int clicks = 0;
+    auto* b = d.doc.mCanvas.mChildren.at(0).get();
+    b->addEventListener("click", [&](glint_event&) { ++clicks; });
+    const auto key = [&](int vk, bool repeat = false) { glint_key_press k; k.vk = vk; k.repeat = repeat; d.doc.OnKeyDown(k); };
+    key(0x09);
+    check(d.doc.getFocusedNode() == b, "button: Tab reaches it");
+    key(0x20);
+    key(0x0D);
+    key(0x0D, true);
+    key('A');
+    check(clicks == 2, "button: Space and Enter click it, once per press");
+  }
+
   // text-align moves a line of text and inline elements together.
   {
     Doc d;

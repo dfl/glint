@@ -474,6 +474,9 @@ public:
   // controls; glint_element sets it to false during tree finalization.
   bool mTabStop = true;
 
+  /** Has a tabindex attribute: a click on its content focuses it too. */
+  bool mHasTabIndex = false;
+
   // Simple parameter value storage for host-integrated controls.
   // Populated by SetValue(); read by GetValue(). Subclasses may override both.
   double mParamValue = 0.0;
@@ -1069,11 +1072,21 @@ public:
       {
         if (a.second == value) return;
         a.second = std::move(value);
+        _tabIndexChanged(name, &a.second);
         _onAttributeChanged();
         return;
       }
     mAttributes.emplace_back(name, std::move(value));
+    _tabIndexChanged(name, &mAttributes.back().second);
     _onAttributeChanged();
+  }
+
+  /** 0 and up: in the Tab order (that of the tree); -1: focused by clicks and scripts only. */
+  void _tabIndexChanged(const std::string& name, const std::string* value)
+  {
+    if (name != "tabindex" || (!value && !mHasTabIndex)) return;
+    mHasTabIndex = mAcceptsFocus = value != nullptr;
+    mTabStop     = !value || std::strtol(value->c_str(), nullptr, 10) >= 0;
   }
 
   void removeAttribute(const std::string& name)
@@ -1082,6 +1095,7 @@ public:
       if (it->first == name)
       {
         mAttributes.erase(it);
+        _tabIndexChanged(name, nullptr);
         _onAttributeChanged();
         return;
       }
@@ -1907,8 +1921,11 @@ public:
     // Enable text selection on any element with innerText (unless opted out).
     if (!innerText.empty() && style.userSelect != "none")
     {
-      mAcceptsFocus = true;
-      mTabStop      = false;
+      if (!mHasTabIndex)
+      {
+        mAcceptsFocus = true;
+        mTabStop      = false;
+      }
       element.addEventListener("blur", [this](glint_event&) {
         if (mSelStart != -1 || mSelEnd != -1)
         {
@@ -2396,7 +2413,8 @@ public:
     // Focus ring — drawn inline at this element's z-order position so it never
     // paints above scene siblings with higher stacking order (e.g. open dropdowns).
     // Drawn after border, filter, mask, and scrollbars, but before siblings drawn later.
-    if (mIsFocused && mAcceptsFocus && mTabStop && _isFocusViaKeyboard() && _rootCanvas)
+    // A page's own `outline`, also none, takes its place.
+    if (mIsFocused && mAcceptsFocus && mTabStop && _isFocusViaKeyboard() && _rootCanvas && computedStyle.outline.empty())
     {
       const glint_rect _fr = GetPaintRECT();
       SkPaint _fp;
