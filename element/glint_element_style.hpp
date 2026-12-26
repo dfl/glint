@@ -651,6 +651,7 @@
       H.of(p.fontWeight); H.s(p.fontFamily); H.s(p.fontStyle); H.s(p.letterSpacing); H.s(p.textTransform); H.s(p.textShadow); H.s(p.accentColor);
       H.i(static_cast<int>(p.textAlign.value)); H.s(p.whiteSpace); H.s(p.userSelect);
     }
+    H.b(_isSpaceBetweenItems());
     float rootFontPx = 0.f, viewportW = 0.f, viewportH = 0.f;
     _relativeUnitBases(rootFontPx, viewportW, viewportH);
     H.f(rootFontPx); H.f(viewportW); H.f(viewportH);
@@ -669,6 +670,14 @@
     if (!sVerifyIncrementalStyle) return;
     if (glint_style_serialize(_mergedStyle()) != glint_style_serialize(computedStyle))
       ++glint_perf().styleVerifyFailures;
+  }
+
+  /** Text of spaces alone in a flex or grid container: not an item. */
+  bool _isSpaceBetweenItems() const
+  {
+    return mParent && typeNameOverride == "#text"
+        && (_isFlexDisplay(mParent->computedStyle.display) || _isGridDisplay(mParent->computedStyle.display))
+        && innerText.find_first_not_of(" \t\r\n") == std::string::npos;
   }
 
   glint_style _mergedStyle() const
@@ -921,6 +930,8 @@
 
     for (glint_length* side : { &r.left, &r.top, &r.right, &r.bottom })
       if (side->raw == "auto") side->raw.clear();   // as if not set
+
+    if (_isSpaceBetweenItems()) r.display = "none";
 
     // display: contents: no box of its own, only its children count.
     if (r.display == "contents")

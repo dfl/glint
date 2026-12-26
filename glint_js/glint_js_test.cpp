@@ -184,6 +184,14 @@ int main()
     expect(p, "place-self", "at('h')", "175 55 30 20");
   }
   {
+    // Spaces in a container that was hidden when the page was parsed.
+    Page p("<style>#f { display: flex; gap: 8px; width: 200px; } #f[hidden] { display: none; } i { width: 20px; height: 20px; }</style>"
+           "<div id=f hidden><i></i> <i></i> <i></i></div>");
+    p.doc.updateStyleAndLayout();
+    p.js->eval("const f = document.getElementById('f'); f.hidden = false; const lefts = () => [...f.querySelectorAll('i')].map((i) => i.getBoundingClientRect().left - f.getBoundingClientRect().left).join()");
+    expect(p, "are not items", "lefts()", "0,28,56");
+  }
+  {
     // A generated box after an element's own text, in a flex container.
     Page p("<style>button { display: flex; justify-content: space-between; align-items: center; width: 100px; height: 20px; padding: 0; background: #fff; }"
            "button::after { content: ''; width: 30px; height: 10px; background: #f00; }</style><button id=b>Ab</button><button id=n>Ab</button>");
