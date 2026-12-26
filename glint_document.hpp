@@ -1054,7 +1054,7 @@ public:
   bool isFocusVisible() const
   {
     const auto* n = mFocusedNode;
-    return n && (n->consumesCtrlA() || (mFocusViaKeyboard && (n->mTabStop || n->mHasTabIndex || mScriptFocus)));
+    return n && (n->consumesCtrlA() || (mFocusViaKeyboard && (n->mTabStop || n->mHasTabIndex || mScriptFocus || std::string_view(n->tagName()) == "button")));
   }
   /** The focused node, unless it only has the focus to have its text selected
    *  (document.activeElement). */

@@ -1067,11 +1067,6 @@ public:
    *  sibling are re-evaluated on the next full restyle. */
   void setAttribute(const std::string& name, std::string value)
   {
-    if (name == "tabindex")
-    {
-      mHasTabIndex = mAcceptsFocus = true;
-      mTabStop = std::atoi(value.c_str()) >= 0;
-    }
     for (auto& a : mAttributes)
       if (a.first == name)
       {

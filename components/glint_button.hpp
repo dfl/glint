@@ -97,23 +97,6 @@ public:
     if (wasPressed && mRect.Contains(x, y) && onClick) onClick();
   }
 
-  // ── Keys ──────────────────────────────────────────────────────────────────
-
-  // Focused (by a tabindex), Enter and Space click it, as in browsers.
-  bool OnKeyDown(const glint_key_press& key) override
-  {
-    if ((key.vk != 0x0D && key.vk != 0x20) || key.ctrl || key.alt) return glint_element::OnKeyDown(key);
-    if (key.repeat || isFormControlDisabled()) return true;
-    const auto life = lifeToken();
-    glint_mouse_event e;
-    e.type       = "click";
-    e.bubbles    = true;
-    e.cancelable = true;
-    dispatchDOMEvent(e);
-    if (!life.expired() && !e.defaultPrevented && onClick) onClick();
-    return true;
-  }
-
   // ── Draw ──────────────────────────────────────────────────────────────────
 
   void Draw(glint_canvas& g) override
