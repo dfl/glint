@@ -254,6 +254,20 @@ target_include_directories(glint_core INTERFACE
   $<INSTALL_INTERFACE:${_GLINT_INSTALL_SKIA_INCLUDE_ROOT}/modules/svg/include>
 )
 
+# Objective-C classes are global to the process: when two plugins in one host
+# both contain glint, the classes of the first one loaded serve both. A plugin
+# sets a prefix of its own, best with its version in it ("MyPlugin_1_2_").
+set(GLINT_OBJC_PREFIX "" CACHE STRING "Prefix for glint's Objective-C class names on macOS")
+if(APPLE AND GLINT_OBJC_PREFIX)
+  if(NOT GLINT_OBJC_PREFIX MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
+    message(FATAL_ERROR "GLINT_OBJC_PREFIX is not an identifier: ${GLINT_OBJC_PREFIX}")
+  endif()
+  foreach(_class GlintMacView GlintCoreCursor GlintPopupPanel GlintWindowMacNSView
+                 GlintWindowMacDelegate GlintWindowMacTimerTarget _GlintMenuTracker)
+    target_compile_definitions(glint_core INTERFACE "${_class}=${GLINT_OBJC_PREFIX}${_class}")
+  endforeach()
+endif()
+
 # On Windows/Linux: resolve Skia libs by name through the computed lib directory.
 # On Apple: full-path lib links are provided by glint::host_mac instead.
 if(NOT APPLE)
