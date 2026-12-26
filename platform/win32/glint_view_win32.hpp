@@ -20,8 +20,14 @@
 #include "glint_accessibility_win32.hpp"
 #include "glint_renderer_backend_win32.hpp"
 #include "glint_win32_host_shared.hpp"
+#include "../../render/glint_partial_paint.hpp"
+
+#include <commctrl.h>
+#include <ole2.h>
+#include <shellapi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -406,8 +412,263 @@ private:
     mDocument->mCanvas.style.flexDirection = "column";
     updateDocumentBounds();
 
+    mDocument->prefersDarkColorScheme = mTheme.dark();
+    mDocument->onShowMenu = [this](const glint_rect& r, std::vector<std::pair<int, std::string>> items, int selected,
+                                   std::vector<int> disabled, std::function<void(int)> picked) {
+      POINT at = { std::lround(r.L * mDpr), std::lround(r.B * mDpr) };
+      ::ClientToScreen(mHWND, &at);
+      // It runs until something is picked, and the view may be gone by then.
+      picked(showMenu(mHWND, at, items, selected, disabled));
+    };
+
     if (mOptions.onDocumentCreated)
       mOptions.onDocumentCreated(*mDocument);
+  }
+
+  static int showMenu(HWND owner, POINT at, const std::vector<std::pair<int, std::string>>& items, int selected, const std::vector<int>& disabled)
+  {
+    HMENU menu = ::CreatePopupMenu();
+    if (!menu) return 0;
+    for (const auto& [id, label] : items)
+    {
+      wchar_t wide[512] = {};
+      ::MultiByteToWideChar(CP_UTF8, 0, label.c_str(), -1, wide, 511);
+      const bool off = std::find(disabled.begin(), disabled.end(), id) != disabled.end();
+      ::AppendMenuW(menu, MF_STRING | (off ? MF_GRAYED : MF_ENABLED) | (id == selected ? MF_CHECKED : 0u), static_cast<UINT_PTR>(id), wide);
+    }
+    const int picked = static_cast<int>(::TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, at.x, at.y, 0, owner, nullptr));
+    ::DestroyMenu(menu);
+    return picked;
+  }
+
+  // ── Dark mode ─────────────────────────────────────────────────────────────
+  // WM_SETTINGCHANGE only reaches top-level windows, so the registry tells.
+  class theme
+  {
+  public:
+    theme()
+    {
+      ::RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 0, KEY_READ | KEY_NOTIFY, &mKey);
+      mEvent = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+      watch();
+    }
+    ~theme()
+    {
+      if (mKey) ::RegCloseKey(mKey);
+      if (mEvent) ::CloseHandle(mEvent);
+    }
+    theme(const theme&) = delete;
+    theme& operator=(const theme&) = delete;
+
+    bool dark() const
+    {
+      DWORD light = 1, size = sizeof light;
+      if (mKey) ::RegQueryValueExW(mKey, L"AppsUseLightTheme", nullptr, nullptr, reinterpret_cast<BYTE*>(&light), &size);
+      return light == 0;
+    }
+    bool changed()
+    {
+      if (!mEvent || ::WaitForSingleObject(mEvent, 0) != WAIT_OBJECT_0) return false;
+      watch();
+      return true;
+    }
+
+  private:
+    void watch() { if (mKey && mEvent) ::RegNotifyChangeKeyValue(mKey, FALSE, REG_NOTIFY_CHANGE_LAST_SET, mEvent, TRUE); }
+    HKEY mKey = nullptr;
+    HANDLE mEvent = nullptr;
+  };
+
+  void setDark(bool on)
+  {
+    if (!mDocument || mDocument->prefersDarkColorScheme == on) return;
+    mDocument->prefersDarkColorScheme = on;
+    mDocument->setDirty();
+    if (mDocument->onMediaChange) mDocument->onMediaChange();
+  }
+
+  // ── title="..." ───────────────────────────────────────────────────────────
+
+  TTTOOLINFOW tipInfo()
+  {
+    TTTOOLINFOW info = {};
+    info.cbSize = TTTOOLINFOW_V2_SIZE;   // without version 6 of the controls, as in many hosts, a longer one is refused
+    info.hwnd = mHWND;
+    info.uId = 1;
+    info.uFlags = TTF_SUBCLASS;
+    info.lpszText = mTipText.data();
+    ::GetClientRect(mHWND, &info.rect);
+    return info;
+  }
+
+  void updateTip(const std::string& title)
+  {
+    if (title == mTipTitle) return;
+    mTipTitle = title;
+    const int length = ::MultiByteToWideChar(CP_UTF8, 0, title.c_str(), -1, nullptr, 0);
+    mTipText.assign(static_cast<std::size_t>(std::max(length, 1)), L'\0');
+    ::MultiByteToWideChar(CP_UTF8, 0, title.c_str(), -1, mTipText.data(), length);
+    if (!mTip)
+    {
+      const INITCOMMONCONTROLSEX controls = { sizeof controls, ICC_BAR_CLASSES };
+      ::InitCommonControlsEx(&controls);
+      mTip = ::CreateWindowExW(WS_EX_TOPMOST | WS_EX_TRANSPARENT, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
+                               CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, mHWND, nullptr, glint_win32_host::moduleInstance(), nullptr);
+      if (!mTip) return;
+      auto info = tipInfo();
+      ::SendMessageW(mTip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&info));
+      ::SendMessageW(mTip, TTM_SETMAXTIPWIDTH, 0, std::lround(320.f * mDpr));
+    }
+    auto info = tipInfo();
+    ::SendMessageW(mTip, TTM_POP, 0, 0);
+    ::SendMessageW(mTip, TTM_NEWTOOLRECTW, 0, reinterpret_cast<LPARAM>(&info));
+    ::SendMessageW(mTip, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&info));   // none for an empty one
+  }
+
+  // ── Files from another program ────────────────────────────────────────────
+
+  class drop_target final : public IDropTarget
+  {
+  public:
+    explicit drop_target(glint_view_win32& view) : mView(&view) {}
+    void leaveView() { mView = nullptr; }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override
+    {
+      if (!out) return E_POINTER;
+      *out = ::IsEqualIID(id, IID_IUnknown) || ::IsEqualIID(id, IID_IDropTarget) ? this : nullptr;
+      if (!*out) return E_NOINTERFACE;
+      AddRef();
+      return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++mCount; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+      const ULONG left = --mCount;
+      if (!left) delete this;
+      return left;
+    }
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD, POINTL at, DWORD* effect) override
+    {
+      mPaths = pathsOf(data);
+      return tell(glint_file_drag::over, at, effect);
+    }
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL at, DWORD* effect) override { return tell(glint_file_drag::over, at, effect); }
+    HRESULT STDMETHODCALLTYPE DragLeave() override
+    {
+      DWORD none = 0;
+      const auto result = tell(glint_file_drag::leave, mLast, &none);
+      mPaths.clear();
+      return result;
+    }
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD, POINTL at, DWORD* effect) override
+    {
+      mPaths = pathsOf(data);
+      const auto result = tell(glint_file_drag::drop, at, effect);
+      mPaths.clear();
+      return result;
+    }
+
+  private:
+    HRESULT tell(glint_file_drag what, POINTL at, DWORD* effect)
+    {
+      mLast = at;
+      bool taken = false;
+      if (mView && mView->mHWND && !mPaths.empty())
+      {
+        POINT p = { at.x, at.y };
+        ::ScreenToClient(mView->mHWND, &p);
+        const float scale = mView->mDpr > 0.f ? mView->mDpr : 1.f;
+        taken = mView->mOptions.onFiles(what, static_cast<float>(p.x) / scale, static_cast<float>(p.y) / scale, mPaths);
+        if (mView) mView->requestRedrawInternal();
+      }
+      if (effect) *effect = taken ? (*effect & DROPEFFECT_COPY) : DROPEFFECT_NONE;
+      return S_OK;
+    }
+
+    static std::vector<std::string> pathsOf(IDataObject* data)
+    {
+      std::vector<std::string> out;
+      FORMATETC format = { CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+      STGMEDIUM medium = {};
+      if (!data || FAILED(data->GetData(&format, &medium))) return out;
+      const HDROP files = static_cast<HDROP>(medium.hGlobal);
+      const UINT count = ::DragQueryFileW(files, 0xFFFFFFFF, nullptr, 0);
+      for (UINT i = 0; i < count; ++i)
+      {
+        std::wstring wide(::DragQueryFileW(files, i, nullptr, 0) + 1u, L'\0');
+        ::DragQueryFileW(files, i, wide.data(), static_cast<UINT>(wide.size()));
+        std::string path(static_cast<std::size_t>(::WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, nullptr, 0, nullptr, nullptr)), '\0');
+        ::WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, path.data(), static_cast<int>(path.size()), nullptr, nullptr);
+        path.pop_back();   // the terminator
+        out.push_back(std::move(path));
+      }
+      ::ReleaseStgMedium(&medium);
+      return out;
+    }
+
+    glint_view_win32* mView;
+    std::atomic<ULONG> mCount{ 1 };
+    std::vector<std::string> mPaths;
+    POINTL mLast = {};
+  };
+
+  void acceptDrops()
+  {
+    if (!mOptions.onFiles) return;
+    mOle = SUCCEEDED(::OleInitialize(nullptr));   // counted: the host mostly has
+    mDrop = new drop_target(*this);
+    if (FAILED(::RegisterDragDrop(mHWND, mDrop)))
+    {
+      mDrop->Release();
+      mDrop = nullptr;
+    }
+  }
+
+  void stopDrops()
+  {
+    if (mDrop)
+    {
+      ::RevokeDragDrop(mHWND);
+      mDrop->leaveView();
+      mDrop->Release();
+      mDrop = nullptr;
+    }
+    if (mOle) ::OleUninitialize();
+    mOle = false;
+  }
+
+  // Only what changed, on the CPU; what Windows wants again comes from the bitmap.
+  void paintParts()
+  {
+    PAINTSTRUCT paintStruct = {};
+    HDC context = ::BeginPaint(mHWND, &paintStruct);
+    const RECT asked = paintStruct.rcPaint;
+    ::EndPaint(mHWND, &paintStruct);
+    if (!context) return;
+
+    if (mPixels.width() != mWpx || mPixels.height() != mHpx)
+    {
+      mPixels.allocN32Pixels(mWpx, mHpx);
+      mPainter.invalidate(0);
+    }
+    if (!mDocument->mCanvas.mKeptBackground)
+      mDocument->mCanvas.mKeptBackground = std::make_unique<glint_element::glint_kept_background>();
+    mRedrawRequested = false;
+    const bool changed = mPainter.record(mWpx, mHpx, mDpr, clearColor(), [this](SkCanvas& canvas) { mDocument->DrawToCanvas(canvas); });
+    if (changed)
+    {
+      SkCanvas canvas(mPixels);
+      mPainter.paint(0, canvas);
+    }
+    // A fresh context: BeginPaint's draws in the asked region only
+    context = ::GetDC(mHWND);
+    if (!context) return;
+    // Copying is cheap next to drawing, and Windows may have lost what it asks for.
+    glint_win32_surface::presentBitmapPart(context, mPixels, SkIRect::MakeLTRB(asked.left, asked.top, asked.right, asked.bottom));
+    if (changed)
+      for (SkRegion::Iterator it(mPainter.damage()); !it.done(); it.next()) glint_win32_surface::presentBitmapPart(context, mPixels, it.rect());
+    ::ReleaseDC(mHWND, context);
   }
 
   void logRequestedBackend() const
@@ -608,6 +869,7 @@ private:
       return;
     }
     mDocument->renderBackend = { glint_backend_name(mActiveBackend), mRenderer->isGpu() };
+    if (mActiveBackend == glint_backend::CPU) return paintParts();
 
     double drawMs = 0.0;
     double presentMs = 0.0;
@@ -722,6 +984,7 @@ private:
         // 10 ms (USER_TIMER_MINIMUM): every system tick, 64 Hz at the default 15.6 ms resolution. 16 ms rounded up to
         // two ticks (31 ms): animations ran at 32 fps.
         ::SetTimer(hwnd, kAnimTimer, USER_TIMER_MINIMUM, nullptr);
+        self->acceptDrops();
         return 0;
 
       case WM_SIZE:
@@ -821,6 +1084,9 @@ private:
 
       case WM_DESTROY:
         ::KillTimer(hwnd, kAnimTimer);
+        self->stopDrops();
+        if (self->mTip) ::DestroyWindow(self->mTip);
+        self->mTip = nullptr;
         self->mAccessibility.reset();
         self->destroyRenderer();
         self->mDocument.reset();
@@ -862,6 +1128,8 @@ private:
       case WM_MOUSEMOVE:
       {
         glint_win32_host::routeMouseMove(hwnd, self->mDocument.get(), self->mPrevX, self->mPrevY, wp, lp, self->mDpr);
+        if (self->mDocument)
+          self->updateTip(wp & (MK_LBUTTON | MK_MBUTTON | MK_RBUTTON) ? std::string() : self->mDocument->titleAt(self->mPrevX, self->mPrevY));
         self->requestRedrawInternal();  // capped: see requestRedrawInternal
         return 0;
       }
@@ -906,19 +1174,36 @@ private:
       {
         if (self->mDocument)
         {
-          const glint_key_press keyPress = glint_win32_host::virtualKeyPress(wp);
-          self->mDocument->OnKeyDown(keyPress);
+          const glint_key_press keyPress = glint_win32_host::virtualKeyPress(hwnd, wp, lp);
+          const bool used = self->mDocument->OnKeyDown(keyPress);
+          if (!self->mDocument) return 0;   // the page closed the view
+          MSG text;
+          if (self->mDocument->mKeyPrevented)
+            while (::PeekMessageW(&text, hwnd, WM_CHAR, WM_DEADCHAR, PM_REMOVE)) {}
+          else if (!used && !self->mDocument->focusTakesText())
+          {
+            // The host's, as Space for play. Its loop makes the text anew.
+            while (::PeekMessageW(&text, hwnd, WM_CHAR, WM_DEADCHAR, PM_REMOVE)) {}
+            ::PostMessageW(self->mParent, msg, wp, lp);
+          }
         }
         self->requestRedrawInternal();  // capped
         return 0;
       }
 
+      case WM_SETFOCUS:
+      case WM_KILLFOCUS:
+        if (self->mDocument) self->mDocument->setWindowFocus(msg == WM_SETFOCUS);
+        self->requestRedrawInternal();
+        return 0;
+
       case WM_KEYUP:
       {
         if (self->mDocument)
         {
-          const glint_key_press keyPress = glint_win32_host::virtualKeyPress(wp);
-          self->mDocument->OnKeyUp(keyPress);
+          const glint_key_press keyPress = glint_win32_host::virtualKeyPress(hwnd, wp, lp);
+          if (!self->mDocument->OnKeyUp(keyPress) && self->mDocument && !self->mDocument->focusTakesText())
+            ::PostMessageW(self->mParent, msg, wp, lp);
         }
         return 0;
       }
@@ -929,6 +1214,7 @@ private:
           // Run tasks posted from other threads (see initDocument()).
           if (self->mDocument) self->mDocument->taskQueue()->drain();
           if (self->mAccessibility) self->mAccessibility->poll();
+          if (self->mTheme.changed()) self->setDark(self->mTheme.dark());
           if (!self->mDocument) return 0;
 
           if (!glint_win32_host::shouldScheduleTimerRedraw(self->mDocument.get(), self->mRedrawRequested))
@@ -973,5 +1259,13 @@ private:
   double mLastPaintPresentMsSample = 0.0;
   std::chrono::steady_clock::time_point mLastTelemetryLogTime{};
   std::unique_ptr<glint_accessibility_win32> mAccessibility;
+  theme mTheme;
+  HWND mTip = nullptr;
+  std::string mTipTitle;
+  std::wstring mTipText;
+  drop_target* mDrop = nullptr;
+  bool mOle = false;
+  glint_partial_painter mPainter;
+  SkBitmap mPixels;
   std::unique_ptr<glint_renderer_backend_win32> mRenderer;
 };

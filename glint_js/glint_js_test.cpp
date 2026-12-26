@@ -185,7 +185,7 @@ int main()
   }
   {
     // Text keeps its line in a box of its own width, wherever that starts.
-    Page p("<style>.r { display: flex; } .r span { overflow: hidden; text-overflow: ellipsis; } .r i { flex-shrink: 0; height: 5px; }</style><div id=all></div>");
+    Page p("<style>.r { display: flex; line-height: 20px; } .r span { overflow: hidden; text-overflow: ellipsis; } .r i { flex-shrink: 0; height: 5px; }</style><div id=all></div>");
     p.js->eval("document.getElementById('all').innerHTML = Array.from({ length: 40 }, (_, i) => `<div class=r><i style='width:${i * .37}px'></i><span>${'no loop, '.repeat(1 + i % 5)}x</span></div>`).join('')");
     p.doc.updateStyleAndLayout();
     expect(p, "no text of its own width wraps", "new Set([...document.querySelectorAll('.r')].map((r) => r.offsetHeight)).size", "1");

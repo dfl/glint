@@ -362,6 +362,7 @@ target_link_libraries(glint_host_win32 INTERFACE
   shell32
   ole32
   advapi32
+  comctl32
   comdlg32
   windowscodecs
   uiautomationcore

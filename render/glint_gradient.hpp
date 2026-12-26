@@ -442,9 +442,9 @@ inline void read_place(const std::vector<std::string>& t, layer& l)
 {
   if (t.empty()) return;
   // An edge, then how far from it.
-  const auto from_edge = [](amount& to, bool far, const amount* by) {
-    to = far ? amount{ 1.f, 0.f } : amount{};
-    if (by) { to.share += far ? -by->share : by->share; to.abs += far ? -by->abs : by->abs; }
+  const auto from_edge = [](amount& to, bool end, const amount* by) {
+    to = end ? amount{ 1.f, 0.f } : amount{};
+    if (by) { to.share += end ? -by->share : by->share; to.abs += end ? -by->abs : by->abs; }
   };
   l.x = l.y = { 0.5f, 0.f };
   bool xDone = false;

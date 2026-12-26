@@ -98,7 +98,7 @@ int main()
     #a { position: absolute; left: 0; top: 0; width: 50px; height: 50px; background: #0000ff; }
     select { position: absolute; left: 100px; top: 0; width: 80px; height: 20px; }
     input { position: absolute; left: 100px; top: 100px; width: 80px; height: 20px; }</style>
-    <div id=a></div><select id=s><option value=x>One</option><option value=y>Two</option><option value=z>Three</option></select><input id=t>
+    <div id=a title="A tip"></div><select id=s><option value=x>One</option><option value=y>Two</option><option value=z>Three</option></select><input id=t>
     <script>var log = []; const a = document.getElementById('a');
       a.addEventListener('pointerdown', e => { a.setPointerCapture(e.pointerId); log.push('down'); a.style.background = '#00ff00'; });
       a.addEventListener('pointermove', e => { if (e.buttons) log.push('move' + Math.round(e.clientX)); });
@@ -180,8 +180,23 @@ int main()
     key(w, true, XK_Return);
     check(p.eval("document.getElementById('s').value") == "z", "arrow and Enter pick");
     mouse(w, 'd', 140, 10, 1, 8000);
+    mouse(w, 'u', 140, 10, 1, 8050);
+    check(listWindow() != 0, "opens again");
     key(w, true, XK_Escape);
     check(listWindow() == 0 && p.eval("document.getElementById('s').value") == "z", "Escape closes it");
+
+    // title: after resting there
+    mouse(w, 'm', 20, 40, 0);
+    check(listWindow() == 0, "no tip at once");
+    ::usleep(750000);
+    check(listWindow() != 0, "a tip after a while");
+    key(w, true, XK_Shift_L);
+    check(listWindow() == 0, "a key takes it away");
+
+    p.eval("log.length = 0");
+    key(w, true, XK_Left);
+    key(w, true, XK_KP_Enter);
+    check(p.eval("log.join(' ')").rfind("ArrowLeft:ArrowLeft NumpadEnter:", 0) == 0, "the keys that aren't in the main block");
 
     // A file from another program
     const auto atom = [](const char* n) { return XInternAtom(X, n, False); };

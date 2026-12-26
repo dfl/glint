@@ -60,7 +60,7 @@ struct glint_view_options
   std::function<void(glint_document&)> onDocumentCreated;
   SkColor       clearColor = SkColorSetARGB(255, 20, 20, 20);
   /** Files dragged from outside, at x, y in the view; false refuses them.
-   *  Unset: the view takes no drops. macOS only so far. */
+   *  Unset: the view takes no drops. */
   std::function<bool(glint_file_drag, float x, float y, const std::vector<std::string>& paths)> onFiles;
 };
 

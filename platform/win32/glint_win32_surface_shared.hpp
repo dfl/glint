@@ -51,6 +51,23 @@ inline void updateDocumentBounds(glint_document& document, int width, int height
   document.mLayoutDirty = true;
 }
 
+// One part of the bitmap, at the same place of the window.
+inline void presentBitmapPart(HDC deviceContext, const SkBitmap& bitmap, SkIRect part)
+{
+  if (!part.intersect(SkIRect::MakeWH(bitmap.width(), bitmap.height()))) return;
+  // Rows count from the part's first, so the DIB is as high as the part.
+  BITMAPINFO info = {};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = bitmap.width();
+  info.bmiHeader.biHeight = -part.height();
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  info.bmiHeader.biCompression = BI_RGB;
+  ::StretchDIBits(deviceContext, part.left(), part.top(), part.width(), part.height(),
+                  part.left(), 0, part.width(), part.height(),
+                  bitmap.getAddr32(0, part.top()), &info, DIB_RGB_COLORS, SRCCOPY);
+}
+
 inline void presentBitmapToWindow(HDC deviceContext, const SkBitmap& bitmap, int width, int height)
 {
   BITMAPINFO bitmapInfo = {};

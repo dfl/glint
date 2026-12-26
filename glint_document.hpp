@@ -961,6 +961,15 @@ public:
   /** Called when that or the size of the view changed. */
   std::function<void()> onMediaChange;
 
+  /** The tooltip there: title="..." of the element or the nearest around it. */
+  std::string titleAt(float x, float y)
+  {
+    bool found = false;
+    for (auto* el = elementFromPoint(x, y); el; el = el->mParent)
+      if (auto title = el->getAttribute("title", found); found) return title;
+    return {};
+  }
+
   /** Set by a view that shows a <select>'s list itself, without blocking: under
    *  the box (in the view), (id, text) items, the selected id, disabled ids, and
    *  what to call with the id picked. */

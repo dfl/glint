@@ -2,6 +2,7 @@
 #include "../../glint_standalone.hpp"
 #include "glint_view_linux.hpp"
 #include "../../render/glint_partial_paint.hpp"
+#include "../glint_key_codes.hpp"
 #include "../../components/glint_select.hpp"
 
 #include "include/core/SkFont.h"
@@ -94,37 +95,28 @@ int virtualKey(KeySym s)
   }
 }
 
-// DOM KeyboardEvent.code by X keycode (Linux input code + 8)
-const char* codeOf(unsigned keycode)
+// The PC scan code of the keys that have an extended one; X counts them on from 96
+unsigned xExtended(unsigned keycode)
 {
-  static const char* const kCodes[] = {
-    "Escape", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Digit0",
-    "Minus", "Equal", "Backspace", "Tab", "KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO",
-    "KeyP", "BracketLeft", "BracketRight", "Enter", "ControlLeft", "KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH",
-    "KeyJ", "KeyK", "KeyL", "Semicolon", "Quote", "Backquote", "ShiftLeft", "Backslash", "KeyZ", "KeyX", "KeyC",
-    "KeyV", "KeyB", "KeyN", "KeyM", "Comma", "Period", "Slash", "ShiftRight", "NumpadMultiply", "AltLeft", "Space",
-    "CapsLock", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "NumLock", "ScrollLock", "Numpad7",
-    "Numpad8", "Numpad9", "NumpadSubtract", "Numpad4", "Numpad5", "Numpad6", "NumpadAdd", "Numpad1", "Numpad2",
-    "Numpad3", "Numpad0", "NumpadDecimal", "", "", "IntlBackslash", "F11", "F12",
-  };
-  constexpr unsigned count = sizeof kCodes / sizeof *kCodes;
-  if (keycode >= 9 && keycode - 9 < count) return kCodes[keycode - 9];
   switch (keycode)
   {
-    case 104: return "NumpadEnter";
-    case 105: return "ControlRight";
-    case 106: return "NumpadDivide";
-    case 108: return "AltRight";
-    case 110: return "Home";
-    case 111: return "ArrowUp";
-    case 112: return "PageUp";
-    case 113: return "ArrowLeft";
-    case 114: return "ArrowRight";
-    case 115: return "End";
-    case 116: return "ArrowDown";
-    case 117: return "PageDown";
-    case 119: return "Delete";
-    default: return "";
+    case 104: return 0x1C;
+    case 105: return 0x1D;
+    case 106: return 0x35;
+    case 108: return 0x38;
+    case 110: return 0x47;
+    case 111: return 0x48;
+    case 112: return 0x49;
+    case 113: return 0x4B;
+    case 114: return 0x4D;
+    case 115: return 0x4F;
+    case 116: return 0x50;
+    case 117: return 0x51;
+    case 118: return 0x52;
+    case 119: return 0x53;
+    case 133: return 0x5B;
+    case 134: return 0x5C;
+    default: return 0;
   }
 }
 
@@ -237,6 +229,18 @@ struct glint_view_linux::impl
     std::function<void(int)> picked;
   } menu;
 
+  // title="...": shown where the pointer has rested
+  struct
+  {
+    Window window = 0;
+    GC gc = nullptr;
+    SkBitmap pixels;
+    std::string text;
+    int x = 0, y = 0;   // on the screen
+    clock_type::time_point due;
+    bool waits = false;
+  } tip;
+
   // A drag from another program (XDND)
   struct
   {
@@ -292,6 +296,7 @@ struct glint_view_linux::impl
   {
     auto& doc = *view.mDocument;
     doc.taskQueue()->drain();
+    if (tip.waits && clock_type::now() >= tip.due) showTip();
     const auto* focused = doc.getFocusedNode();
     if (view.mRedrawRequested ||
         (focused && focused->wantsPeriodicRedraw() && clock_type::now() >= focused->nextPeriodicRedrawTime()))
@@ -345,7 +350,7 @@ struct glint_view_linux::impl
     k.ctrl = e.state & ControlMask;
     k.alt = e.state & Mod1Mask;
     k.meta = e.state & Mod4Mask;
-    k.code = codeOf(e.keycode);
+    k.code = glint_key_code(xExtended(e.keycode) ? xExtended(e.keycode) : e.keycode - 8, xExtended(e.keycode) != 0);
     k.repeat = press && keysDown[code];
     keysDown[code] = press;
     const std::string text = textOf(typed);
@@ -356,7 +361,7 @@ struct glint_view_linux::impl
     auto& doc = *view.mDocument;
     const bool used = press ? doc.OnKeyDown(k) : doc.OnKeyUp(k);
     view.requestRedraw();
-    if (used) return;
+    if (used || doc.focusTakesText()) return;
     // The host's shortcuts, as Space for play
     XKeyEvent forward = e;
     forward.window = parent;
@@ -382,6 +387,7 @@ struct glint_view_linux::impl
       mod.L = e.button == Button1;
       mod.Mid = e.button == Button2;
       mod.R = e.button == Button3;
+      if (e.button == Button1) left = press;   // before the page: a list it opens takes the release
       if (press)
       {
         XSetInputFocus(display, window, RevertToParent, e.time);
@@ -391,7 +397,6 @@ struct glint_view_linux::impl
         doc.OnMouseDown(x, y, mod);
       }
       else doc.OnMouseUp(x, y, mod);
-      if (e.button == Button1) left = press;
     }
     view.requestRedraw();
   }
@@ -408,6 +413,16 @@ struct glint_view_linux::impl
     if (mod.L) doc.OnMouseDrag(x, y, dx, dy, mod);
     else doc.OnMouseOver(x, y, mod, dx, dy);
     setCursor(doc.getCursorAtPoint(x, y));
+    const auto title = left || menu.window ? std::string() : doc.titleAt(x, y);
+    if (title != tip.text) hideTip();
+    tip.text = title;
+    if (!tip.window && !title.empty())
+    {
+      tip.waits = true;
+      tip.due = clock_type::now() + std::chrono::milliseconds(700);
+      tip.x = e.xmotion.x_root;
+      tip.y = e.xmotion.y_root;
+    }
     view.requestRedraw();
   }
 
@@ -415,6 +430,13 @@ struct glint_view_linux::impl
   {
     auto& doc = *view.mDocument;
     if (menu.window && e.xany.window == menu.window) return menuEvent(e);
+    if (e.xany.window != window)
+    {
+      if (tip.window && e.xany.window == tip.window && e.type == Expose)
+        put(tip.window, tip.gc, tip.pixels, SkIRect::MakeWH(tip.pixels.width(), tip.pixels.height()));
+      return;   // or of a window that is gone
+    }
+    if (e.type == ButtonPress || e.type == KeyPress) hideTip();
     switch (e.type)
     {
       case Expose: exposed = true; break;
@@ -422,6 +444,7 @@ struct glint_view_linux::impl
       case ButtonRelease: button(e.xbutton); break;
       case MotionNotify: motion(e); break;
       case LeaveNotify:
+        hideTip();
         if (e.xcrossing.mode != NotifyNormal || left) break;
         doc.OnMouseOut();
         view.requestRedraw();
@@ -440,6 +463,71 @@ struct glint_view_linux::impl
       case DestroyNotify: if (e.xdestroywindow.window == window) window = 0; break;
       default: break;
     }
+  }
+
+  // ── title="..." ────────────────────────────────────────────────────────
+
+  Window popup(int x, int y, int width, int height, long events)
+  {
+    XSetWindowAttributes a{};
+    a.override_redirect = True;
+    a.save_under = True;
+    a.border_pixel = 0;
+    a.colormap = colors;
+    a.event_mask = events;
+    const Window w = XCreateWindow(display, DefaultRootWindow(display), x, y, static_cast<unsigned>(width),
+                                   static_cast<unsigned>(height), 0, depth, InputOutput, visual,
+                                   CWOverrideRedirect | CWSaveUnder | CWBorderPixel | CWColormap | CWEventMask, &a);
+    XMapRaised(display, w);
+    return w;
+  }
+
+  void showTip()
+  {
+    tip.waits = false;
+    const SkFont font = menuFont();
+    const float s = view.mDpr;
+    const auto measure = [&](const std::string& t) { return font.measureText(t.data(), t.size(), SkTextEncoding::kUTF8); };
+    std::vector<std::string> lines(1);
+    std::string word;
+    const float widest = 320.f * s;
+    for (std::size_t i = 0; i <= tip.text.size(); ++i)
+    {
+      const char c = i < tip.text.size() ? tip.text[i] : ' ';
+      if (c != ' ' && c != '\n') { word += c; continue; }
+      const std::string longer = lines.back().empty() ? word : lines.back() + " " + word;
+      if (!lines.back().empty() && measure(longer) > widest) lines.push_back(word);
+      else lines.back() = longer;
+      if (c == '\n') lines.emplace_back();
+      word.clear();
+    }
+    float w = 0.f;
+    for (const auto& l : lines) w = std::max(w, measure(l));
+    const float row = 18.f * s;
+    const int width = static_cast<int>(std::ceil(w + 14.f * s)), height = static_cast<int>(std::ceil(row * static_cast<float>(lines.size()) + 8.f * s));
+    tip.pixels.allocN32Pixels(width, height);
+    SkCanvas canvas(tip.pixels);
+    canvas.clear(SkColorSetRGB(0x2b, 0x2b, 0x2e));
+    SkPaint p;
+    p.setAntiAlias(true);
+    p.setColor(SK_ColorWHITE);
+    for (std::size_t i = 0; i < lines.size(); ++i)
+      canvas.drawSimpleText(lines[i].data(), lines[i].size(), SkTextEncoding::kUTF8, 7.f * s, 4.f * s + row * static_cast<float>(i) + 13.f * s, font, p);
+    const int screenW = DisplayWidth(display, DefaultScreen(display)), screenH = DisplayHeight(display, DefaultScreen(display));
+    const int below = tip.y + static_cast<int>(20.f * s);
+    tip.window = popup(std::clamp(tip.x, 0, std::max(0, screenW - width)), below + height <= screenH ? below : tip.y - height - 4, width, height, ExposureMask);
+    tip.gc = XCreateGC(display, tip.window, 0, nullptr);
+    put(tip.window, tip.gc, tip.pixels, SkIRect::MakeWH(width, height));
+  }
+
+  void hideTip()
+  {
+    if (tip.window)
+    {
+      XFreeGC(display, tip.gc);
+      XDestroyWindow(display, tip.window);
+    }
+    tip = {};
   }
 
   // ── A <select>'s list ──────────────────────────────────────────────────
@@ -491,17 +579,10 @@ struct glint_view_linux::impl
     x = std::clamp(x, 0, std::max(0, screenW - menu.width));
     if (menu.over >= menu.shown) menu.top = menu.over - menu.shown + 1;
 
-    XSetWindowAttributes a{};
-    a.override_redirect = True;
-    a.save_under = True;
-    a.border_pixel = 0;
-    a.colormap = colors;
-    a.event_mask = ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask;
-    menu.window = XCreateWindow(display, root, x, y, static_cast<unsigned>(menu.width), static_cast<unsigned>(height), 0,
-                                depth, InputOutput, visual, CWOverrideRedirect | CWSaveUnder | CWBorderPixel | CWColormap | CWEventMask, &a);
+    hideTip();
+    menu.window = popup(x, y, menu.width, height, ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask);
     menu.gc = XCreateGC(display, menu.window, 0, nullptr);
     menu.pixels.allocN32Pixels(menu.width, height);
-    XMapRaised(display, menu.window);
     XSync(display, False);
     // A click anywhere comes here
     XGrabPointer(display, menu.window, False, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
@@ -758,6 +839,7 @@ struct glint_view_linux::impl
     {
       error_guard guard(display);
       closeMenu(0);
+      hideTip();
       for (const auto& c : cursors) XFreeCursor(display, c.second);
       if (gc) XFreeGC(display, gc);
       if (window) XDestroyWindow(display, window);
