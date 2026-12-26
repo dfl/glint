@@ -184,6 +184,15 @@ int main()
     expect(p, "place-self", "at('h')", "175 55 30 20");
   }
   {
+    // Tab
+    Page p("<style>.no { display: none; }</style><div class=no><input id=a></div><form hidden><input id=b></form>"
+           "<input id=d><input id=e>");
+    p.doc.updateStyleAndLayout();
+    glint_key_press tab; tab.vk = 0x09;
+    p.doc.OnKeyDown(tab);
+    expect(p, "Tab skips what is not shown", "document.activeElement.id", "d");
+  }
+  {
     // Spaces in a container that was hidden when the page was parsed.
     Page p("<style>#f { display: flex; gap: 8px; width: 200px; } #f[hidden] { display: none; } i { width: 20px; height: 20px; }</style>"
            "<div id=f hidden><i></i> <i></i> <i></i></div>");

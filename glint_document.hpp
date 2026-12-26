@@ -4616,7 +4616,7 @@ private:
                                   std::vector<glint_element*>& out)
   {
     if (node.isInspectorRemoved()) return;
-    if (node.style.display == "none") return;
+    if (node.mergedStyleForLayout().display == "none") return;
     if (&node != &node.mRoot->mCanvas && node.mAcceptsFocus && node.mTabStop) out.push_back(&node);
     for (auto& child : node.mChildren)
       _collectFocusable(*child, out);
