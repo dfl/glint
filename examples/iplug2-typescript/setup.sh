@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fetch iPlug2 (a pinned commit) and its VST3 and CLAP SDKs into deps/. Safe to
-# run again. On Windows: from Git Bash.
+# Fetch iPlug2 (a pinned commit, with patches/) and its VST3 and CLAP SDKs into
+# deps/. Safe to run again. On Windows: from Git Bash.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -12,6 +12,9 @@ if [ "$(git -C "$DIR" rev-parse -q --verify HEAD || true)" != "$COMMIT" ]; then
   git -C "$DIR" fetch -q --depth 1 origin "$COMMIT"
   git -C "$DIR" checkout -q FETCH_HEAD
 fi
+for patch in patches/*.patch; do
+  git -C "$DIR" apply --reverse --check "$PWD/$patch" 2>/dev/null || git -C "$DIR" apply "$PWD/$patch"
+done
 cd "$DIR/Dependencies/IPlug"
 [ -f VST3_SDK/pluginterfaces/base/funknown.h ] || ./download-vst3-sdk.sh
 [ -f CLAP_SDK/include/clap/clap.h ] || ./download-clap-sdks.sh
