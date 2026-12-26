@@ -92,6 +92,20 @@ if(TARGET glint::html)
   endif()
 endif()
 
+# glint_ax_test - what a screen reader gets of a page.
+if(TARGET glint::html)
+  add_executable(glint_ax_test glint_ax_test.cpp)
+  set_property(TARGET glint_ax_test PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  if(WIN32)
+    target_link_libraries(glint_ax_test PRIVATE glint::html glint::host_win32)
+  elseif(APPLE)
+    target_link_libraries(glint_ax_test PRIVATE glint::html glint::host_mac)
+  else()
+    target_link_libraries(glint_ax_test PRIVATE glint::html glint::host_linux)
+  endif()
+endif()
+
 # glint_js_test - checks for glint::js (configure with -DGLINT_WITH_JS=ON).
 if(TARGET glint::js)
   add_executable(glint_js_test ../glint_js/glint_js_test.cpp)

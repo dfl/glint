@@ -1027,6 +1027,24 @@ public:
    *  (:focus-visible semantics).  False when focus came from a mouse click. */
   bool isFocusViaKeyboard() const { return mFocusViaKeyboard; }
 
+  /** Focus as Tab gives it: shown (:focus-visible). */
+  void setFocusFromKeyboard(glint_element* node)
+  {
+    _setFocusViaKeyboard(true);
+    SetFocus(node);
+    setDirty(false);
+  }
+
+  /** An element's place in the view, with the scrolling around it. */
+  static glint_rect rectInView(const glint_element& el)
+  {
+    float x = 0.f, y = 0.f;
+    scrollAdjusted(&el, x, y);
+    glint_rect r = el.GetPaintRECT();
+    r.L -= x; r.R -= x; r.T -= y; r.B -= y;
+    return r;
+  }
+
   /**
    * Transfer keyboard focus to `node`.
    * Fires onFocusLost() + DOM "blur" (non-bubbling) on the old node,
