@@ -996,8 +996,8 @@ int main()
     {
       Page p("");
       glint_html_use_as_page(p.doc);
-      glint_html_load_string(p.doc, "<style>span { font: 20px Wide, sans-serif; }</style><span id=a>AA</span>");
-      p.js->evalToString((std::string("new FontFace('Wide', 'url(data:font/") + format + ";base64," + file + ")').load().then((f) => document.fonts.add(f)); 0").c_str());
+      glint_html_load_string(p.doc, (std::string("<style>span { font: 20px ") + format + ", sans-serif; }</style><span id=a>AA</span>").c_str());
+      p.js->evalToString((std::string("new FontFace('") + format + "', 'url(data:font/" + format + ";base64," + file + ")').load().then((f) => document.fonts.add(f)); 0").c_str());
       p.js->evalToString("0");
       p.doc.updateStyleAndLayout();
       const auto width = p.js->evalToString("String(document.getElementById('a').getBoundingClientRect().width)");

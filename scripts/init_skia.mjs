@@ -547,7 +547,7 @@ extra_ldflags = [ "-stdlib=libc++" ]`;
     return `${common}\ncc = "clang"\ncxx = "clang++"\nextra_cflags = [ "-stdlib=libc++" ]\nextra_ldflags = [ "-stdlib=libc++" ]`;
   }
 
-  return `${common}\ncc = "clang"\ncxx = "clang++"\nskia_use_freetype = true\nskia_use_system_freetype2 = false\nskia_use_fontconfig = true\nskia_use_system_fontconfig = true`;
+  return `${common}\ncc = "clang"\ncxx = "clang++"\nskia_use_freetype = true\nskia_use_system_freetype2 = false\nskia_use_freetype_woff2 = true\nskia_use_fontconfig = true\nskia_use_system_fontconfig = true`;
 }
 
 function copyLinuxLibraries(outDir, configName, arch) {

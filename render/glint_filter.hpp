@@ -367,8 +367,8 @@ inline sk_sp<SkImageFilter> SmallBlur(float sigma, sk_sp<SkImageFilter> input)
   while (sigma / (k * 2.f) >= 3.f && k < 8.f) k *= 2.f;
   if (k == 1.f) return SkImageFilters::Blur(sigma, sigma, std::move(input));
   const SkSamplingOptions linear(SkFilterMode::kLinear);
-  auto small = SkImageFilters::MatrixTransform(SkMatrix::Scale(1.f / k, 1.f / k), linear, std::move(input));
-  auto blurred = SkImageFilters::Blur(sigma / k, sigma / k, std::move(small));
+  auto shrunk = SkImageFilters::MatrixTransform(SkMatrix::Scale(1.f / k, 1.f / k), linear, std::move(input));
+  auto blurred = SkImageFilters::Blur(sigma / k, sigma / k, std::move(shrunk));
   return SkImageFilters::MatrixTransform(SkMatrix::Scale(k, k), linear, std::move(blurred));
 }
 
