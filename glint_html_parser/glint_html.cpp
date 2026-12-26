@@ -788,7 +788,7 @@ void glint_html_use_as_page(glint_document& doc)
   auto& s = doc.mCanvas.style;
   s.display = "";
   s.flexDirection = glint_style{}.flexDirection;
-  s.overflowY = "auto";
+  s.overflowX = s.overflowY = "auto";
   s.scrollbarWidth = 0.f;   // macOS shows none at rest
 }
 

@@ -3109,6 +3109,28 @@
     glint_rect lastProbe;
     bool       haveProbe = false;
 
+    // The root box is the window; a page's body may have another width (width,
+    // min-width). Wider, its content keeps that and scrolls; narrower, it is
+    // at the left, or where auto margins put it.
+    const auto fitBody = [&](glint_rect& r) {
+      if (!scrollX || mParent) return;
+      const auto fixed = [&](const glint_length& l) {
+        const bool set = !l.raw.empty() && std::isdigit(static_cast<unsigned char>(l.raw[0])) && l.raw.back() != '%';
+        return set ? l.resolve(r.W()) : 0.f;
+      };
+      const float width = fixed(computedStyle.width);
+      const float viewW = r.W() + GetPaintRECT().W() - getContent().W();
+      const float free  = viewW - std::max(width, fixed(computedStyle.minWidth));
+      if (free < 0.f) r.R -= free;
+      else if (width > 0.f)
+      {
+        const bool autoL = computedStyle.marginLeft.isAuto(), autoR = computedStyle.marginRight.isAuto();
+        const float w = r.W() - free;
+        r.L += autoL ? (autoR ? free * 0.5f : free) : 0.f;
+        r.R = r.L + std::max(0.f, w);
+      }
+    };
+
     // ── "auto" overflow measurement — iterate to a stable X/Y decision ─────
     if (computedStyle.overflowY == "auto" || computedStyle.overflowX == "auto")
     {
@@ -3132,6 +3154,8 @@
         if (showSbarY) probe.R -= sbW;
         if (showSbarX) probe.B -= sbW;
         probe.R = std::max(probe.L, probe.R);
+        const float probeViewW = probe.W();
+        fitBody(probe);
         probe.B = std::max(probe.T, probe.B);
 
         _bumpLayoutPass();
@@ -3143,7 +3167,7 @@
         _measureContentExtent(probe, cW, cH);
 
         if (computedStyle.overflowY == "auto") showSbarY = (cH > probe.H());
-        if (computedStyle.overflowX == "auto") showSbarX = (cW > probe.W());
+        if (computedStyle.overflowX == "auto") showSbarX = (cW > probeViewW);
 
         if (showSbarX == prevShowSbarX && showSbarY == prevShowSbarY)
           break;
@@ -3160,6 +3184,7 @@
     if (showSbarY) contentR.R -= sbW;
     if (showSbarX) contentR.B -= sbW;
     contentR.R = std::max(contentR.L, contentR.R);
+    fitBody(contentR);
     contentR.B = std::max(contentR.T, contentR.B);
 
     // ── Main layout pass in the reduced content area ─────────────────────────
