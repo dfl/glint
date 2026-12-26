@@ -166,6 +166,15 @@ int main()
   check("a glow needs a paint", f.record());
   std::printf("      damage %.2f%%\n", 100 * f.damaged());
   check("and damages little", f.damaged() < 0.05);
+  Fixture g(false);
+  for (auto* c : g.doc.querySelectorAll(".c")) toggle(c, "now");
+  g.record();
+  g.paint(0);
+  glint_shadow_cache::enabled = false;
+  const auto shadows = g.fromDirect(0);
+  glint_shadow_cache::enabled = true;
+  std::printf("      cached shadows: %d pixels differ, by up to %d\n", shadows.pixels, shadows.most);
+  check("cached shadows look like Skia's", shadows.most <= 3);
   std::printf(gFailures ? "%d failed\n" : "all passed\n", gFailures);
   return gFailures != 0;
 }

@@ -390,6 +390,29 @@ void diff(const std::vector<op>& was, const std::vector<op>& now, SkRegion& dama
   if (!rects.empty()) damage.setRects(rects.data(), static_cast<int>(rects.size()));
 }
 
+// The region in parts whose bounds don't meet, at most 8.
+std::vector<SkRegion> separate(const SkRegion& region)
+{
+  std::vector<SkRegion> parts;
+  for (SkRegion::Iterator i(region); !i.done(); i.next()) parts.emplace_back(i.rect());
+  const auto meet = [](const SkRegion& a, const SkRegion& b) { return SkIRect::Intersects(a.getBounds().makeOutset(1, 1), b.getBounds()); };
+  if (parts.size() > 256) return { region };
+  for (size_t a = 0; a < parts.size();)
+  {
+    bool grew = false;
+    for (size_t b = parts.size(); b-- > a + 1;)
+      if (meet(parts[a], parts[b]))
+      {
+        parts[a].op(parts[b], SkRegion::kUnion_Op);
+        parts.erase(parts.begin() + static_cast<long>(b));
+        grew = true;
+      }
+    if (grew) a = 0; else ++a;   // a larger part may meet an earlier one
+  }
+  if (parts.size() > 8) return { region };
+  return parts;
+}
+
 }  // namespace
 
 struct glint_partial_painter::impl
@@ -449,10 +472,15 @@ void glint_partial_painter::paint(int i, SkCanvas& canvas)
   if (!mPicture) return;
   if (!mStale[i].isEmpty())
   {
-    canvas.save();
-    canvas.clipRegion(mStale[i]);
-    mPicture->playback(&canvas);
-    canvas.restore();
+    // Playback runs every op that touches the bounds of the clip, blurs
+    // included, so areas that lie apart are painted one by one.
+    for (const auto& part : separate(mStale[i]))
+    {
+      canvas.save();
+      canvas.clipRegion(part);
+      mPicture->playback(&canvas);
+      canvas.restore();
+    }
     mStale[i].setEmpty();
   }
   mShown = true;
