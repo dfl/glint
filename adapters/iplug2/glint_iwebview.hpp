@@ -8,6 +8,7 @@
 #include "glint_page.hpp"
 
 #include <cmath>
+#include <filesystem>
 #include <memory>
 
 namespace glint_iwebview {
@@ -55,18 +56,18 @@ public:
   void LoadFile(const char* fileName, const char* bundleID)
   {
     WDL_String path(fileName);
-    if (bundleID && *bundleID) glint_iwebview::findPage(fileName, bundleID, path);
+    // iPlug2 has bundle IDs on macOS only
+    if (std::filesystem::path(fileName).is_relative()) glint_iwebview::findPage(fileName, bundleID ? bundleID : "", path);
     mWebRoot.Set(path.Get());
     mWebRoot.remove_filepart();
     if (mFrame) mFrame->pageLoading();
-    // The page's localStorage, in the user's folder for programs' data
     std::string storage;
-    if (bundleID && *bundleID)
-    {
-      WDL_String support;
-      AppSupportPath(support, false);
-      if (support.GetLength()) storage = std::string(support.Get()) + "/" + bundleID + "/localStorage.json";
-    }
+#ifdef GLINT_PAGE_DATA   // the plugin's name, from glint_iplug2_finish()
+    // The page's localStorage, in the user's folder for programs' data
+    WDL_String support;
+    AppSupportPath(support, false);
+    if (support.GetLength()) storage = std::string(support.Get()) + "/" GLINT_PAGE_DATA "/localStorage.json";
+#endif
     if (mPage && mPage->load(path.Get(), storage)) mOwner->OnWebContentLoaded();
   }
 
