@@ -229,8 +229,17 @@ add_library(glint::core ALIAS glint_core)
 set_target_properties(glint_core PROPERTIES EXPORT_NAME core)
 set_property(TARGET glint_core PROPERTY
   INTERFACE_MSVC_RUNTIME_LIBRARY "${GLINT_MSVC_RUNTIME_LIBRARY_EXPR}")
+# Sources say "glint/glint.hpp". In a checkout by another name (a second
+# worktree) that would find a neighbour called glint, so it gets a link.
+set(_GLINT_INCLUDE_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
+get_filename_component(_glint_checkout "${CMAKE_CURRENT_LIST_DIR}" NAME)
+if(NOT _glint_checkout STREQUAL "glint")
+  set(_GLINT_INCLUDE_ROOT "${CMAKE_CURRENT_BINARY_DIR}/include")
+  file(MAKE_DIRECTORY "${_GLINT_INCLUDE_ROOT}")
+  file(CREATE_LINK "${CMAKE_CURRENT_LIST_DIR}" "${_GLINT_INCLUDE_ROOT}/glint" SYMBOLIC)
+endif()
 target_include_directories(glint_core INTERFACE
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/..>
+  $<BUILD_INTERFACE:${_GLINT_INCLUDE_ROOT}>
   $<BUILD_INTERFACE:${_SKIA_SRC_DIR}>
   $<BUILD_INTERFACE:${_SKIA_SRC_DIR}/include>
   $<BUILD_INTERFACE:${_SKIA_SRC_DIR}/include/config>
