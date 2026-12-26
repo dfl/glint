@@ -10,6 +10,7 @@
 #import <CoreVideo/CVDisplayLink.h>
 
 #include "glint_view_mac.hpp"
+#include "glint_accessibility_mac.h"
 #include "../../glint_standalone.hpp"       // pulls in glint_colorpicker, glint_list, all components
 #include "../../inspector/glint_inspector_support.hpp"
 
@@ -211,6 +212,7 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
 @public
   glint_view_mac* cppView;
   NSTrackingArea* trackingArea;
+  GlintAxHost* axHost;
 }
 - (instancetype) initWithView:(glint_view_mac*) view frame:(NSRect) frame;
 - (void) handleAnimationTimer:(NSTimer*) timer;
@@ -234,8 +236,16 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
     [trackingArea release];
     trackingArea = nil;
   }
+  [axHost close];
+  [axHost release];
   [super dealloc];
 }
+
+// The page's controls stand in for the view (glint_accessibility_mac.mm).
+- (BOOL) isAccessibilityElement                  { return NO; }
+- (NSArray*) accessibilityChildren               { return [axHost children]; }
+- (id) accessibilityFocusedUIElement             { id e = [axHost focused]; return e ? e : [super accessibilityFocusedUIElement]; }
+- (id) accessibilityHitTest:(NSPoint) point      { id e = [axHost hitTest:point]; return e ? e : [super accessibilityHitTest:point]; }
 
 - (BOOL) isFlipped                      { return YES; }
 - (BOOL) acceptsFirstResponder          { return YES; }
@@ -676,6 +686,7 @@ bool glint_view_mac::open()
   }
 
   initDocument();
+  view->axHost = [[GlintAxHost alloc] initWithView:view document:mDocument.get()];
 
   // Drive repaints from the display's actual refresh rate via CVDisplayLink.
   // The callback fires on a dedicated CV thread and dispatches to the main
@@ -719,6 +730,7 @@ void glint_view_mac::close()
   {
     GlintMacView* view = (__bridge GlintMacView*) mViewHandle;
     view->cppView = nullptr;  // prevent any in-flight callbacks from reaching us
+    [view->axHost close];
     [view removeFromSuperview];
     CFRelease(mViewHandle);
     mViewHandle = nullptr;
@@ -1013,6 +1025,7 @@ void glint_view_mac::_handleKeyUp(const glint_key_press& kp)
 
 void glint_view_mac::_handleAnimationTimer()
 {
+  [((__bridge GlintMacView*) mViewHandle)->axHost poll];
   if (mActiveBackend == glint_backend::Metal)
   {
     // Only paint when a redraw has been requested or an animation is running.

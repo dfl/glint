@@ -17,6 +17,7 @@
 #include <windows.h>
 #include <windowsx.h>
 
+#include "glint_accessibility_win32.hpp"
 #include "glint_renderer_backend_win32.hpp"
 #include "glint_win32_host_shared.hpp"
 
@@ -716,6 +717,7 @@ private:
     {
       case WM_CREATE:
         self->initDocument();
+        self->mAccessibility = std::make_unique<glint_accessibility_win32>(hwnd, *self->mDocument, [self] { return self->mDpr; });
         self->initializeRenderer();
         // 10 ms (USER_TIMER_MINIMUM): every system tick, 64 Hz at the default 15.6 ms resolution. 16 ms rounded up to
         // two ticks (31 ms): animations ran at 32 fps.
@@ -796,6 +798,13 @@ private:
         return 0;
       }
 
+      case WM_GETOBJECT:
+      {
+        LRESULT result = 0;
+        if (self->mAccessibility && self->mAccessibility->getObject(wp, lp, result)) return result;
+        return ::DefWindowProcW(hwnd, msg, wp, lp);
+      }
+
       case WM_GETDLGCODE:
         return DLGC_WANTCHARS | DLGC_WANTARROWS | DLGC_WANTTAB | DLGC_WANTALLKEYS;
 
@@ -812,6 +821,7 @@ private:
 
       case WM_DESTROY:
         ::KillTimer(hwnd, kAnimTimer);
+        self->mAccessibility.reset();
         self->destroyRenderer();
         self->mDocument.reset();
         self->mHWND = nullptr;
@@ -918,6 +928,8 @@ private:
         {
           // Run tasks posted from other threads (see initDocument()).
           if (self->mDocument) self->mDocument->taskQueue()->drain();
+          if (self->mAccessibility) self->mAccessibility->poll();
+          if (!self->mDocument) return 0;
 
           if (!glint_win32_host::shouldScheduleTimerRedraw(self->mDocument.get(), self->mRedrawRequested))
             return 0;
@@ -960,5 +972,6 @@ private:
   double mLastPaintDrawMsSample = 0.0;
   double mLastPaintPresentMsSample = 0.0;
   std::chrono::steady_clock::time_point mLastTelemetryLogTime{};
+  std::unique_ptr<glint_accessibility_win32> mAccessibility;
   std::unique_ptr<glint_renderer_backend_win32> mRenderer;
 };
