@@ -396,6 +396,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     "-framework MetalKit"
     "-framework ImageIO"
     "-framework QuartzCore"
+    "-framework IOSurface"
       "-framework UniformTypeIdentifiers"
     "-framework CoreGraphics"
     "-framework CoreText"
