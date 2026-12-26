@@ -1470,7 +1470,21 @@ public:
     const float halfLeading = std::max(0.f, lh - (ascent + descent)) * 0.5f;
     const float baselineFromTop = halfLeading + ascent;
 
-    float top = r.T;
+    // Text straight in a flex or grid box is an item of it: as wide as its longest line, placed by the box.
+    float itemL = r.L, itemW = r.W(), top = r.T;
+    if (_ownTextIsItem())
+    {
+      const auto [ax, ay] = _ownTextAlign();
+      if (ax > 0.f)
+      {
+        itemW = 0.f;
+        for (const auto& ln : wrapped)
+          itemW = std::max(itemW, glint_text_style::width(font, computedStyle, ln.text.c_str(), ln.text.size()));
+        itemL = r.L + (r.W() - itemW) * ax;
+      }
+      top += (r.H() - lh * static_cast<float>(wrapped.size())) * ay;
+    }
+    const bool shrunk = itemW != r.W();
     for (const auto& ln : wrapped)
     {
       float lineW = 0.f;
@@ -1496,11 +1510,12 @@ public:
       const float inkTop = drawBaselineY - inkTopAboveBaseline;
       const float inkBottom = drawBaselineY + inkBottomBelowBaseline;
 
-      float x = r.L + 2.f;
+      const float inset = shrunk ? 0.f : 2.f;
+      float x = itemL + inset;
       if (computedStyle.textAlign == EAlign::Center)
-        x = r.L + (r.W() - lineW) * 0.5f;
+        x = itemL + (itemW - lineW) * 0.5f;
       else if (computedStyle.textAlign == EAlign::Far)
-        x = r.R - lineW - 2.f;
+        x = itemL + itemW - lineW - inset;
 
       result.push_back({
         ln.text,
@@ -3211,8 +3226,32 @@ protected:
   std::string _textKey() const
   {
     const auto& c = computedStyle;
-    if (c.letterSpacing.empty() && c.textTransform.empty() && c.textOverflow.empty() && c.whiteSpace.empty()) return {};
-    return c.letterSpacing + '|' + c.textTransform + '|' + c.textOverflow + '|' + c.whiteSpace;
+    std::string key;
+    if (_ownTextIsItem())
+    {
+      const auto [ax, ay] = _ownTextAlign();
+      if (ax > 0.f || ay > 0.f)
+        key = std::to_string(ax) + ',' + std::to_string(ay) + ',' + std::to_string(getContent().H()) + '|';
+    }
+    if (c.letterSpacing.empty() && c.textTransform.empty() && c.textOverflow.empty() && c.whiteSpace.empty()) return key;
+    return key + c.letterSpacing + '|' + c.textTransform + '|' + c.textOverflow + '|' + c.whiteSpace;
+  }
+
+  bool _ownTextIsItem() const
+  {
+    const std::string& d = computedStyle.display;
+    return mChildren.empty() && (d == "flex" || d == "inline-flex" || d == "grid" || d == "inline-grid");
+  }
+  // Where the box puts it: 0 start, 0.5 centre, 1 end, across and down.
+  std::pair<float, float> _ownTextAlign() const
+  {
+    const auto& c = computedStyle;
+    const auto at = [](const std::string& v) {
+      return v == "center" || v == "space-around" || v == "space-evenly" ? 0.5f : v == "flex-end" || v == "end" ? 1.f : 0.f;
+    };
+    if (c.display == "grid" || c.display == "inline-grid") return { at(c.justifyItems), at(c.alignItems) };
+    const bool column = c.flexDirection.compare(0, 6, "column") == 0;
+    return column ? std::pair{ at(c.alignItems), at(c.justifyContent) } : std::pair{ at(c.justifyContent), at(c.alignItems) };
   }
 
   void _validateTextMeasureCache() const

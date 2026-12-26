@@ -126,6 +126,8 @@ public:
    * The field does NOT automatically blur — call blur() in the handler if desired.
    */
   std::function<void(const std::string&)> onSubmit;
+  /** After an arrow key changed a number: a whole edit, unlike a typed character. */
+  std::function<void()> onStep;
 
   /**
    * Optional key interceptor — called first in OnKeyDown, before built-in handling.
@@ -340,8 +342,13 @@ public:
     // Up/Down → increment/decrement for number type.
     if (!key.ctrl && type == "number")
     {
-      if (key.vk == glint_vk::UP)   { _adjustNumber( 1.f); return true; }
-      if (key.vk == glint_vk::DOWN) { _adjustNumber(-1.f); return true; }
+      if (key.vk == glint_vk::UP || key.vk == glint_vk::DOWN)
+      {
+        const auto life = lifeToken();
+        _adjustNumber(key.vk == glint_vk::UP ? 1.f : -1.f);
+        if (!life.expired() && onStep) onStep();
+        return true;
+      }
     }
 
     return glint_text_editor_base::OnKeyDown(key);
@@ -1144,6 +1151,8 @@ public:
 
   /** Called when the user presses Enter (text types only). */
   std::function<void(const std::string&)> onSubmit;
+  /** After an arrow key changed a number: a whole edit, unlike a typed character. */
+  std::function<void()> onStep;
 
   /** Called when the control is clicked (button, submit, reset). */
   std::function<void(const std::string&)> onClick;
@@ -2269,6 +2278,7 @@ private:
                       { return onKeyDown ? onKeyDown(k) : false; };
       ti->onFocus   = [this]() { if (onFocus) onFocus(); };
       ti->onBlur    = [this]() { if (onBlur)  onBlur();  };
+      ti->onStep    = [this]() { if (onStep)  onStep();  };
       addChild(ti);
       applyAttachedUserAgentStyle(ti);
       mTextInput = ti;
