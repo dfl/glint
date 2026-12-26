@@ -579,7 +579,7 @@ inline bool glint_load_font(glint_canvas* pGraphics,
         auto mgr = glint_font_registry::systemFontMgr();
         if (mgr)
         {
-          auto tf = mgr->makeFromData(fontData);
+          auto tf = glint_typeface_from_data(mgr, fontData);
           glint_font_registry::registerTypeface(fontID, std::move(tf));
         }
       }

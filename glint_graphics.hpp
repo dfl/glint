@@ -34,6 +34,7 @@
 #include "include/core/SkFont.h"
 #include "include/core/SkFontMetrics.h"
 #include "include/core/SkFontMgr.h"
+#include "render/glint_font_data.hpp"
 #include "include/core/SkImage.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkBlendMode.h"
@@ -477,7 +478,7 @@ public:
 
 		auto data = SkData::MakeFromFileName(fileNameOrResID);
 		if (!data) return false;
-		auto tf = mgr->makeFromData(std::move(data));
+		auto tf = glint_typeface_from_data(mgr, std::move(data));
 		if (!tf) return false;
 
 		mTypefaces[fontID] = std::move(tf);
@@ -494,7 +495,7 @@ public:
 
 		auto copied = SkData::MakeWithCopy(data, static_cast<size_t>(size));
 		if (!copied) return false;
-		auto tf = mgr->makeFromData(std::move(copied));
+		auto tf = glint_typeface_from_data(mgr, std::move(copied));
 		if (!tf) return false;
 
 		mTypefaces[fontID] = std::move(tf);

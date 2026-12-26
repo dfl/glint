@@ -4482,7 +4482,7 @@ private:
         auto mgr = glint_font_registry::systemFontMgr();
         if (mgr)
         {
-          auto tf = mgr->makeFromData(fontReq.responseData);
+          auto tf = glint_typeface_from_data(mgr, fontReq.responseData);
           if (tf)
           {
             glint_font_registry::registerTypeface(graphicsFontId, tf);
