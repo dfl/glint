@@ -480,11 +480,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # SkNVRefCnt::unref() to match: unref() uses SkDEBUGCODE(fRefCnt.store(1))
   # to restore the refcount before calling delete; without SK_DEBUG that store
   # is omitted and the Skia lib's virtual destructor (compiled with SK_DEBUG)
-  # fires "NVRefCnt was 0".
-  target_compile_definitions(glint_host_linux INTERFACE
-    SK_TRIVIAL_ABI=[[clang::trivial_abi]]
-    SK_DEBUG)
-  target_compile_definitions(glint_host_linux_support PRIVATE
+  # fires "NVRefCnt was 0". On glint_core, so that glint::html and glint::js
+  # get them too.
+  target_compile_definitions(glint_core INTERFACE
     SK_TRIVIAL_ABI=[[clang::trivial_abi]]
     SK_DEBUG)
   target_link_libraries(glint_host_linux INTERFACE
