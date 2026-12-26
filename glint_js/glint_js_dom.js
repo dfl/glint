@@ -217,7 +217,10 @@
       return this._context;
     }
 
-    click() { this.dispatchEvent(new Event('click', { bubbles: true, cancelable: true })); }
+    click() {
+      if (!this.disabled && this.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }))) N.activate(this._h);
+    }
+    select() { N.selectText(this._h); }
     focus() { N.focus(this._h, true); }
     blur() { N.focus(this._h, false); }
     // The pressed element gets the moves anyway; this keeps the record, and
@@ -244,10 +247,21 @@
   class HTMLCanvasElement extends Element {}
   // Options are plain objects: glint draws the list itself.
   class HTMLOptionElement {
-    constructor(text = '', value = text) { this.text = String(text); this.value = String(value); }
+    constructor(text = '', value = text) {
+      Object.defineProperty(this, '_o', { value: { text: String(text), value: String(value), hidden: false, disabled: false } });
+    }
     get textContent() { return this.text; }
-    set textContent(v) { this.text = String(v); this._list?._sync(); }
+    set textContent(v) { this.text = v; }
+    get label() { return this.text; }
+    get index() { return this._list?.options.indexOf(this) ?? 0; }
+    get selected() { return !!this._list && this._list.selectedIndex === this.index; }
+    getAttribute(k) { return k in this._o ? String(this._o[k]) : null; }
   }
+  for (const [k, as] of [['text', String], ['value', String], ['hidden', Boolean], ['disabled', Boolean]])
+    Object.defineProperty(HTMLOptionElement.prototype, k, {
+      get() { return this._o[k]; },
+      set(v) { v = as(v); if (this._o[k] !== v) { this._o[k] = v; this._list?._sync(); } },
+    });
   class HTMLOptGroupElement {
     constructor() { this.label = ''; this.children = []; }
     append(...os) { for (const o of os) { o._list = this._list; this.children.push(o); } this._list?._sync(); }
@@ -271,8 +285,16 @@
     }
     _sync() {
       const all = this._items.flatMap((x) => (x.children ? x.children.map((o) => [o, x.label]) : [[x, '']]));
-      N.setOptions(this._h, all.map(([o]) => o.text), all.map(([o]) => o.value), all.map(([, g]) => g));
+      N.setOptions(this._h, all.map(([o]) => o.text), all.map(([o]) => o.value), all.map(([, g]) => g),
+        all.map(([o]) => o.hidden), all.map(([o]) => o.disabled));
     }
+    // option, [value="x"] or both.
+    querySelectorAll(s) {
+      const m = /^\s*(?:option)?\s*(?:\[value=(["']?)(.*?)\1\])?\s*$/.exec(s);
+      return m ? this.options.filter((o) => m[2] === undefined || o.value === m[2]) : [];
+    }
+    querySelector(s) { return this.querySelectorAll(s)[0] ?? null; }
+    get selectedOptions() { return this.options.slice(this.selectedIndex).slice(0, this.selectedIndex < 0 ? 0 : 1); }
     get options() { return this._items.flatMap((x) => x.children ?? [x]); }
     get selectedIndex() { return N.getSelected(this._h); }
     set selectedIndex(i) { N.setSelected(this._h, i); }
@@ -338,6 +360,7 @@
     get activeElement() { return wrap(N.focused()) ?? this.body; }
     elementFromPoint(x, y) { return wrap(N.hit(x, y)); }
     createTextNode(s) { return textNode(String(s)); }
+    hasFocus() { return N.hasFocus(); }
   }
   const document = new Document();
   document.fonts = { add(f) { f.load().catch(report); return this; }, ready: Promise.resolve() };
@@ -360,7 +383,7 @@
     if (mouse && f.deltaMode === undefined && isOff(wrap(target))) return 0;
     const ev = new (type.startsWith('pointer') ? PointerEvent : mouse ? MouseEvent : f.vk !== undefined ? KeyboardEvent : Event)(type, f);
     ev.target = wrap(target);
-    if (f.vk !== undefined) { ev.key = VK[f.vk] ?? f.text; ev.code = codeOf(f.vk); }
+    if (f.vk !== undefined) { ev.key = VK[f.vk] ?? f.text; ev.code ??= codeOf(f.vk); }
     if (type.startsWith('pointer')) { ev.pointerId = 1; ev.pointerType = 'mouse'; ev.isPrimary = true; }
     const el = wrap(h);
     el._run(ev);
@@ -406,6 +429,62 @@
     return at === Infinity ? -1 : Math.max(0, at - N.now());
   };
 
+  // The queries whose answer changed say so.
+  const queries = new Set();
+  class MediaQueryList extends EventTarget {
+    constructor(media) { super(); this.media = media; this._was = this.matches; }
+    get matches() { return N.media(this.media); }
+    _watch() { queries.add(this); }
+    addListener(fn) { this.addEventListener('change', fn); }
+    removeListener(fn) { this.removeEventListener('change', fn); }
+  }
+  const mediaChanged = () => {
+    for (const q of queries) {
+      const { matches, media } = q;
+      if (matches === q._was) continue;
+      q._was = matches;
+      q.dispatchEvent(new Event('change', { matches, media }));
+    }
+  };
+
+  const storage = (keys, get, set) => ({
+    get length() { return keys().length; },
+    key: (i) => keys()[i] ?? null,
+    getItem: (k) => get(String(k)),
+    setItem: (k, v) => set(String(k), String(v)),
+    removeItem: (k) => set(String(k), null),
+    clear() { for (const k of keys()) set(k, null); },
+  });
+  const session = new Map();
+
+  class TextEncoder { get encoding() { return 'utf-8'; } encode(s = '') { return N.utf8(String(s)); } }
+  class TextDecoder {
+    get encoding() { return 'utf-8'; }
+    decode(b) { return b ? N.fromUtf8(b.buffer ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : new Uint8Array(b)) : ''; }
+  }
+
+  // QuickJS compares code units. This is the root collation's order for Latin
+  // text: by letter, then accent, then case, small first; other signs before
+  // digits before letters.
+  const bare = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const marked = (s) => s.normalize('NFD').toLowerCase();
+  const rank = (c) => (c === undefined ? 0 : /\p{L}/u.test(c) ? 3 : /\p{N}/u.test(c) ? 2 : 1);
+  const order = (a, b) => {
+    const [x, y] = [[...a], [...b]];
+    for (let i = 0; i < x.length || i < y.length; i++)
+      if (x[i] !== y[i]) return (rank(x[i]) - rank(y[i])) || (x[i] < y[i] ? -1 : 1);
+    return 0;
+  };
+  Object.defineProperty(String.prototype, 'localeCompare', {
+    configurable: true, writable: true,
+    value: function localeCompare(other, locales, { sensitivity = 'variant' } = {}) {
+      const a = String(this), b = String(other);
+      const accents = sensitivity === 'accent' || sensitivity === 'variant', cases = sensitivity === 'case' || sensitivity === 'variant';
+      return Math.sign(order(bare(a), bare(b)) || (accents && order(marked(a), marked(b)))
+        || (cases && -order(a.normalize('NFD'), b.normalize('NFD'))) || 0);
+    },
+  });
+
   const show = (v) => {
     if (typeof v === 'string') return v;
     if (v instanceof Error) return v + '\n' + (v.stack ?? '');
@@ -431,6 +510,10 @@
     removeEventListener: win.removeEventListener.bind(win),
     dispatchEvent: win.dispatchEvent.bind(win),
     scrollTo: (x, y) => document.body.scrollTo(x, y),
+    matchMedia: (q) => new MediaQueryList(String(q)), TextEncoder, TextDecoder,
+    localStorage: storage(() => N.stored(), N.stored, N.store),
+    sessionStorage: storage(() => [...session.keys()], (k) => session.get(k) ?? null,
+      (k, v) => void (v === null ? session.delete(k) : session.set(k, v))),
   });
   Object.defineProperty(G, 'devicePixelRatio', { get: () => N.pixelRatio(), configurable: true });
   for (const [k, side] of [['innerWidth', 'clientWidth'], ['innerHeight', 'clientHeight']])
@@ -439,5 +522,5 @@
     Object.defineProperty(G, k, { get: () => document.body[side], configurable: true });
   G.performance ??= { now: () => N.now() };
 
-  return { onNative, pump, nextDelay, drop: (hs) => { for (const h of hs) elements.delete(h); } };
+  return { onNative, pump, nextDelay, mediaChanged, drop: (hs) => { for (const h of hs) elements.delete(h); } };
 })

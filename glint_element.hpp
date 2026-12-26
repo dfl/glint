@@ -1067,6 +1067,11 @@ public:
    *  sibling are re-evaluated on the next full restyle. */
   void setAttribute(const std::string& name, std::string value)
   {
+    if (name == "tabindex")
+    {
+      mHasTabIndex = mAcceptsFocus = true;
+      mTabStop = std::atoi(value.c_str()) >= 0;
+    }
     for (auto& a : mAttributes)
       if (a.first == name)
       {
@@ -1123,6 +1128,17 @@ public:
   virtual bool isFormAssociatedControl() const { return false; }
   virtual std::string formControlName() const { return {}; }
   virtual bool isFormControlDisabled() const { return false; }
+  /** :checked */
+  virtual bool isFormControlChecked() const { return false; }
+  /** A click's default action, after its listeners: true when this element has
+   *  one. glint_document::activate() asks the clicked element, then outwards. */
+  virtual bool onActivate();
+  /** Its <label> was clicked. */
+  virtual void activateByLabel() {}
+  /** A form: submit it, as `submitter` was clicked. */
+  virtual bool onSubmitFrom(glint_element* /*submitter*/) { return false; }
+  /** A state that selectors see (:checked) changed: restyle what depends on it. */
+  void pseudoStateChanged(const char* pseudo);
   virtual bool formControlIsValid() const { return true; }
   virtual void captureFormDefaultsIfNeeded() {}
   virtual void resetFormControl() {}
@@ -2410,7 +2426,7 @@ public:
 
     if (mFilterPad > 0.f) mRect = _expandedRECT;
 
-    // Focus ring — drawn inline at this element's z-order position so it never
+    // Focus ring, unless the page has its own outline — drawn inline at this element's z-order position so it never
     // paints above scene siblings with higher stacking order (e.g. open dropdowns).
     // Drawn after border, filter, mask, and scrollbars, but before siblings drawn later.
     // A page's own `outline`, also none, takes its place.
@@ -3152,6 +3168,7 @@ protected:
   // keyboard navigation (:focus-visible).  Defined at the bottom of glint_document.hpp
   // after the full document definition.
   bool _isFocusViaKeyboard() const;
+  bool _isFocusVisible() const;
 
   // Sets `mRoot->mLayoutDirty = true`. Defined at the bottom of glint_document.hpp
   // after the full document definition (we only have a forward-decl here).

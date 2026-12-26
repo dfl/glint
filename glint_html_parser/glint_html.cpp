@@ -231,6 +231,7 @@ struct Translator
   std::string               baseUrl;
   glint_html_options        opts;
   std::string               title;
+  std::vector<glint_html_script> scripts, deferred;
   int                       preDepth  = 0;
   std::map<std::string, std::shared_ptr<glint_radio_group>> radioGroups;
 
@@ -269,6 +270,18 @@ struct Translator
     {
       std::string href;
       if (getAttr(el, "href", href) && !href.empty()) baseUrl = resolveUrl(baseUrl, href);
+      return true;
+    }
+    if (tag == "script" && doc)
+    {
+      std::string type = attrOr(el, "type"), src;
+      for (auto& c : type) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      const bool module = type == "module";
+      if (!module && !type.empty() && type.find("javascript") == std::string::npos) return true;   // data
+      const bool external = getAttr(el, "src", src) && !src.empty();
+      auto& to = module || (external && boolAttr(el, "defer")) ? deferred : scripts;
+      to.push_back({ external ? resolveUrl(baseUrl, src) : std::string(),
+                     external ? std::string() : textContent(lxb_dom_interface_node(el)) });
       return true;
     }
     return isNonRenderedTag(tag);
@@ -620,6 +633,7 @@ struct Translator
         tag.find('-') != std::string::npos)   // custom elements: registerElement("my-tag", ...)
     {
       glint_element* n = glint_element::createElement(tag);
+      if (tag == "form") n->style.width = glint_style{}.width;   // a block, as others
       if (tag.find('-') != std::string::npos && n->typeNameOverride.empty() &&
           std::string(n->typeName()) == "div")
         n->typeNameOverride = tag;   // unregistered custom tag: plain element named after it
@@ -843,6 +857,8 @@ glint_html_result glint_html_load_string(glint_document& doc, std::string_view h
 
   lxb_html_document_destroy(ldoc);
   res.ok = true;
+  res.scripts = std::move(t.scripts);
+  res.scripts.insert(res.scripts.end(), t.deferred.begin(), t.deferred.end());
   res.title = std::move(t.title);
 
   // `target` is the page's <body>: keys pressed with nothing focused go to it.

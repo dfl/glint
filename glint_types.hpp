@@ -33,7 +33,9 @@ struct glint_key_press
   bool shift    = false;
   bool ctrl     = false;
   bool alt      = false;
+  bool meta     = false;  // Cmd (macOS), where ctrl is set too
   bool repeat   = false;  // the key is held down
+  const char* code = "";  // DOM KeyboardEvent.code, the key's place; "" when the host does not tell
   // Hosts that send a key and its text as two presses (macOS: the text comes
   // back from the input method) name the character in the first, so that
   // scripts get one event with both, and mark the second.

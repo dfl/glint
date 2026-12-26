@@ -19,6 +19,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <unordered_map>
 #include <vector>
 
@@ -41,7 +43,7 @@ struct glint_js_runtime::impl
   std::shared_ptr<char> life = std::make_shared<char>(0);   // for listeners left on elements
   JSRuntime* rt = nullptr;
   JSContext* ctx = nullptr;
-  JSValue onNative = JS_UNDEFINED, pumpFn = JS_UNDEFINED, delayFn = JS_UNDEFINED, dropFn = JS_UNDEFINED;
+  JSValue onNative = JS_UNDEFINED, pumpFn = JS_UNDEFINED, delayFn = JS_UNDEFINED, dropFn = JS_UNDEFINED, mediaFn = JS_UNDEFINED;
   JSValue host = JS_UNDEFINED;
   std::unordered_map<int, node> nodes;
   std::unordered_map<const glint_element*, int> handles;
@@ -201,7 +203,9 @@ struct glint_js_runtime::impl
     {
       num("vk", k->key.vk);
       JS_SetPropertyStr(ctx, f, "text", JS_NewString(ctx, k->key.utf8[0] ? k->key.utf8 : k->key.key));
-      flag("shiftKey", k->key.shift); flag("ctrlKey", k->key.ctrl); flag("altKey", k->key.alt);
+      if (*k->key.code) JS_SetPropertyStr(ctx, f, "code", JS_NewString(ctx, k->key.code));
+      flag("shiftKey", k->key.shift); flag("altKey", k->key.alt);
+      flag("ctrlKey", k->key.ctrl && !k->key.meta); flag("metaKey", k->key.meta);
       flag("repeat", k->repeat);
     }
     JSValue args[4] = { JS_NewInt32(ctx, h), JS_NewInt32(ctx, handle(visible(e.target))), jstr(ctx, type), f };
@@ -530,9 +534,7 @@ struct glint_js_runtime::impl
     GLINT_JS_NODE(n, a[0]);
     auto* i = dynamic_cast<glint_input*>(n->el);
     const bool on = JS_ToBool(c, a[1]);
-    if (!i || i->checked == on) return JS_UNDEFINED;
-    i->checked = on;
-    i->setDirty(false);
+    if (i) i->setChecked(on);
     return JS_UNDEFINED;
   }
 
@@ -552,6 +554,12 @@ struct glint_js_runtime::impl
     }
     return out;
   }
+  static std::vector<bool> flags(JSContext* c, JSValueConst v)
+  {
+    std::vector<bool> out;
+    for (const auto& s : strings(c, v)) out.push_back(s == "true");
+    return out;
+  }
   GLINT_JS_FN(setOptions)
   {
     GLINT_JS_NODE(n, a[0]);
@@ -561,6 +569,8 @@ struct glint_js_runtime::impl
     s->options = strings(c, a[1]);
     s->optionValues = strings(c, a[2]);
     s->optionGroups = strings(c, a[3]);
+    s->optionHidden = flags(c, a[4]);
+    s->optionDisabled = flags(c, a[5]);
     const auto it = std::find(s->optionValues.begin(), s->optionValues.end(), was);
     s->selectedIndex = it != s->optionValues.end() ? static_cast<int>(it - s->optionValues.begin()) : s->options.empty() ? -1 : 0;
     s->setDirty(false);
@@ -600,7 +610,12 @@ struct glint_js_runtime::impl
     return JS_UNDEFINED;
   }
 
-  GLINT_JS_FN(focused) { return JS_NewInt32(c, of(c)->handle(of(c)->visible(of(c)->doc.getFocusedNode()))); }
+  GLINT_JS_FN(focused)
+  {
+    auto* el = of(c)->doc.getFocusedNode();
+    if (el && el->mAcceptsFocus && !el->mTabStop && !el->mHasTabIndex) el = nullptr;   // text, to select
+    return JS_NewInt32(c, of(c)->handle(of(c)->visible(el)));
+  }
   GLINT_JS_FN(hit)
   {
     double x = 0, y = 0;
@@ -659,6 +674,7 @@ struct glint_js_runtime::impl
     if (JS_ToBool(c, a[1])) el = t == "svg" ? static_cast<glint_element*>(new glint_inline_svg()) : new glint_svg_shape(t);
     if (!el) { el = new glint_element(); el->typeNameOverride = t; }
     if (auto* s = dynamic_cast<glint_select*>(el)) s->placeholder.clear();
+    if (t == "form") el->style.width = glint_style{}.width;
     el->setAttribute("data-glint-html", "");   // scope of the HTML default styles
     const int h = of(c)->handle(el);
     of(c)->nodes[h].owned.reset(el);
@@ -743,6 +759,58 @@ struct glint_js_runtime::impl
     GLINT_JS_NODE(n, a[0]);
     if (JS_ToBool(c, a[1])) of(c)->doc.SetFocus(n->el); else n->el->Blur();
     return JS_UNDEFINED;
+  }
+
+  GLINT_JS_FN(selectText)
+  {
+    GLINT_JS_NODE(n, a[0]);
+    if (auto* i = dynamic_cast<glint_input*>(n->el)) i->selectText();
+    return JS_UNDEFINED;
+  }
+  GLINT_JS_FN(activate) { GLINT_JS_NODE(n, a[0]); of(c)->doc.activate(n->el); return JS_UNDEFINED; }
+  GLINT_JS_FN(hasFocus) { return JS_NewBool(c, of(c)->doc.hasWindowFocus()); }
+  GLINT_JS_FN(media) { return JS_NewBool(c, of(c)->doc.matchesMedia(str(c, a[0]))); }
+
+  GLINT_JS_FN(stored)   // (key): its value or null; without one, all keys
+  {
+    const auto& s = of(c)->api.storage;
+    if (JS_IsString(a[0]))
+    {
+      const auto it = s.find(str(c, a[0]));
+      return it == s.end() ? JS_NULL : jstr(c, it->second);
+    }
+    JSValue keys = JS_NewArray(c);
+    uint32_t n = 0;
+    for (const auto& e : s) JS_SetPropertyUint32(c, keys, n++, jstr(c, e.first));
+    return keys;
+  }
+  GLINT_JS_FN(store)   // (key, value or null)
+  {
+    auto& s = of(c)->api.storage;
+    const auto k = str(c, a[0]);
+    const auto it = s.find(k);
+    if (JS_IsNull(a[1])) { if (it == s.end()) return JS_UNDEFINED; s.erase(it); }
+    else
+    {
+      const auto v = str(c, a[1]);
+      if (it != s.end() && it->second == v) return JS_UNDEFINED;
+      s[k] = v;
+    }
+    if (of(c)->api.onStorage) of(c)->api.onStorage();
+    return JS_UNDEFINED;
+  }
+
+  GLINT_JS_FN(utf8)
+  {
+    const auto s = str(c, a[0]);
+    return JS_NewUint8ArrayCopy(c, reinterpret_cast<const uint8_t*>(s.data()), s.size());
+  }
+  GLINT_JS_FN(fromUtf8)
+  {
+    size_t n = 0;
+    const uint8_t* bytes = JS_GetUint8Array(c, &n, a[0]);
+    if (JS_HasException(c)) return JS_EXCEPTION;
+    return n ? JS_NewStringLen(c, reinterpret_cast<const char*>(bytes), n) : JS_NewString(c, "");
   }
 
   GLINT_JS_FN(listen)
@@ -852,13 +920,15 @@ glint_js_runtime::glint_js_runtime(glint_document& doc, glint_element* body)
     { "getValue", impl::getValue, 1 }, { "setValue", impl::setValue, 2 }, { "getChecked", impl::getChecked, 1 },
     { "children", impl::children, 1 }, { "parent", impl::parent, 1 }, { "connected", impl::connected, 1 },
     { "create", impl::create, 2 }, { "insertHtml", impl::insertHtml, 3 }, { "computed", impl::computed, 2 },
-    { "setChecked", impl::setChecked, 2 }, { "setOptions", impl::setOptions, 4 }, { "getOptions", impl::getOptions, 1 },
+    { "setChecked", impl::setChecked, 2 }, { "setOptions", impl::setOptions, 6 }, { "getOptions", impl::getOptions, 1 },
     { "getSelected", impl::getSelected, 1 }, { "setSelected", impl::setSelected, 2 }, { "focused", impl::focused, 0 },
     { "scroll", impl::scroll, 3 }, { "hit", impl::hit, 2 }, { "addFont", impl::addFont, 2 }, { "insert", impl::insert, 3 }, { "detach", impl::detach, 1 },
     { "query", impl::query, 3 }, { "matches", impl::matches, 2 }, { "rect", impl::rect, 1 },
     { "focus", impl::focus, 2 }, { "listen", impl::listen, 3 }, { "log", impl::log_, 2 },
     { "now", impl::now_, 0 }, { "schedule", impl::schedule, 0 },
-    { "pixelRatio", impl::pixelRatio, 0 },
+    { "pixelRatio", impl::pixelRatio, 0 }, { "selectText", impl::selectText, 1 }, { "activate", impl::activate, 1 },
+    { "hasFocus", impl::hasFocus, 0 }, { "media", impl::media, 1 }, { "stored", impl::stored, 1 }, { "store", impl::store, 2 },
+    { "utf8", impl::utf8, 1 }, { "fromUtf8", impl::fromUtf8, 1 },
   };
   for (const auto& f : fns) JS_SetPropertyStr(m.ctx, n, f.name, JS_NewCFunction(m.ctx, f.fn, f.name, f.args));
   JS_SetPropertyStr(m.ctx, n, "body", JS_NewInt32(m.ctx, m.body));
@@ -878,6 +948,7 @@ glint_js_runtime::glint_js_runtime(glint_document& doc, glint_element* body)
     m.pumpFn   = JS_GetPropertyStr(m.ctx, dom, "pump");
     m.delayFn  = JS_GetPropertyStr(m.ctx, dom, "nextDelay");
     m.dropFn   = JS_GetPropertyStr(m.ctx, dom, "drop");
+    m.mediaFn  = JS_GetPropertyStr(m.ctx, dom, "mediaChanged");
   }
   JS_FreeValue(m.ctx, dom);
   JS_FreeValue(m.ctx, setup);
@@ -889,7 +960,7 @@ glint_js_runtime::~glint_js_runtime()
 {
   auto& m = *mImpl;
   m.life.reset();
-  for (JSValue v : { m.onNative, m.pumpFn, m.delayFn, m.dropFn, m.host }) JS_FreeValue(m.ctx, v);
+  for (JSValue v : { m.onNative, m.pumpFn, m.delayFn, m.dropFn, m.mediaFn, m.host }) JS_FreeValue(m.ctx, v);
   for (auto& s : m.shares) JS_FreeValue(m.ctx, s.second.buffer);
   for (auto* cache : { &m.getters, &m.setters })
     for (auto& f : *cache) JS_FreeValue(m.ctx, f.second);
@@ -903,6 +974,25 @@ bool glint_js_runtime::eval(std::string_view source, const std::string& name)
   const bool ok = mImpl->finish(JS_Eval(mImpl->ctx, s.c_str(), s.size(), name.c_str(), JS_EVAL_TYPE_GLOBAL));
   mImpl->jobs();
   return ok;
+}
+
+bool glint_js_runtime::runScripts(const glint_html_result& page)
+{
+  bool ok = true;
+  for (const auto& s : page.scripts)
+  {
+    if (s.src.empty()) { ok = eval(s.text, "page") && ok; continue; }
+    std::ifstream in(s.src, std::ios::binary);
+    if (!in) { mImpl->log("error", "can't read " + s.src); ok = false; continue; }
+    ok = eval(std::string(std::istreambuf_iterator<char>(in), {}), s.src) && ok;
+  }
+  return ok;
+}
+
+void glint_js_runtime::mediaChanged()
+{
+  mImpl->finish(JS_Call(mImpl->ctx, mImpl->mediaFn, JS_UNDEFINED, 0, nullptr));
+  mImpl->jobs();
 }
 
 std::string glint_js_runtime::evalToString(std::string_view source)

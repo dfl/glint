@@ -16,7 +16,8 @@
  *   - Text that is an element's only content becomes its innerText. Mixed
  *     content becomes anonymous inline "#text" children; <br> is a forced break.
  *   - <style>, <link rel=stylesheet>, <title> and <base> are applied to the
- *     document; <script>, <template> and comments are dropped.
+ *     document; <template> and comments are dropped. <script>s are listed in
+ *     the result, for glint_js_runtime::runScripts().
  *   - On first use, an HTML user-agent sheet (headings, paragraphs, lists,
  *     inline formatting, tables...) is appended to the document's UA sheet.
  *
@@ -33,6 +34,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 class glint_element;
 class glint_document;
@@ -46,11 +48,18 @@ struct glint_html_options
   bool listMarkers = true;
 };
 
+struct glint_html_script
+{
+  std::string src;    // resolved against the page's URL, "" for an inline script
+  std::string text;
+};
+
 struct glint_html_result
 {
   bool        ok = false;
   std::string error;   // set when !ok
   std::string title;   // <title> text (documents)
+  std::vector<glint_html_script> scripts;   // in the order they run (documents)
 };
 
 /** Replace parent's children with the parsed fragment (innerHTML setter).

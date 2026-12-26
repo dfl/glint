@@ -2132,8 +2132,8 @@ public:
     if (mScrollbarH) mScrollbarH->DrawToCanvas(canvas);
     if (mScrollCorner) mScrollCorner->DrawToCanvas(canvas);
 
-    // Focus ring — drawn inline at this element's z-order position (mirrors _drawImpl).
-    if (mIsFocused && mAcceptsFocus && mTabStop && _isFocusViaKeyboard())
+    // Focus ring, unless the page has its own outline — drawn inline at this element's z-order position (mirrors _drawImpl).
+    if (mIsFocused && mAcceptsFocus && mTabStop && computedStyle.outline.empty() && _isFocusViaKeyboard())
     {
       const glint_rect _fr = GetPaintRECT();
       SkPaint _fp;

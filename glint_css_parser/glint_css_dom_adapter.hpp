@@ -115,10 +115,13 @@ struct GlintCssDomAdapter : GlintCssDomElement
     if (forcePseudoClasses) return true;  // inspector mode: treat all pseudo-classes as active
     if (pseudo == "hover")        return el->mIsHovered;
     if (pseudo == "active")       return el->mIsActive;
-    if (pseudo == "focus")        return el->mIsFocused;
-    // As browsers do: after the keyboard, or in a text field; not after a click
-    if (pseudo == "focus-visible") return el->mIsFocused && (el->_isFocusViaKeyboard() || el->consumesCtrlA());
+    // A control is focused when a part of it is.
+    const bool focused = el->mIsFocused || (el->mIsFocusWithin && el->isFormAssociatedControl());
+    if (pseudo == "focus")        return focused;
     if (pseudo == "focus-within") return el->mIsFocusWithin;
+    // The keyboard brought the focus, or types into it.
+    if (pseudo == "focus-visible") return focused && el->_isFocusVisible();
+    if (pseudo == "checked")       return el->isFormControlChecked();
     if (pseudo == "disabled" || pseudo == "enabled")
     {
       bool off = el->isFormControlDisabled();

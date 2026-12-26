@@ -2,6 +2,7 @@
 #include "glint/glint_standalone.hpp"
 #include "glint/glint_html_parser/glint_html.hpp"
 #include "glint/glint_js/glint_js.hpp"
+#include "glint/components/glint_select.hpp"
 #include "include/core/SkBitmap.h"
 
 #include <atomic>
@@ -9,6 +10,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -75,6 +78,180 @@ void check(Page& p, const char* what, bool ok)
 
 int main()
 {
+  {
+    // A page's own scripts: in order, sharing their global names; modules last.
+    const std::string dir = "/tmp/glint_js_test_page/";
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir + "app.js") << "log.push('app ' + theme + ' ' + document.querySelectorAll('p').length);";
+    std::ofstream(dir + "late.js") << "log.push('late');";
+    glint_document doc{ glint_rect(0, 0, 800.f, 600.f), nullptr, [] {} };
+    const auto page = glint_html_load_string(doc, "<head><script>var log = []; const theme = 'day';</script>"
+      "<script type=module src=late.js></script><script type='application/json'>{ no }</script></head>"
+      "<body><p>x</p><script src='app.js'></script><script>log.push('last')</script></body>", nullptr, dir + "index.html");
+    Page p;
+    glint_js_runtime js(doc);
+    std::string errors;
+    js.onLog = [&](const std::string&, const std::string& t) { errors += t; };
+    check(p, "a page's scripts run", js.runScripts(page) && errors.empty());
+    check(p, "in order, modules last", js.evalToString("log.join()") == "app day 1,last,late");
+  }
+  {
+    Page p;
+    expect(p, "matchMedia", "matchMedia('(prefers-color-scheme: dark)').matches + ',' + matchMedia('(min-width: 700px)').matches", "false,true");
+    p.js->eval("var log = []; const dark = matchMedia('(prefers-color-scheme: dark)');"
+               "dark.addEventListener('change', (e) => log.push(e.matches + '' + dark.matches));"
+               "matchMedia('(min-width: 1px)').addEventListener('change', () => log.push('no'));");
+    p.doc.prefersDarkColorScheme = true;
+    p.js->mediaChanged();
+    p.js->mediaChanged();
+    p.doc.prefersDarkColorScheme = false;
+    p.js->mediaChanged();
+    expect(p, "it says change when the answer does", "log.join()", "truetrue,falsefalse");
+  }
+  {
+    // The host keeps what a page stores.
+    Page p;
+    int stored = 0;
+    p.js->storage["old"] = "1";
+    p.js->onStorage = [&] { ++stored; };
+    expect(p, "localStorage", "localStorage.setItem('a.b', 2); [localStorage.getItem('old'), localStorage.getItem('a.b'), localStorage.getItem('no'), localStorage.length].join()", "1,2,,2");
+    check(p, "the host hears of it", stored == 1 && p.js->storage["a.b"] == "2");
+    expect(p, "removing", "localStorage.removeItem('old'); localStorage.removeItem('old'); localStorage.getItem('old')", "null");
+    check(p, "once", stored == 2 && !p.js->storage.count("old"));
+    expect(p, "sessionStorage", "sessionStorage.setItem('x', 'y'); sessionStorage.getItem('x') + localStorage.getItem('x')", "ynull");
+  }
+  {
+    Page p;
+    expect(p, "TextEncoder, TextDecoder", "const u = new TextEncoder().encode('\\u00c9t\\u00e9 \\u{1f600}'); u.length + new TextDecoder().decode(u)", "10\u00c9t\u00e9 \U0001f600");
+    expect(p, "decoding a part of a buffer, and bad bytes", "new TextDecoder().decode(new Uint8Array([65, 66, 67]).subarray(1)) + new TextDecoder().decode(new Uint8Array([0xff, 65]))", "BC\ufffdA");
+    expect(p, "base64 and back", "atob(btoa(String.fromCharCode(...u))) === String.fromCharCode(...u)", "true");
+    expect(p, "localeCompare orders as people do", "['b', 'A', 'a', 'B', '\\u00e9', 'f', 'e'].sort((a, b) => a.localeCompare(b)).join('')", "aAbBe\u00e9f");
+    expect(p, "and can leave case out", "['a', 'A', '\\u00e9', '\\u00c9', 'e'].map((x, i, l) => +(x.localeCompare(l[1], undefined, { sensitivity: 'accent' }) === 0) + '' + +(x.localeCompare(l[3], undefined, { sensitivity: 'accent' }) === 0)).join()", "10,10,01,01,00");
+  }
+  {
+    // window.focus and window.blur are the window's, not those of its fields.
+    Page p("<input id=n><div id=k tabindex=0 style='width:50px;height:50px'></div>");
+    p.js->eval("var log = []; window.addEventListener('blur', () => log.push('blur')); window.addEventListener('focus', () => log.push('focus'));"
+               "document.getElementById('n').focus(); document.getElementById('n').blur();");
+    expect(p, "a field's focus is not the window's", "log.join()", "");
+    expect(p, "the window has the focus", "document.hasFocus()", "true");
+    p.doc.setWindowFocus(false);
+    p.doc.setWindowFocus(false);
+    expect(p, "leaving the window", "log.join() + document.hasFocus()", "blurfalse");
+    p.doc.setWindowFocus(true);
+    expect(p, "and coming back", "log.join()", "blur,focus");
+  }
+  {
+    // A <select> filled by a script.
+    Page p("<select id=s></select>");
+    p.js->eval(R"(var s = document.getElementById('s');
+      const edited = new Option('', ''), del = new Option('', 'delete');
+      edited.hidden = true;
+      const group = (label, options) => { const el = document.createElement('optgroup'); el.label = label; el.append(...options); return el; };
+      const fill = () => s.replaceChildren(edited, group('Built in', [new Option('Default', 'd'), new Option('Choir', 'c')]), group('Edit', [new Option('Save as...', 'save'), del]));
+      fill();)");
+    auto* sel = dynamic_cast<glint_select*>(p.el("s"));
+    expect(p, "the value picks an option", "s.value = 'c'; s.value + s.selectedIndex + s.selectedOptions[0].text", "c2Choir");
+    expect(p, "or none shown in the list", "edited.text = 'Choir *'; s.value = ''; s.value + s.selectedIndex + s.selectedOptions[0].text", "0Choir *");
+    check(p, "its text is what the box shows", sel->value() == "Choir *");
+    p.js->eval("del.text = 'Delete Choir'; del.hidden = del.disabled = true;");
+    check(p, "options can be hidden and disabled", sel->optionHidden.size() == 5 && sel->optionHidden[0] && !sel->optionHidden[1] && sel->optionHidden[4] && sel->optionDisabled[4]);
+    expect(p, "finding an option", "[s.querySelector('[value=\"c\"]').text, s.querySelector('option[value=x]')].join()", "Choir,");
+    expect(p, "changing after it was filled", "del.hidden = false; del.text", "Delete Choir");
+    check(p, "reaches the list", sel->options[4] == "Delete Choir" && !sel->optionHidden[4]);
+    {
+      std::vector<int> off;
+      std::string menu;
+      p.js->eval("del.hidden = true");
+      for (const auto& i : sel->menuItems(off)) menu += i.second + (std::count(off.begin(), off.end(), i.first) ? "- " : " ");
+      check(p, "the menu has headings and leaves hidden ones out", menu == "Built in- Default Choir Edit- Save as... ");
+    }
+    p.js->eval("var said = 0; s.addEventListener('change', () => said++); s.value = 'd';");
+    expect(p, "no event for the page's own change", "said", "0");
+    sel->setValue(2);
+    expect(p, "picking one says change", "said + s.value", "1c");
+  }
+  {
+    // Forms: a page that answers submit itself.
+    Page p("<style>form { position: absolute; left: 0; top: 0; } button { width: 50px; height: 20px; } input { width: 100px; height: 20px; }</style>"
+           "<form id=f style='display:flex'><input id=n><button type=submit id=y>Yes</button><button type=button id=no>No</button></form>");
+    p.js->eval("var log = []; f = document.getElementById('f'); f.addEventListener('submit', (e) => { e.preventDefault(); log.push('submit'); });"
+               "document.getElementById('no').addEventListener('click', () => log.push('no')); n = document.getElementById('n'); n.value = 'abc'; n.focus(); n.select();");
+    p.doc.updateStyleAndLayout();
+    glint_key_press a; a.utf8[0] = 'x'; a.textOnly = true;
+    p.doc.OnKeyDown(a);
+    expect(p, "select() selects the text", "n.value", "x");
+    glint_key_press k; k.vk = 0x0D;
+    p.doc.OnKeyDown(k);
+    expect(p, "Enter in a field submits", "log.join()", "submit");
+    const auto y = p.el("y")->GetRECT(), no = p.el("no")->GetRECT();
+    p.click(y.MW(), y.MH());
+    p.click(no.MW(), no.MH());
+    expect(p, "so does the submit button, not the other", "log.join()", "submit,submit,no");
+    p.js->eval("document.getElementById('y').click()");
+    expect(p, "or its click()", "log.length", "4");
+    p.js->eval("document.getElementById('y').disabled = true");
+    p.click(y.MW(), y.MH());
+    expect(p, "a disabled one does not", "log.length", "4");
+  }
+  {
+    // Keys: where they are on the keyboard, and which the page left alone.
+    Page p("<input id=n><button id=b>B</button><div id=k tabindex=0>k</div>");
+    p.js->eval("var log = []; window.addEventListener('keydown', (e) => { log.push(e.key + ' ' + e.code + (e.metaKey ? ' meta' : '')); if (e.code === 'KeyZ') e.preventDefault(); });");
+    glint_key_press z; z.vk = 'Y'; std::snprintf(z.key, sizeof z.key, "y"); z.code = "KeyZ";   // a German keyboard
+    check(p, "a key that was taken", p.doc.OnKeyDown(z));
+    glint_key_press s; s.vk = ' '; std::snprintf(s.key, sizeof s.key, " "); s.code = "Space";
+    check(p, "a key nobody wants is the host's", !p.doc.OnKeyDown(s));
+    p.js->eval("document.getElementById('k').focus()");
+    check(p, "also with a plain element focused", !p.doc.OnKeyDown(s));
+    p.js->eval("document.getElementById('n').focus()");
+    check(p, "a text field wants every key", p.doc.focusTakesText());
+    glint_key_press m; m.vk = 'B'; std::snprintf(m.key, sizeof m.key, "b"); m.code = "KeyB"; m.ctrl = m.meta = true;
+    p.js->eval("document.getElementById('n').blur()");
+    p.doc.OnKeyDown(m);
+    expect(p, "code is the key's place", "log[0] + ',' + log.at(-1)", "y KeyZ,b KeyB meta");
+  }
+  {
+    // :focus-visible is for keys: a click leaves no ring, except on text fields.
+    Page p("<style>div { width: 50px; height: 50px; } :focus-visible { opacity: .5; }</style><div id=a tabindex=0></div><div id=b tabindex=0></div><input id=n>");
+    const auto seen = [&](const char* id) { p.doc.updateStyleAndLayout(); return static_cast<float>(p.el(id)->computedStyle.opacity) < 1.f; };
+    const auto r = p.el("a")->GetRECT();
+    p.click(r.MW(), r.MH());
+    expect(p, "a click focuses", "document.activeElement.id", "a");
+    check(p, "a click shows no ring", !seen("a"));
+    glint_key_press tab; tab.vk = 0x09;
+    p.doc.OnKeyDown(tab);
+    check(p, "Tab does", seen("b") && !seen("a"));
+    const auto n = p.el("n")->GetRECT();
+    p.click(n.MW(), n.MH());
+    check(p, "a field clicked does", seen("n"));
+    p.click(r.MW(), r.MH());
+    glint_key_press up; up.vk = 0x26;
+    p.doc.OnKeyDown(up);
+    check(p, "and any key after the click", seen("a"));
+  }
+  {
+    // A theme switch: labels around hidden radios.
+    Page p(R"(<style>body { margin: 0; } .t { display: flex; } label { position: relative; display: grid; place-items: center; width: 40px; height: 20px; }
+      input { position: absolute; opacity: 0; pointer-events: none; } label:has(:checked) { opacity: .5; } input:checked { left: 1px; }</style>
+      <div class=t><label id=l1><input type=radio name=t value=day>D</label><label id=l2><input type=radio name=t value=auto checked>A</label><label id=l3><input type=radio name=t value=night>N</label></div>)");
+    const auto lit = [&] {
+      p.doc.updateStyleAndLayout();
+      std::string s;
+      for (const char* id : { "l1", "l2", "l3" }) s += static_cast<float>(p.el(id)->computedStyle.opacity) < 1.f ? '1' : '0';
+      return s;
+    };
+    p.js->eval("var log = []; for (const i of document.querySelectorAll('input')) i.addEventListener('change', () => log.push(i.value + i.checked));");
+    check(p, ":has(:checked) from the markup", lit() == "010");
+    p.click(100.f, 10.f);
+    check(p, "a click on the label moves it", lit() == "001");
+    expect(p, "and says change once", "log.join()", "nighttrue");
+    p.js->eval("document.querySelector('[value=day]').checked = true");
+    check(p, "so does a script", lit() == "100");
+    expect(p, "the others let go", "[...document.querySelectorAll('input')].map(i => +i.checked).join('')", "100");
+    p.click(100.f, 10.f);
+    check(p, "and the label again", lit() == "001");
+  }
   {
     Page p("<div id=a class='x y'><p>one</p><p class=k>two</p></div>");
     expect(p, "getElementById, identity", "document.getElementById('a') === document.querySelector('.x')", "true");

@@ -1388,6 +1388,42 @@ public:
   bool isFormAssociatedControl() const override { return true; }
   std::string formControlName() const override { return name; }
   bool isFormControlDisabled() const override { return disabled; }
+  bool isFormControlChecked() const override { return checked && (type == "checkbox" || type == "radio"); }
+  bool onActivate() override { return true; }   // the parts do it; not a <label> around it
+
+  void activateByLabel() override
+  {
+    if (type == "checkbox" || type == "radio")
+    {
+      if (!mCheckbox && !mRadio) return;
+      glint_event click;
+      click.type = "click";
+      click.bubbles = click.cancelable = true;
+      (mCheckbox ? static_cast<glint_element*>(mCheckbox) : mRadio)->dispatchDOMEvent(click);
+    }
+    else if (mRoot) mRoot->SetFocus(this);
+  }
+
+  /** Check or uncheck it from code: no events; the rest of a radio's group lets go. */
+  void setChecked(bool on)
+  {
+    if (checked == on) return;
+    checked = on;
+    if (mCheckbox) mCheckbox->checked = on;
+    if (mRadio && mRadio->checked != on) mRadio->setChecked(on, /*fireCallback=*/false);
+    if (on && type == "radio" && !name.empty())
+    {
+      glint_element* top = this;
+      while (top->mParent && !dynamic_cast<glint_form*>(top)) top = top->mParent;
+      _uncheckOthers(top);
+    }
+    if (group && on) group->selected = value;
+    pseudoStateChanged("checked");
+    setDirty(false);
+  }
+
+  /** Select all of a text field's text. */
+  void selectText() { if (mTextInput) { mTextInput->selectAllText(); setDirty(false); } }
 
   bool formControlIsValid() const override
   {
@@ -1992,6 +2028,16 @@ private:
   std::string        mDefaultValue;
   std::shared_ptr<bool> mAlive = std::make_shared<bool>(true);
 
+  void _uncheckOthers(glint_element* in)
+  {
+    for (auto& c : in->mChildren)
+    {
+      auto* other = dynamic_cast<glint_input*>(c.get());
+      if (other && other != this && other->type == "radio" && other->name == name) other->setChecked(false);
+      _uncheckOthers(c.get());
+    }
+  }
+
   // Without min or max, a slider goes from 0 to 100, as in HTML.
   void _syncSliderRange()
   {
@@ -2137,6 +2183,7 @@ private:
       cb->onChange = [this](bool v)
       {
         checked = v;
+        pseudoStateChanged("checked");
         if (onCheck)  onCheck(v);
         if (onChange) onChange(v ? "true" : "false");
       };
@@ -2150,6 +2197,7 @@ private:
       r->onChange = [this](bool v)
       {
         checked = v;   // also when the group unchecks this radio
+        pseudoStateChanged("checked");
         if (onCheck)  onCheck(v);
         // Like HTML's change event: only the radio that became checked.
         if (v && onChange) onChange(this->value);

@@ -959,6 +959,27 @@ public:
    *  next frame (stylesheets re-cascade if a rule's result changes). */
   bool prefersDarkColorScheme = false;
 
+  /** Whether a media query list holds now. */
+  bool matchesMedia(const std::string& query) const { return glint_css_media_matches(query, _currentMediaContext()); }
+
+  /** The host's window gained or lost the keyboard: "focus" and "blur" on the
+   *  page's root, where scripts hear them as the window's. */
+  void setWindowFocus(bool on)
+  {
+    if (mWindowFocus == on) return;
+    mWindowFocus = on;
+    glint_event e;
+    e.type = on ? "focus" : "blur";
+    _keyTargetWithoutFocus()->dispatchDOMEvent(e);
+  }
+  bool hasWindowFocus() const { return mWindowFocus; }
+
+  /** The default action of a click on `el`: of the innermost element that has one. */
+  void activate(glint_element* el)
+  {
+    for (; el; el = el->mParent) if (el->onActivate()) return;
+  }
+
   // ── Performance counters (read-only public accessors) ─────────────────────
 
   /** Smoothed frames-per-second.  Returns 0 if fewer than 2 frames recorded. */
@@ -1026,6 +1047,15 @@ public:
   /** True when the current focus arrived via Tab/Shift+Tab keyboard navigation
    *  (:focus-visible semantics).  False when focus came from a mouse click. */
   bool isFocusViaKeyboard() const { return mFocusViaKeyboard; }
+  /** :focus-visible for the focused node: after a key press, or in a text
+   *  field; not when text only has the focus to be selected. */
+  bool isFocusVisible() const
+  {
+    const auto* n = mFocusedNode;
+    return n && (n->consumesCtrlA() || (mFocusViaKeyboard && (n->mTabStop || n->mHasTabIndex)));
+  }
+  /** The next keys are text for the focused field. */
+  bool focusTakesText() const { return mFocusedNode && mFocusedNode->consumesCtrlA(); }
 
   /** Focus as Tab gives it: shown (:focus-visible). */
   void setFocusFromKeyboard(glint_element* node)
@@ -1126,6 +1156,8 @@ public:
   bool OnKeyDown(const glint_key_press& key)
   {
     mKeyPrevented = false;
+    // As in WebKit, any key shows where the focus is after a click hid that.
+    if (!key.textOnly && !key.ctrl && !key.alt && key.vk != 0x10) _setFocusViaKeyboard(true);
     if (onGlobalKeyDown && onGlobalKeyDown(key)) return true;
 
     // ── Inspector keyboard shortcuts ────────────────────────────────────────
@@ -2018,12 +2050,12 @@ public:
     // clicking anything else (including nothing) blurs the current focused node.
     // Mouse clicks suppress the focus ring (:focus-visible semantics — ring only shows for keyboard focus).
     _setFocusViaKeyboard(false);
-    // Text and pictures inside an element with a tabindex focus that one.
-    auto* focus = hit;
-    while (focus && !focus->mHasTabIndex && !(focus->mAcceptsFocus && focus->mTabStop)) focus = focus->mParent;
-    if (!focus || !focus->mHasTabIndex) focus = hit;
-    if (focus && focus->mAcceptsFocus)
-      SetFocus(focus);
+    glint_element* focusable = hit;
+    while (focusable && !focusable->mHasTabIndex && !(focusable->mAcceptsFocus && focusable->mTabStop))
+      focusable = focusable->mParent;
+    if (!focusable && hit && hit->mAcceptsFocus) focusable = hit;   // text, to select
+    if (focusable)
+      SetFocus(focusable);
     else if (mFocusedNode)
       SetFocus(nullptr);
 
@@ -2107,6 +2139,7 @@ public:
       {
         auto ec = makeME("click", ex, ey, mod, 0.f, 0.f, /*bubbles=*/true);
         mMouseDownNode->dispatchDOMEvent(ec);
+        if (mMouseDownNode && !ec.defaultPrevented && !mod.R && !mod.Mid) activate(mMouseDownNode);
 
         // dblclick — browser sequence: mousedown→mouseup→click→…→click→dblclick
         // DOM spec §17.1: dblclick fires on the nearest common ancestor of the
@@ -3584,6 +3617,8 @@ private:
         hash = _hashSelectorToken(hash, node->mIsActive ? "1" : "0");
         hash = _hashSelectorToken(hash, node->mIsFocused ? "1" : "0");
         hash = _hashSelectorToken(hash, node->mIsFocusWithin ? "1" : "0");
+        hash = _hashSelectorToken(hash, node->mIsFocusWithin && isFocusVisible() ? "1" : "0");
+        hash = _hashSelectorToken(hash, node->isFormControlChecked() ? "1" : "0");
       }
       if (node->mParent)
       {
@@ -4447,6 +4482,7 @@ private:
   }
   glint_element* mActiveGestureNode = nullptr;
   bool             mFocusViaKeyboard = false;  // the keyboard moved the focus, or works what has it (:focus-visible)
+  bool             mWindowFocus = true;
   bool             mPointerInWindow = false;
   float            mPointerX = 0.f;
   float            mPointerY = 0.f;
@@ -4821,6 +4857,41 @@ inline void glint_element::Blur()
   if (mRoot) mRoot->SetFocus(nullptr);
 }
 
+inline void glint_element::pseudoStateChanged(const char* pseudo)
+{
+  if (!mRoot) return;
+  mRoot->_applyCssToElement(this);
+  mRoot->_restyleDependents(this, mRoot->_pseudoDeps(pseudo));
+  mRoot->_hasStateChanged(this, pseudo);
+  setDirty(false);
+}
+
+inline bool glint_element::onActivate()
+{
+  bool found = false;
+  getAttribute("data-glint-html", found);
+  if (!found) return false;   // native pages wire their own
+  const std::string tag = tagName();
+  if (tag == "button")
+  {
+    if (isFormControlDisabled()) return true;
+    getAttribute("disabled", found);
+    if (found) return true;
+    const auto type = getAttribute("type", found);
+    if (type == "button" || type == "reset") return true;
+    for (auto* p = mParent; p; p = p->mParent) if (p->onSubmitFrom(this)) break;
+    return true;
+  }
+  if (tag != "label") return false;
+  // The control it names, or the first one inside.
+  const auto id = getAttribute("for", found);
+  glint_element* control = nullptr;
+  if (!found) control = querySelector("input, select, textarea");
+  else if (!id.empty() && mRoot) control = mRoot->mCanvas.querySelector("[id=\"" + id + "\"]");
+  if (control && !control->isFormControlDisabled()) control->activateByLabel();
+  return true;
+}
+
 // ── glint_element attach/tree helpers ──────────────────────────────────────
 // Implemented here (after glint_document is fully defined) because they
 // dereference glint_document members.
@@ -4940,6 +5011,8 @@ glint_element::_getNetworkLog() const
 {
   return mRoot ? &mRoot->networkLog : nullptr;
 }
+
+inline bool glint_element::_isFocusVisible() const { return mRoot && mRoot->isFocusVisible(); }
 
 inline bool glint_element::_isFocusViaKeyboard() const
 {
