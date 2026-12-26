@@ -1,0 +1,85 @@
+name: Tests and example plugin
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: macos-arm64 }
+          - { os: windows-latest, name: windows-x64 }
+          - { os: ubuntu-24.04, name: linux-x64 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXAMPLE: third_party/glint/examples/iplug2-typescript
+    steps:
+      # init_skia.mjs puts Skia beside third_party/glint
+      - uses: actions/checkout@v7
+        with:
+          path: third_party/glint
+          submodules: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build pkg-config libx11-dev libx11-xcb-dev libxcb1-dev libxi-dev \
+            libxext-dev libxrender-dev libxrandr-dev libxfixes-dev libxcursor-dev libgl-dev libegl-dev libfreetype-dev \
+            libfontconfig-dev libgtk-3-dev libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libpulse-dev
+          echo "CC=clang" >> "$GITHUB_ENV"
+          echo "CXX=clang++" >> "$GITHUB_ENV"
+      - name: macOS packages
+        if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+
+      - name: Skia
+        run: node third_party/glint/scripts/init_skia.mjs --prebuilt
+      - name: iPlug2
+        run: $EXAMPLE/setup.sh
+
+      - name: Configure
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then GEN=(-A x64); else GEN=(-G Ninja -DCMAKE_BUILD_TYPE=Release); fi
+          DEPS="-DGLINT_DEPS_DIR=$(pwd -W 2>/dev/null || pwd)/third_party/skia"
+          cmake -S third_party/glint/bench -B build-tests "${GEN[@]}" "$DEPS" -DGLINT_WITH_JS=ON -DGLINT_ENABLE_INSPECTOR=OFF
+          cmake -S $EXAMPLE -B build-example "${GEN[@]}" "$DEPS"
+
+      - name: Build the tests
+        if: ${{ !cancelled() }}
+        run: cmake --build build-tests --config Release --parallel --target glint_html_test glint_css_test glint_js_test
+      - name: Run the tests
+        if: ${{ !cancelled() }}
+        run: |
+          rc=0
+          for t in glint_html_test glint_css_test glint_js_test; do
+            echo "== $t"
+            "$(find build-tests -name $t -type f -o -name $t.exe | head -1)" || rc=1
+          done
+          exit $rc
+
+      - name: Build the example
+        if: ${{ !cancelled() }}
+        run: cmake --build build-example --config Release --parallel
+      - name: Test its window
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
+        run: ctest --test-dir build-example -C Release --output-on-failure
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: GlintExample-${{ matrix.name }}
+          path: build-example/out
+          if-no-files-found: ignore
