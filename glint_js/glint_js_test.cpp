@@ -184,6 +184,16 @@ int main()
     expect(p, "place-self", "at('h')", "175 55 30 20");
   }
   {
+    // Text keeps its line in a box of its own width, wherever that starts.
+    Page p("<style>.r { display: flex; } .r span { overflow: hidden; text-overflow: ellipsis; } .r i { flex-shrink: 0; height: 5px; }</style><div id=all></div>");
+    p.js->eval("document.getElementById('all').innerHTML = Array.from({ length: 40 }, (_, i) => `<div class=r><i style='width:${i * .37}px'></i><span>${'no loop, '.repeat(1 + i % 5)}x</span></div>`).join('')");
+    p.doc.updateStyleAndLayout();
+    expect(p, "no text of its own width wraps", "new Set([...document.querySelectorAll('.r')].map((r) => r.offsetHeight)).size", "1");
+    p.js->eval("const w = []; const el = document.querySelector('.r span'); for (let i = 1; i < 400; ++i) { el.style.fontSize = 8 + i / 50 + 'px'; el.textContent = 'no loop '.repeat(6); w.push(el.offsetHeight > el.offsetWidth / 8); }");
+    expect(p, "at any size", "w.filter(Boolean).length", "0");
+    expect(p, "or lacks a pixel", "[...document.querySelectorAll('span')].filter((s) => s.scrollWidth > s.clientWidth).length", "0");
+  }
+  {
     // Tab
     Page p("<style>.no { display: none; }</style><div class=no><input id=a></div><form hidden><input id=b></form>"
            "<input id=d><input id=e>");
@@ -224,7 +234,7 @@ int main()
         background: radial-gradient(circle, #ff0 6px, transparent 6.5px) 8px 50% / 30px 14px no-repeat #111; }
       #rep { left: 400px; top: 0; width: 40px; height: 40px; background: linear-gradient(90deg, #f00 50%, #0f0 50%) 0 0 / 10px 10px; }
       svg { left: 500px; top: 0; width: 20px; height: 20px; color: #0f0; fill: none; stroke: currentColor; stroke-width: 4; } svg .f { fill: #00f; }
-      #ring { left: 600px; top: 10px; width: 20px; height: 20px; } #ring:focus-visible { outline: 2px solid #f00; outline-offset: 3px; }</style>
+      #ring { left: 600px; top: 10px; width: 20px; height: 20px; } #ring:focus-visible { color: #f00; outline: 2px solid currentColor; outline-offset: 3px; }</style>
       <div id=t></div><div id=clip></div><select><option>x</select><div id=sw></div><div id=rep></div>
       <svg viewBox="0 0 20 20"><path d="M0 10h20"/><rect class=f x=0 y=16 width=20 height=4 stroke=none /></svg><div id=ring tabindex=0></div>)");
     const auto at = [&](int x, int y) {

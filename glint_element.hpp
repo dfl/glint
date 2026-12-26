@@ -1439,7 +1439,7 @@ public:
           probeAdv = measure(keepsLine ? line : (appendsSpace ? line + " " + t.text : line + t.text));
       }
 
-      if (wrap && !line.empty() && probeAdv > availW)
+      if (wrap && !line.empty() && probeAdv > availW + 0.02f)   // more than preferredW() rounds off
       {
         flushLine();
         line = t.text;
@@ -1689,7 +1689,7 @@ public:
       const float lineAdv = glint_text_style::width(font, computedStyle, ln.text.c_str(), ln.text.size(), &bounds);
       maxW = std::max(maxW, lineAdv);
     }
-    const float result = maxW + (glint_style::sCssFlexDefaults ? 0.1f : 4.f);   // a page's text takes its width
+    const float result = glint_style::sCssFlexDefaults ? std::ceil(maxW - 0.01f) : maxW + 4.f;   // a page's text takes its width; whole, as boxes are
 
     mTextMeasure.prefW      = result;
     mTextMeasure.prefWValid = true;

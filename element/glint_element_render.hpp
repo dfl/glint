@@ -922,7 +922,7 @@ public:
     for (const auto& t : glint_gradient::split(s.outline, false))
       if (glint_gradient::amount_reader::read(t, a)) w = a.abs;
       else if (t == "solid" || t == "dashed" || t == "dotted" || t == "double" || t == "auto" || t == "none") o.line = t;
-      else o.color = t;
+      else o.color = t == "currentColor" ? "" : t;
     if (o.line.empty() || o.line == "none") return o;
     o.width = w;
     o.offset = s.outlineOffset.empty() ? 0.f : std::strtof(s.outlineOffset.c_str(), nullptr);

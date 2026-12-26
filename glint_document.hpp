@@ -4516,7 +4516,7 @@ private:
     return mBodyNode ? mBodyNode : &mCanvas;
   }
   glint_element* mActiveGestureNode = nullptr;
-  bool             mFocusViaKeyboard = false;  // the keyboard moved the focus, or works what has it (:focus-visible)
+  bool             mFocusViaKeyboard = true;   // the last input was no click (:focus-visible)
   bool             mWindowFocus = true;
   bool             mPointerInWindow = false;
   float            mPointerX = 0.f;
