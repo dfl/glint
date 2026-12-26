@@ -1203,6 +1203,9 @@ public:
   {
     std::vector<_TxtLine> result;
     if (innerText.empty()) { result.push_back({"", 0, 0}); return result; }
+    const bool changed = glint_text_style::transforms(computedStyle);
+    const std::string other = changed ? glint_text_style::shown(innerText, computedStyle) : std::string();
+    const std::string& shown = changed ? other : innerText;
 
     const _WhiteSpaceMode ws = _whiteSpaceMode();
     const bool collapseWS = (ws == _WhiteSpaceMode::Normal || ws == _WhiteSpaceMode::NoWrap || ws == _WhiteSpaceMode::PreLine);
@@ -1224,9 +1227,9 @@ public:
       std::string cur;
       int curOff = 0;
       int i = 0;
-      while (i < static_cast<int>(innerText.size()))
+      while (i < static_cast<int>(shown.size()))
       {
-        const char c = innerText[static_cast<std::size_t>(i)];
+        const char c = shown[static_cast<std::size_t>(i)];
         if (_isWhiteSpaceChar(c))
         {
           if (!cur.empty())
@@ -1247,7 +1250,7 @@ public:
         ++i;
       }
       if (!cur.empty())
-        toks.push_back({cur, curOff, static_cast<int>(innerText.size()), false, true});
+        toks.push_back({cur, curOff, static_cast<int>(shown.size()), false, true});
     }
     else
     {
@@ -1262,9 +1265,9 @@ public:
       };
 
       int i = 0;
-      while (i < static_cast<int>(innerText.size()))
+      while (i < static_cast<int>(shown.size()))
       {
-        char c = innerText[static_cast<std::size_t>(i)];
+        char c = shown[static_cast<std::size_t>(i)];
         if (c == '\r') { ++i; continue; }
         if (c == '\t') c = ' ';
 
@@ -1304,7 +1307,7 @@ public:
         }
         ++i;
       }
-      flush(static_cast<int>(innerText.size()));
+      flush(static_cast<int>(shown.size()));
     }
 
     std::string line;
@@ -1320,9 +1323,9 @@ public:
       lineStarted = false;
     };
 
-    auto measure = [&font](const std::string& s) -> float {
+    auto measure = [&](const std::string& s) -> float {
       GLINT_PERF_TEXT(s.size());
-      return font.measureText(s.c_str(), s.size(), SkTextEncoding::kUTF8);
+      return glint_text_style::width(font, computedStyle, s.c_str(), s.size());
     };
     const float spaceAdv = (wrap && collapseWS) ? measure(" ") : 0.f;
 
@@ -1415,14 +1418,28 @@ public:
           && mTxtCacheTextAlign == computedStyle.textAlign
           && mTxtCacheFontFamily== computedStyle.fontFamily
           && mTxtCacheFontGen   == glint_font_registry::generation().load()
-          && mTxtCacheFontStyle == computedStyle.fontStyle)
+          && mTxtCacheFontStyle == computedStyle.fontStyle
+          && mTxtCacheMore      == _textKey())
       {
         return mInlineTextRenderLines;
       }
     }
 
     std::vector<_TxtRenderLine> result;
-    const auto wrapped = _buildWrappedLines(font, availW);
+    auto wrapped = _buildWrappedLines(font, availW);
+    if (computedStyle.textOverflow == "ellipsis" && computedStyle.overflowX != "visible")
+      for (auto& ln : wrapped)
+      {
+        auto w = [&](const std::string& t) { return glint_text_style::width(font, computedStyle, t.c_str(), t.size()); };
+        if (ln.text.empty() || w(ln.text) <= availW + 0.5f) continue;
+        const std::string dots = "\xE2\x80\xA6";
+        while (!ln.text.empty() && w(ln.text + dots) > availW)
+        {
+          while (!ln.text.empty() && (static_cast<unsigned char>(ln.text.back()) & 0xC0u) == 0x80u) ln.text.pop_back();
+          if (!ln.text.empty()) ln.text.pop_back();
+        }
+        ln.text += dots;
+      }
     if (wrapped.empty()) {
       mInlineTextRenderLines.clear();
       mTxtCacheValid = false;
@@ -1451,7 +1468,7 @@ public:
       {
         SkRect bounds;
         GLINT_PERF_TEXT(ln.text.size());
-        lineW = font.measureText(ln.text.c_str(), ln.text.size(), SkTextEncoding::kUTF8, &bounds);
+        lineW = glint_text_style::width(font, computedStyle, ln.text.c_str(), ln.text.size(), &bounds);
         if (bounds.height() > 0.f)
         {
           inkTopAboveBaseline = -bounds.top();
@@ -1506,6 +1523,7 @@ public:
     mTxtCacheTextAlign   = computedStyle.textAlign;
     mTxtCacheFontFamily  = computedStyle.fontFamily;
     mTxtCacheFontStyle   = computedStyle.fontStyle;
+    mTxtCacheMore        = _textKey();
     return result;
   }
 
@@ -1540,7 +1558,7 @@ public:
       if (!ln.text.empty())
       {
         GLINT_PERF_TEXT(ln.text.size());
-        maxW = std::max(maxW, font.measureText(ln.text.c_str(), ln.text.size(), SkTextEncoding::kUTF8));
+        maxW = std::max(maxW, glint_text_style::width(font, computedStyle, ln.text.c_str(), ln.text.size()));
       }
     mTextMeasure.minContentW      = maxW;
     mTextMeasure.minContentWValid = true;
@@ -1568,7 +1586,7 @@ public:
       if (ln.text.empty()) continue;
       SkRect bounds;
       GLINT_PERF_TEXT(ln.text.size());
-      const float lineAdv = font.measureText(ln.text.c_str(), ln.text.size(), SkTextEncoding::kUTF8, &bounds);
+      const float lineAdv = glint_text_style::width(font, computedStyle, ln.text.c_str(), ln.text.size(), &bounds);
       maxW = std::max(maxW, lineAdv);
     }
     const float result = maxW + 4.f;
@@ -2654,6 +2672,13 @@ public:
                       + 3.f * std::fabs(cs.shadowBlur) + std::fabs(cs.shadowSpread) + 2.f;
       grow(b.L - ext, b.T - ext, b.R + ext, b.B + ext);
     }
+    for (const auto& m : _moreShadows(cs))
+    {
+      const float ext = std::fabs(m.shadowOffsetX) + std::fabs(m.shadowOffsetY) + 3.f * std::fabs(m.shadowBlur) + std::fabs(m.shadowSpread) + 2.f;
+      const glint_rect r = GetRECT();
+      grow(r.L - ext, r.T - ext, r.R + ext, r.B + ext);
+    }
+    if (!innerText.empty() && !cs.textShadow.empty() && cs.textShadow != "none") return false;
     if (!innerText.empty())
     {
       // Text may overflow the box (no-wrap, long words): use the laid-out
@@ -3145,6 +3170,7 @@ protected:
     std::string fontFamily;
     std::string fontStyle;
     std::string whiteSpace;
+    std::string more;
     float       fontSize   = 0.f;   // computedStyle.fontSize as resolved (before defaults)
     float       fontWeight = 0.f;
     uint64_t    fontGen    = 0;     // glint_font_registry::generation()
@@ -3157,6 +3183,14 @@ protected:
     int   nextPrefHSlot    = 0;
   };
   mutable _TextMeasureCache mTextMeasure;
+
+  mutable std::string mTxtCacheMore;   // _textKey() of the cached lines
+  std::string _textKey() const
+  {
+    const auto& c = computedStyle;
+    if (c.letterSpacing.empty() && c.textTransform.empty() && c.textOverflow.empty() && c.whiteSpace.empty()) return {};
+    return c.letterSpacing + '|' + c.textTransform + '|' + c.textOverflow + '|' + c.whiteSpace;
+  }
 
   void _validateTextMeasureCache() const
   {
@@ -3171,7 +3205,8 @@ protected:
         && c.text       == innerText
         && c.fontFamily == computedStyle.fontFamily
         && c.fontStyle  == computedStyle.fontStyle
-        && c.whiteSpace == computedStyle.whiteSpace)
+        && c.whiteSpace == computedStyle.whiteSpace
+        && c.more       == _textKey())
       return;
     c = _TextMeasureCache{};
     c.keyValid   = true;
@@ -3179,6 +3214,7 @@ protected:
     c.fontFamily = computedStyle.fontFamily;
     c.fontStyle  = computedStyle.fontStyle;
     c.whiteSpace = computedStyle.whiteSpace;
+    c.more       = _textKey();
     c.fontSize   = fs;
     c.fontWeight = fw;
     c.fontGen    = gen;
@@ -3295,7 +3331,7 @@ protected:
       while (next < n && (static_cast<unsigned char>(ln.text[next]) & 0xC0u) == 0x80u) ++next;
       SkRect b0, b1;
       const float adv0 = font.measureText(ln.text.c_str(), static_cast<std::size_t>(i),    SkTextEncoding::kUTF8, &b0);
-      const float adv1 = font.measureText(ln.text.c_str(), static_cast<std::size_t>(next), SkTextEncoding::kUTF8, &b1);
+      const float adv1 = glint_text_style::width(font, computedStyle, ln.text.c_str(), static_cast<std::size_t>(next), &b1);
       if (localX < (adv0 + adv1) * 0.5f) return ln.byteStart + i;
       i = next;
     }
@@ -3331,8 +3367,8 @@ protected:
       const int localE = std::min(selE - ln.byteStart, (int)ln.text.size());
 
       SkRect bS, bE;
-      const float advS = font.measureText(ln.text.c_str(), static_cast<std::size_t>(localS), SkTextEncoding::kUTF8, &bS);
-      const float advE = font.measureText(ln.text.c_str(), static_cast<std::size_t>(localE), SkTextEncoding::kUTF8, &bE);
+      const float advS = glint_text_style::width(font, computedStyle, ln.text.c_str(), static_cast<std::size_t>(localS), &bS);
+      const float advE = glint_text_style::width(font, computedStyle, ln.text.c_str(), static_cast<std::size_t>(localE), &bE);
       const float selTop = ln.lineBoxTop;
       const float selBottom = std::max(ln.lineBoxTop, ln.lineBoxBottom);
       canvas->drawRect(SkRect::MakeLTRB(ln.x + advS, selTop,

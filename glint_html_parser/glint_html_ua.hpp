@@ -64,7 +64,7 @@ hr { height: 0; margin: 0.5em 0; border-top: 1px solid #808080; border-bottom: 1
 input, select, textarea, button { display: inline-block; font-family: Arial; font-size: 13.333px; color: #ffffff; }
 input[type="text"], input[type="email"], input[type="password"], input[type="number"],
 input[type="search"], input[type="tel"], input[type="url"] {
-  width: 153px; height: 21px; padding: 1px 3px;   /* Chrome: 2px inset border + 2px padding */
+  width: 153px; padding: 2px 3px;   /* Chrome: 2px inset border + 2px padding */
   border: 1px solid #858585; border-radius: 2px; background-color: #3b3b3b;
 }
 input[type="checkbox"] { width: 13px; height: 13px; margin: 3px 3px 3px 4px; }
@@ -74,7 +74,7 @@ select {
   border: 1px solid #858585; border-radius: 2px; background-color: #3b3b3b;
 }
 button {
-  height: 21px; padding: 1px 6px;
+  padding: 2px 6px;
   border: 0; border-radius: 3px; background-color: #6b6b6b;
 }
 textarea {

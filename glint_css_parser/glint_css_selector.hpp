@@ -357,7 +357,7 @@ inline bool GlintSimpleSelector::matches(const GlintCssDomElement& el) const
       return true;
 
     case GlintSimpleKind::TYPE:
-      return ciEqual(el.tagName(), name);
+      return ciEqual(el.tagName(), name) || (el.isRoot() && ciEqual(name, "html"));
 
     case GlintSimpleKind::ID:
       return el.id() == name;

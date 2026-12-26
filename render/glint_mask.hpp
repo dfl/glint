@@ -31,6 +31,7 @@
 
 #include "../glint_style.hpp"
 #include "glint_gradient.hpp"
+#include "glint_text.hpp"
 #include "glint_resource_cache.hpp"
 #include "glint_svg_cache.hpp"
 

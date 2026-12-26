@@ -1485,7 +1485,7 @@ private:
 
     const std::string lower = toLower(normalized);
     isSet = true;
-    _raw = firstTopLevelCommaSegment(normalized);
+    _raw = normalized;   // the fields hold the first shadow
 
     if (lower == "none")
     {
@@ -2774,7 +2774,7 @@ struct glint_style
     , shadowSpread(o.shadowSpread), shadowInset(o.shadowInset)
     , boxShadow(&shadowEnabled, &shadowColor, &shadowOffsetX, &shadowOffsetY,
           &shadowBlur, &shadowSpread, &shadowInset)
-    , fontSize(o.fontSize), lineHeight(o.lineHeight), lineHeightPx(o.lineHeightPx), fontFamily(o.fontFamily), fontStyle(o.fontStyle), fontWeight(o.fontWeight)
+    , fontSize(o.fontSize), lineHeight(o.lineHeight), lineHeightPx(o.lineHeightPx), fontFamily(o.fontFamily), fontStyle(o.fontStyle), fontWeight(o.fontWeight), letterSpacing(o.letterSpacing), textTransform(o.textTransform), textShadow(o.textShadow), textOverflow(o.textOverflow), fontInherit(o.fontInherit)
     , textAlign(o.textAlign), verticalAlign(o.verticalAlign), textDecoration(o.textDecoration)
     , selectionColor(o.selectionColor)
     , padding(o.padding)
@@ -2787,7 +2787,7 @@ struct glint_style
     , left(o.left), top(o.top), right(o.right), bottom(o.bottom), width(o.width), height(o.height)
     , minWidth(o.minWidth), maxWidth(o.maxWidth), minHeight(o.minHeight), maxHeight(o.maxHeight)
     , zIndex(o.zIndex)
-    , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection)
+    , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection), flexWrap(o.flexWrap)
     , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), columnGap(o.columnGap), alignSelf(o.alignSelf), justifyItems(o.justifyItems), gridTemplateColumns(o.gridTemplateColumns), gridTemplateRows(o.gridTemplateRows), gridAutoRows(o.gridAutoRows), gridColumn(o.gridColumn), gridRow(o.gridRow), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
     , overflowX(o.overflowX), overflowY(o.overflowY)
     , overflow(&overflowX, &overflowY)                   // rebind to THIS
@@ -2886,6 +2886,8 @@ struct glint_style
     lineHeightPx    = o.lineHeightPx;
     fontFamily      = o.fontFamily;
     fontStyle       = o.fontStyle;
+    letterSpacing = o.letterSpacing; textTransform = o.textTransform; textShadow = o.textShadow; textOverflow = o.textOverflow;
+    fontInherit     = o.fontInherit;
     fontWeight      = o.fontWeight;
     textAlign       = o.textAlign;
     verticalAlign   = o.verticalAlign;
@@ -2912,6 +2914,7 @@ struct glint_style
     userSelect      = o.userSelect;
     whiteSpace      = o.whiteSpace;
     flexDirection   = o.flexDirection;
+    flexWrap        = o.flexWrap;
     justifyContent  = o.justifyContent;
     alignItems      = o.alignItems;
     gap             = o.gap;
@@ -3026,6 +3029,12 @@ struct glint_style
   std::string fontFamily  = "";   // CSS font-family (e.g. "Kanit", "Roboto")
   std::string fontStyle   = "";   // CSS font-style: "" | "normal" | "italic" | "oblique"
   glint_optional_float fontWeight{400.f};  // CSS font-weight: 100–900; isSet tracks explicit inline assignment
+  std::string letterSpacing;     // CSS letter-spacing, in px once computed; inherited
+  std::string textTransform;     // "" / "none" | "uppercase" | "lowercase" | "capitalize"; inherited
+  std::string textShadow;        // CSS text-shadow; inherited
+  std::string textOverflow;      // "" / "clip" | "ellipsis"
+  enum : unsigned { kFontSize = 1, kFontWeight = 2, kFontFamily = 4, kFontStyle = 8, kLineHeight = 16, kLetterSpacing = 32 };
+  unsigned fontInherit = 0;      // properties set to `inherit`, as by `font: inherit`
   glint_text_align textAlign = EAlign::Near;
   std::string verticalAlign = "baseline";  // CSS vertical-align: baseline | middle | sub | super | text-top | text-bottom | top | bottom | <length> | <percentage>
   std::string textDecoration = "";  // "" | "none" | "underline" | "line-through" | "underline line-through"
@@ -3096,6 +3105,11 @@ struct glint_style
   std::string userSelect      = "";            // "" (auto) | "none" | "text" | "all"
   std::string whiteSpace      = "";            // "" (normal) | "nowrap" | "pre" | "pre-line" | "pre-wrap" | "break-spaces"
   std::string flexDirection   = "row";         // "row" | "column"
+  std::string flexWrap;                        // "" / "nowrap" | "wrap" (rows only)
+  /** CSS defaults for flex containers in pages: items stretch and shrink
+   *  unless told otherwise. Off, unset means flex-start, and items shrink
+   *  only by glint's original rule (see flexShrink). */
+  static inline bool sCssFlexDefaults = false;
   std::string justifyContent  = "flex-start";  // main-axis alignment
   std::string alignItems      = "flex-start";  // cross-axis alignment
   glint_length gap           = 0.f;           // gap between items (px or "8px" string)
@@ -3471,6 +3485,8 @@ inline void glint_style_resolve_relative_units(glint_style& s, float parentFontP
   rewriteRelativeUnits(s.fontSize.raw, parentFontPx, rootFontPx, vw, vh, /*percentIsEm=*/true);
   const float ownFont = s.fontSize.toFloat();
   const float em = ownFont > 0.f ? ownFont : parentFontPx;
+
+  rewriteRelativeUnits(s.letterSpacing, em, rootFontPx, vw, vh);
 
   glint_length* lengths[] = {
     &s.width, &s.height, &s.minWidth, &s.maxWidth, &s.minHeight, &s.maxHeight,

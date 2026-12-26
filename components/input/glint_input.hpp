@@ -1682,7 +1682,16 @@ public:
     if (type == "checkbox" || type == "radio")
       return checkSize > 0.f ? checkSize : 16.f;
 
-    if (!_isButtonLikeType(type)) return glint_element::preferredH(availW);
+    if (!_isButtonLikeType(type))
+    {
+      if (type == "hidden" || type == "range") return glint_element::preferredH(availW);
+      // A text field is one line high, filled in or not.
+      const float px = computedStyle.fontSize.toFloat() > 0.f ? computedStyle.fontSize.toFloat() : 13.f;
+      if (const float used = computedStyle.usedLineHeight(px); used > 0.f) return used;
+      SkFontMetrics m;
+      skFont(px, computedStyle.fontFamily.c_str(), computedStyle.fontWeight, computedStyle.fontStyle.c_str()).getMetrics(&m);
+      return std::round(-m.fAscent) + std::round(m.fDescent) + std::max(0.f, m.fLeading);
+    }
   
     const std::string label = _resolvedButtonLabel();
     if (label.empty()) return 0.f;

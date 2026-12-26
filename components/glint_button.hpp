@@ -180,7 +180,8 @@ protected:
     const glint_style& s = mActiveStyle ? *mActiveStyle : style;
     const float fontSize = s.fontSize.toFloat() > 0.f ? s.fontSize.toFloat() : 12.f;
     SkFont font = skFont(fontSize, s.fontFamily.c_str(), s.fontWeight, s.fontStyle.c_str());
-    const float textW = font.measureText(innerText.c_str(), innerText.size(), SkTextEncoding::kUTF8);
+    const std::string shown = glint_text_style::shown(innerText, s);
+    const float textW = glint_text_style::width(font, s, shown.c_str(), shown.size());
     SkPaint tp;
     tp.setColor(skColor(ApplyOpacity(s.color.value, s.opacity)));
     tp.setAntiAlias(true);
@@ -195,14 +196,14 @@ protected:
       textX = r.L;
 
     const float textY = r.T + r.H() * 0.5f + fontSize * 0.35f;
-    canvas->drawString(innerText.c_str(), textX, textY, font, tp);
+    glint_text_style::draw(canvas, shown, textX, textY, font, tp, s);
 
     const std::string& td = s.textDecoration;
     const bool doStrike = td == "line-through" || td == "underline line-through" || td == "line-through underline";
     const bool doUnderline = td == "underline" || td == "underline line-through" || td == "line-through underline";
     if (doStrike || doUnderline)
     {
-      const float adv = font.measureText(innerText.c_str(), innerText.size(), SkTextEncoding::kUTF8);
+      const float adv = glint_text_style::width(font, s, shown.c_str(), shown.size());
       SkFontMetrics metrics;
       font.getMetrics(&metrics);
       SkPaint lp;
@@ -396,26 +397,9 @@ protected:
     }
 
     // Background
-    const glint_color bg  = ApplyOpacity(active.backgroundColor.value, active.opacity);
-    const glint_color brd = ApplyOpacity(active.borderColor.value,     active.opacity);
-    const float  br  = active.borderRadius.resolve(std::min(mRect.W(), mRect.H()));
-    if (bg.A > 0)
-    {
-      SkPaint p;  p.setColor(skColor(bg));  p.setAntiAlias(true);
-      if (br > 0.f)
-        canvas->drawRoundRect(skRect(mRect), br, br, p);
-      else
-        canvas->drawRect(skRect(mRect), p);
-    }
-    if (active.borderWidth > 0.f && brd.A > 0)
-    {
-      SkPaint p;  p.setColor(skColor(brd));  p.setAntiAlias(true);
-      p.setStyle(SkPaint::kStroke_Style);  p.setStrokeWidth(active.borderWidth);
-      if (br > 0.f)
-        canvas->drawRoundRect(skRect(mRect), br, br, p);
-      else
-        canvas->drawRect(skRect(mRect), p);
-    }
+    _drawShadowSkia(canvas, active, mRect);
+    _drawBackgroundSkia(canvas, active, mRect);
+    _drawShadowSkia(canvas, active, mRect, true);
 
     std::vector<glint_element*> _negativeChildren;
     std::vector<glint_element*> _normalChildren;
@@ -441,6 +425,7 @@ protected:
       child->DrawToCanvas(canvas);
 
     mActiveStyle = nullptr;
+    _drawBorderSkia(canvas, active, mRect);
 
     if (hasTransform) canvas->restore();
   }

@@ -30,6 +30,7 @@
       {
         _drawShadowSkia(canvas, s, mRect);
         _drawBackgroundSkia(canvas, s, mRect);
+        _drawShadowSkia(canvas, s, mRect, true);
         return;
       }
     }
@@ -89,13 +90,45 @@
     return blur > 0.f ? std::max(0.001f, blur * 0.5f) : 0.f;
   }
 
-  void _drawShadowSkia(SkCanvas* canvas, const glint_style& s, const glint_rect& rect) const
+  /** The shadows after the first, which the style's own fields hold. */
+  static const std::vector<glint_style>& _moreShadows(const glint_style& s)
   {
-    if (!canvas || !s.shadowEnabled) return;
+    static const std::vector<glint_style> none;
+    if (!s.boxShadow.isSet) return none;
+    thread_local std::unordered_map<std::string, std::vector<glint_style>> made;
+    const std::string css = s.boxShadow.toString();
+    if (css.find(',') == std::string::npos) return none;
+    const auto it = made.find(css);
+    if (it != made.end()) return it->second;
+    if (made.size() >= 256) made.clear();
+    std::vector<glint_style> out;
+    const auto parts = glint_gradient::split(css, true);
+    for (size_t i = 1; i < parts.size(); ++i) { out.emplace_back(); out.back().boxShadow = parts[i]; }
+    return made.emplace(css, std::move(out)).first->second;
+  }
 
+  /** Outer shadows go under the background, inset ones on top of it. */
+  void _drawShadowSkia(SkCanvas* canvas, const glint_style& s, const glint_rect& rect, bool inset = false) const
+  {
+    if (!canvas) return;
+    const auto& more = _moreShadows(s);
+    bool any = s.shadowEnabled && s.shadowInset == inset;
+    for (const auto& m : more) any = any || (m.shadowEnabled && m.shadowInset == inset);
+    if (!any) return;
+    // Not visible through a translucent box.
+    const bool cut = !inset && s.backgroundColor.value.A < 255;
+    if (cut) { canvas->save(); canvas->clipRRect(_makeSkRRect(rect, s), SkClipOp::kDifference, true); }
+    for (auto m = more.rbegin(); m != more.rend(); ++m)
+      if (m->shadowEnabled && m->shadowInset == inset) _drawOneShadow(canvas, s, *m, rect);
+    if (s.shadowEnabled && s.shadowInset == inset) _drawOneShadow(canvas, s, s, rect);
+    if (cut) canvas->restore();
+  }
+
+  void _drawOneShadow(SkCanvas* canvas, const glint_style& box, const glint_style& s, const glint_rect& rect) const
+  {
     if (s.shadowInset)
     {
-      _drawInsetShadowSkia(canvas, s, rect);
+      _drawInsetShadowSkia(canvas, box, s, rect);
       return;
     }
 
@@ -106,32 +139,46 @@
 
     SkPaint paint;
     paint.setAntiAlias(true);
-    paint.setColor(skColor(ApplyOpacity(s.shadowColor, s.opacity)));
-    glint_shadow_cache::draw(canvas, _makeSkRRect(shadowRect, s), paint, _shadowSigma(s.shadowBlur));
+    paint.setColor(skColor(ApplyOpacity(s.shadowColor, box.opacity)));
+    glint_shadow_cache::draw(canvas, _shadowShape(rect, box, shadowRect, s.shadowSpread), paint, _shadowSigma(s.shadowBlur));
   }
 
-  void _drawInsetShadowSkia(SkCanvas* canvas, const glint_style& s, const glint_rect& rect) const
+  /** The box grown by the spread (or shrunk), its rounded corners too. */
+  SkRRect _shadowShape(const glint_rect& rect, const glint_style& box, const glint_rect& to, float grow) const
   {
-    const float baseInset = std::max(0.5f, s.shadowSpread);
-    const glint_rect holeRect(rect.L + baseInset - s.shadowOffsetX,
-                         rect.T + baseInset - s.shadowOffsetY,
-                         rect.R - baseInset - s.shadowOffsetX,
-                         rect.B - baseInset - s.shadowOffsetY);
-    if (holeRect.W() <= 0.f || holeRect.H() <= 0.f) return;
+    const auto radii = box.resolveCornerRadii(rect.W(), rect.H());
+    SkVector c[4];
+    for (int i = 0; i < 4; ++i) { const float r = radii[i] > 0.f ? std::max(0.f, radii[i] + grow) : 0.f; c[i] = { r, r }; }
+    SkRRect rr;
+    rr.setRectRadii(SkRect::MakeLTRB(to.L, to.T, to.R, to.B), c);
+    return rr;
+  }
+
+  void _drawInsetShadowSkia(SkCanvas* canvas, const glint_style& box, const glint_style& s, const glint_rect& border) const
+  {
+    const float bT = box.resolvedBorderWidth(0), bR = box.resolvedBorderWidth(1);
+    const float bB = box.resolvedBorderWidth(2), bL = box.resolvedBorderWidth(3);
+    const glint_rect rect(border.L + bL, border.T + bT, border.R - bR, border.B - bB);
+    const float in = s.shadowSpread, thin = -std::max(std::max(bT, bB), std::max(bL, bR));
+    const glint_rect holeRect(rect.L + in + s.shadowOffsetX, rect.T + in + s.shadowOffsetY,
+                              rect.R - in + s.shadowOffsetX, rect.B - in + s.shadowOffsetY);
+    const SkRRect inner = _shadowShape(border, box, rect, thin);
+    const bool open = holeRect.W() > 0.f && holeRect.H() > 0.f;
+    const float far = std::abs(s.shadowOffsetX) + std::abs(s.shadowOffsetY) + 3.f * s.shadowBlur + 1.f;
 
     SkPath shadowRing;
     shadowRing.setFillType(SkPathFillType::kEvenOdd);
-    shadowRing.addRRect(_makeSkRRect(rect, s));
-    shadowRing.addRRect(_makeSkRRect(holeRect, s));
+    shadowRing.addRect(SkRect::MakeLTRB(rect.L - far, rect.T - far, rect.R + far, rect.B + far));
+    if (open) shadowRing.addRRect(_shadowShape(border, box, holeRect, thin - in));
 
     SkPaint paint;
     paint.setAntiAlias(true);
-    paint.setColor(skColor(ApplyOpacity(s.shadowColor, s.opacity)));
+    paint.setColor(skColor(ApplyOpacity(s.shadowColor, box.opacity)));
     if (const float sigma = _shadowSigma(s.shadowBlur); sigma > 0.f)
       paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, sigma));
 
     canvas->save();
-    canvas->clipRRect(_makeSkRRect(rect, s), SkClipOp::kIntersect, true);
+    canvas->clipRRect(inner, SkClipOp::kIntersect, true);
     canvas->drawPath(shadowRing, paint);
     canvas->restore();
   }
@@ -1014,6 +1061,7 @@ public:
   {
     _drawShadowSkia(canvas, computedStyle, mRect);
     _drawBackgroundSkia(canvas, computedStyle, mRect);
+    _drawShadowSkia(canvas, computedStyle, mRect, true);
   }
 
   glint_rect _stackingVisualBounds()
@@ -1095,7 +1143,7 @@ public:
       if (!line.text.empty()) {
         const float x = line.x;
         const float y = line.drawBaselineY;
-        canvas->drawString(line.text.c_str(), x, y, font, paint);
+        glint_text_style::draw(canvas, line.text, x, y, font, paint, computedStyle);
         {
           const std::string& td = computedStyle.textDecoration;
           const bool doStrike    = td == "line-through" || td == "underline line-through" || td == "line-through underline";

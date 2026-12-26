@@ -106,17 +106,17 @@
   {
     std::vector<_GridItem> items;
     int cols = std::max(1, explicitCols);
-    for (const auto& ch : c.mChildren)
+    _forLayoutChildren(c, [&](glint_element* ch)
     {
-      _refreshLayoutStyle(ch.get());
+      _refreshLayoutStyle(ch);
       const auto& s = ch->computedStyle;
-      if (s.display == "none" || s.position == "absolute" || s.position == "fixed") continue;
-      _GridItem it{ ch.get(), -1, -1, 1, 1 };
+      if (s.display == "none" || s.position == "absolute" || s.position == "fixed") return;
+      _GridItem it{ ch, -1, -1, 1, 1 };
       _gridLines(s.gridColumn, explicitCols, it.col, it.cols);
       _gridLines(s.gridRow, explicitRows, it.row, it.rows);
       cols = std::max(cols, std::max(0, it.col) + it.cols);
       items.push_back(it);
-    }
+    });
     std::vector<std::vector<char>> used;
     auto fits = [&](int r, int col, const _GridItem& it) {
       if (col + it.cols > cols) return false;
@@ -261,14 +261,18 @@
       for (auto& t : tracks) if (t.max.kind == S::automatic) t.size += left / static_cast<float>(autos);
   }
 
-  /** Smallest width an item can take: its longest word, or its widest part. */
-  static float _gridMinW(const glint_element& c)
+  /** Smallest width an item can take: its longest word, or its widest part.
+   *  `content`: whatever width it is given. */
+  static float _gridMinW(const glint_element& c, bool content = false)
   {
     const auto& s = c.computedStyle;
     if (!s.minWidth.raw.empty() && s.minWidth.raw != "auto") return s.minWidth.resolve(0.f);
-    if (childHasExplicitW(c)) return s.width.raw.find('%') != std::string::npos ? 0.f : childPrefW(c, 0.f);
+    if (childHasExplicitW(c) && !(content && c._isPlainElement())) return s.width.raw.find('%') != std::string::npos ? 0.f : childPrefW(c, 0.f);
     if (!s.overflowX.empty() && s.overflowX != "visible") return 0.f;
     const float full = childPrefW(c, 0.f, false);
+    if (!_hasInFlowChildren(c) && childHasExplicitW(c))
+      return std::min(full, static_cast<float>(s.paddingLeft) + static_cast<float>(s.paddingRight)
+                            + s.resolvedBorderWidth(1) + s.resolvedBorderWidth(3) + (c.innerText.empty() ? 0.f : c.minContentW()));
     if (!_hasInFlowChildren(c))
       return c.innerText.empty() ? full : std::max(0.f, full - (c.preferredW() - c.minContentW()));
     const float inset = static_cast<float>(s.paddingLeft) + static_cast<float>(s.paddingRight)
@@ -277,13 +281,13 @@
     if (_isGridDisplay(s.display)) return full;
     float w = 0.f;
     int n = 0;
-    for (const auto& ch : c.mChildren)
+    _forLayoutChildren(c, [&](const glint_element* ch)
     {
       const auto& cs = ch->computedStyle;
-      if (cs.display == "none" || cs.position == "absolute") continue;
+      if (cs.display == "none" || cs.position == "absolute") return;
       const float one = _gridMinW(*ch) + cs.marginLeft.resolve(0.f) + cs.marginRight.resolve(0.f);
-      w = row ? w + one + (n++ ? s.gapBetween(true) : 0.f) : std::max(w, one);
-    }
+      w = row && s.flexWrap != "wrap" ? w + one + (n++ ? s.gapBetween(true) : 0.f) : std::max(w, one);
+    });
     return std::min(full, w + inset);
   }
 
@@ -378,11 +382,10 @@
       _layoutChild(i.el, g);
     }
 
-    for (auto& ch : mChildren)
+    _forLayoutChildren(*this, [&](glint_element* c)
     {
-      glint_element* c = ch.get();
-      if (c->computedStyle.display == "none" || c->computedStyle.position != "absolute") continue;
-      if (c == mScrollbarV || c == mScrollbarH || c == mScrollCorner) continue;
+      if (c->computedStyle.display == "none" || c->computedStyle.position != "absolute") return;
+      if (c == mScrollbarV || c == mScrollbarH || c == mScrollCorner) return;
       const glint_rect cb = _containingBlockContent(c);
       const float w = _absoluteUsedW(*c, cb.W()), h = _absoluteUsedH(*c, cb.H(), w);
       const auto& s = c->computedStyle;
@@ -392,5 +395,6 @@
                     : !s.bottom.raw.empty() ? cb.B - s.bottom.resolve(cb.H()) - h : cb.T;
       c->mRect = c->mPaintRECT = _snapRect(l, t, l + w, t + h);
       _layoutChild(c, g);
-    }
+    });
+    _settleContents();
   }
