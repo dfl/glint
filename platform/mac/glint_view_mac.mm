@@ -776,7 +776,7 @@ void glint_view_mac::_paintCpu()
       {
         s = (void*) IOSurfaceCreate((CFDictionaryRef) @{
           (id) kIOSurfaceWidth : @(pw), (id) kIOSurfaceHeight : @(ph),
-          (id) kIOSurfaceBytesPerElement : @4, (id) kIOSurfacePixelFormat : @((uint32_t) 'BGRA') });
+          (id) kIOSurfaceBytesPerElement : @4, (id) kIOSurfacePixelFormat : @((uint32_t) (kN32_SkColorType == kRGBA_8888_SkColorType ? 'RGBA' : 'BGRA')) });
         if (!s) return;
         IOSurfaceSetValue((IOSurfaceRef) s, kIOSurfaceColorSpace, kCGColorSpaceSRGB);
         mCpuPainter.invalidate(index);
@@ -794,7 +794,8 @@ void glint_view_mac::_paintCpu()
     }
 
     IOSurfaceLock(target, 0, nullptr);
-    const auto info = SkImageInfo::Make(pw, ph, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
+    // Skia has its fast blitters for N32 only; others cost about twice as much.
+    const auto info = SkImageInfo::MakeN32Premul(pw, ph);
     if (auto surface = SkSurfaces::WrapPixels(info, IOSurfaceGetBaseAddress(target), IOSurfaceGetBytesPerRow(target)))
       mCpuPainter.paint(index, *surface->getCanvas());
     IOSurfaceUnlock(target, 0, nullptr);

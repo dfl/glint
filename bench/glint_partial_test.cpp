@@ -5,6 +5,7 @@
 #include "glint/render/glint_partial_paint.hpp"
 
 #include "include/core/SkBitmap.h"
+#include "include/core/SkImage.h"
 
 #include <cstdio>
 #include <cstring>
@@ -165,7 +166,46 @@ int main()
   toggle(f.doc.querySelectorAll(".c")[2], "now");
   check("a glow needs a paint", f.record());
   std::printf("      damage %.2f%%\n", 100 * f.damaged());
-  check("and damages little", f.damaged() < 0.05);
+  check("and damages little", f.damaged() < 0.03);
+  // A wide picture is compared by columns.
+  for (const float size : { 1.f, 0.7f, 1.6f })
+  {
+    const int W = 800, H = 200;
+    std::mt19937 rng(3);
+    SkBitmap picture, buffer, full;
+    picture.allocPixels(SkImageInfo::Make(600, 100, kBGRA_8888_SkColorType, kPremul_SkAlphaType));
+    for (auto* b : { &buffer, &full }) b->allocPixels(SkImageInfo::Make(W, H, kBGRA_8888_SkColorType, kPremul_SkAlphaType));
+    picture.eraseColor(SK_ColorTRANSPARENT);
+    glint_partial_painter painter;
+    int wrong = 0;
+    double most = 0;
+    for (int frame = 0; frame < 40; ++frame)
+    {
+      const int x = static_cast<int>(rng() % 590);
+      SkCanvas(picture).drawRect(SkRect::MakeXYWH(x, 0, 1 + rng() % 9, 100), SkPaint(SkColor4f::FromColor(rng() | 0xff000000)));
+      picture.notifyPixelsChanged();
+      const auto image = SkImages::RasterFromBitmap(picture);
+      const auto draw = [&](SkCanvas& c) {
+        c.clear(SK_ColorDKGRAY);
+        c.drawImageRect(image, SkRect::MakeXYWH(5, 7, 600 * size * 0.8f, 100 * size),
+                        SkSamplingOptions(size == 1.f ? SkFilterMode::kNearest : SkFilterMode::kLinear));
+      };
+      painter.record(W, H, 1.f, SK_ColorBLACK, draw);
+      SkCanvas part(buffer);
+      painter.paint(0, part);
+      glint_partial_painter fresh;
+      fresh.record(W, H, 1.f, SK_ColorBLACK, draw);
+      SkCanvas whole(full);
+      fresh.paint(0, whole);
+      wrong += Fixture::compare(full, buffer).most > 1;
+      double area = 0;
+      for (SkRegion::Iterator i(painter.damage()); !i.done(); i.next()) area += double(i.rect().width()) * i.rect().height();
+      if (frame) most = std::max(most, area / (600 * size * 0.8 * 100 * size));
+    }
+    std::printf("      picture at %.1f: %d wrong, at most %.0f%% repainted\n", size, wrong, most * 100);
+    check("a picture changed in one place repaints there", wrong == 0 && most < 0.2);
+  }
+
   Fixture g(false);
   for (auto* c : g.doc.querySelectorAll(".c")) toggle(c, "now");
   g.record();

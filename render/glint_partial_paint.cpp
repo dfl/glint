@@ -43,6 +43,21 @@ struct hasher
   {
     word(n);
     auto p = static_cast<const char*>(data);
+    if (n >= 64)   // pixels: four at a time
+    {
+      uint64_t lane[4] = { h, h ^ 0x9e3779b97f4a7c15ull, h + 0xc2b2ae3d27d4eb4full, ~h };
+      for (; n >= 32; p += 32, n -= 32)
+      {
+        uint64_t v[4];
+        std::memcpy(v, p, 32);
+        for (int i = 0; i < 4; ++i)
+        {
+          lane[i] = (lane[i] ^ v[i]) * 0xff51afd7ed558ccdull;
+          lane[i] ^= lane[i] >> 32;
+        }
+      }
+      for (uint64_t l : lane) word(l);
+    }
     for (; n >= 8; p += 8, n -= 8)
     {
       uint64_t v;
@@ -82,6 +97,27 @@ public:
       return SkData::MakeWithCopy(&h.h, sizeof h.h);
     });
   }
+  /** Pixel hashes of an image's columns, kStrip wide; empty when it has no
+   *  pixels to read or is small. */
+  static constexpr int kStrip = 32;
+  const std::vector<uint64_t>& strips(const SkImage* i)
+  {
+    static const std::vector<uint64_t> none;
+    SkPixmap px;
+    if (i->width() < 4 * kStrip || !i->peekPixels(&px) || px.info().bytesPerPixel() != 4) return none;
+    auto& s = mStrips[i->uniqueID()];
+    s.frame = mFrame;
+    if (!s.hashes.empty()) return s.hashes;
+    std::vector<hasher> h(static_cast<size_t>((px.width() + kStrip - 1) / kStrip));
+    for (int y = 0; y < px.height(); ++y)
+      for (size_t k = 0; k < h.size(); ++k)
+      {
+        const int x = static_cast<int>(k) * kStrip;
+        h[k].bytes(px.addr(x, y), static_cast<size_t>(std::min(kStrip, px.width() - x)) * 4);
+      }
+    for (const auto& one : h) s.hashes.push_back(one.h);
+    return s.hashes;
+  }
   object_hashes()
   {
     mProcs.fImageProc    = [](SkImage* i, void*) { return idData(i->uniqueID()); };
@@ -99,6 +135,7 @@ public:
       }
       else
         ++it;
+    std::erase_if(mStrips, [&](const auto& s) { return s.second.frame != mFrame; });
     ++mFrame;
   }
 
@@ -119,6 +156,8 @@ private:
   }
   SkSerialProcs mProcs;
   std::unordered_map<const void*, entry> mMap;
+  struct columns { std::vector<uint64_t> hashes; uint64_t frame = 0; };
+  std::unordered_map<uint32_t, columns> mStrips;
   uint64_t mFrame = 0;
 };
 
@@ -143,7 +182,9 @@ private:
   object_hashes& mObjects;
   uint64_t& mSerial;               // for what can't be compared: never equal
   uint64_t mContext = 0;           // clips and layers in force
-  std::vector<uint64_t> mSaved;
+  bool mSlanted = false;           // clipped by an edge that isn't upright
+  struct saved { uint64_t context; bool slanted; };
+  std::vector<saved> mSaved;
 
   void enter(hasher& h)
   {
@@ -177,7 +218,7 @@ private:
     h.word(mContext);
     // Skia smooths slanted and curved edges a little differently when a clip
     // cuts through them, which would show as a seam: paint these whole.
-    if (smooth || !getTotalMatrix().rectStaysRect() || !isClipRect()) whole.push_back(clip);
+    if (smooth || !getTotalMatrix().rectStaysRect() || mSlanted) whole.push_back(clip);
     ops.push_back({ h.h, clip });
   }
   void unknown()
@@ -218,10 +259,10 @@ private:
   static hasher start(uint64_t kind) { hasher h; h.word(kind); return h; }
 
   // ── State ──
-  void willSave() override { mSaved.push_back(mContext); }
+  void willSave() override { mSaved.push_back({ mContext, mSlanted }); }
   SaveLayerStrategy getSaveLayerStrategy(const SaveLayerRec& rec) override
   {
-    mSaved.push_back(mContext);
+    mSaved.push_back({ mContext, mSlanted });
     auto h = start(1);
     if (rec.fBounds) h.pod(*rec.fBounds);
     h.word(rec.fSaveLayerFlags);
@@ -236,31 +277,56 @@ private:
     enter(h);
     return kNoLayer_SaveLayerStrategy;
   }
-  bool onDoSaveBehind(const SkRect*) override { mSaved.push_back(mContext); unknown(); return false; }
+  bool onDoSaveBehind(const SkRect*) override { mSaved.push_back({ mContext, mSlanted }); unknown(); return false; }
   void willRestore() override
   {
     if (mSaved.empty()) return;
-    mContext = mSaved.back();
+    mContext = mSaved.back().context;
+    mSlanted = mSaved.back().slanted;
     mSaved.pop_back();
+  }
+  /** Only the corners of an upright rounded box are curved: paint those
+   *  whole. False when that isn't all, as for a blurred one. */
+  bool corners(const SkRRect& r, const SkPaint* p)
+  {
+    if (!getTotalMatrix().rectStaysRect() || (p && (p->getMaskFilter() || p->getPathEffect() || p->getImageFilter()))) return false;
+    const float pad = p && p->getStyle() != SkPaint::kFill_Style ? p->getStrokeWidth() : 0.f;
+    const SkRect& b = r.getBounds();
+    const SkIRect clip = getDeviceClipBounds();
+    for (int c = 0; c < 4; ++c)
+    {
+      const SkVector v = r.radii(static_cast<SkRRect::Corner>(c));   // clockwise from the top left
+      if (v.fX <= 0.f || v.fY <= 0.f) continue;
+      const bool right = c == 1 || c == 2, below = c >= 2;
+      const SkRect at = SkRect::MakeXYWH(right ? b.right() - v.fX : b.left(), below ? b.bottom() - v.fY : b.top(), v.fX, v.fY);
+      SkIRect d = getTotalMatrix().mapRect(at.makeOutset(pad, pad)).makeOutset(1, 1).roundOut();
+      if (d.intersect(clip)) whole.push_back(d);
+    }
+    return true;
   }
   void onClipRect(const SkRect& r, SkClipOp o, ClipEdgeStyle e) override
   {
+    if (!getTotalMatrix().rectStaysRect()) mSlanted = true;
     auto h = start(2); h.pod(r); h.word(static_cast<int>(o) << 1 | e); enter(h);
     SkNoDrawCanvas::onClipRect(r, o, e);
   }
   void onClipRRect(const SkRRect& r, SkClipOp o, ClipEdgeStyle e) override
   {
     auto h = start(3); rrect(h, r); h.word(static_cast<int>(o) << 1 | e); enter(h);
+    if (!corners(r, nullptr)) mSlanted = true;
     SkNoDrawCanvas::onClipRRect(r, o, e);
   }
   void onClipPath(const SkPath& p, SkClipOp o, ClipEdgeStyle e) override
   {
     auto h = start(4); hash(h, p); h.word(static_cast<int>(o) << 1 | e); enter(h);
+    SkRRect round;
+    if (!(getTotalMatrix().rectStaysRect() && path_is_rect(p)) && !(p.isRRect(&round) && corners(round, nullptr))) mSlanted = true;
     SkNoDrawCanvas::onClipPath(p, o, e);
   }
   void onClipShader(sk_sp<SkShader> s, SkClipOp o) override
   {
     auto h = start(5); h.word(mObjects.of(s.get())); h.word(static_cast<int>(o)); enter(h);
+    mSlanted = true;
     SkNoDrawCanvas::onClipShader(std::move(s), o);
   }
   void onClipRegion(const SkRegion& r, SkClipOp o) override
@@ -270,6 +336,7 @@ private:
   }
   void onResetClip() override { auto h = start(7); enter(h); SkNoDrawCanvas::onResetClip(); }
 
+  static bool path_is_rect(const SkPath& p) { return !p.isInverseFillType() && p.isRect(nullptr); }
   static void rrect(hasher& h, const SkRRect& r)
   {
     char bytes[SkRRect::kSizeInMemory];
@@ -286,10 +353,10 @@ private:
   void onDrawBehind(const SkPaint&) override { unknown(); }
   void onDrawRect(const SkRect& r, const SkPaint& p) override { auto h = start(21); h.pod(r); add(h, &r, &p); }
   void onDrawOval(const SkRect& r, const SkPaint& p) override { auto h = start(22); h.pod(r); add(h, &r, &p, true); }
-  void onDrawRRect(const SkRRect& r, const SkPaint& p) override { auto h = start(23); rrect(h, r); add(h, &r.getBounds(), &p, !r.isRect()); }
+  void onDrawRRect(const SkRRect& r, const SkPaint& p) override { auto h = start(23); rrect(h, r); add(h, &r.getBounds(), &p, !corners(r, &p)); }
   void onDrawDRRect(const SkRRect& a, const SkRRect& b, const SkPaint& p) override
   {
-    auto h = start(24); rrect(h, a); rrect(h, b); add(h, &a.getBounds(), &p, !a.isRect() || !b.isRect());
+    auto h = start(24); rrect(h, a); rrect(h, b); add(h, &a.getBounds(), &p, !(corners(a, &p) & corners(b, &p)));
   }
   void onDrawArc(const SkRect& r, SkScalar from, SkScalar sweep, bool center, const SkPaint& p) override
   {
@@ -330,6 +397,27 @@ private:
   void onDrawImageRect2(const SkImage* i, const SkRect& src, const SkRect& dst, const SkSamplingOptions& s,
                         const SkPaint* p, SrcRectConstraint c) override
   {
+    // A wide picture, such as a canvas with a waveform, usually changes in a
+    // few places: compare it column by column.
+    if (getTotalMatrix().isScaleTranslate() && getTotalMatrix().getScaleX() > 0 && src.width() > 0
+        && !s.useCubic && !s.isAniso() && s.mipmap == SkMipmapMode::kNone
+        && (!p || p->isSrcOver()) && !(p && p->getImageFilter()))
+      if (const auto& strips = mObjects.strips(i); !strips.empty())
+      {
+        const float scale = dst.width() / src.width();
+        for (size_t k = 0; k < strips.size(); ++k)
+        {
+          const float x = static_cast<float>(k * object_hashes::kStrip);
+          // Smoothing reads the pixels beside the strip: grow it by one.
+          const float l = std::max(src.left(), x - 1), r = std::min(src.right(), x + object_hashes::kStrip + 1);
+          if (r <= l) continue;
+          auto h = start(33); h.word(strips[k]); h.word(k); h.pod(src); h.pod(dst); hash(h, s); h.word(c);
+          const SkRect b = SkRect::MakeLTRB(dst.left() + (l - src.left()) * scale, dst.top(),
+                                            dst.left() + (r - src.left()) * scale, dst.bottom());
+          add(h, &b, p);
+        }
+        return;
+      }
     auto h = start(31); h.word(mObjects.of(i)); h.pod(src); h.pod(dst); hash(h, s); h.word(c);
     add(h, &dst, p);
   }
