@@ -1,7 +1,7 @@
 #pragma once
 // Inline <svg>: its shapes stay in the tree as elements that scripts can change
 // and that get mouse events; the drawing is Skia's SVG module's.
-// Not covered: CSS that styles a shape other than display, and hit tests on
+// Of CSS, shapes take display, fill and stroke. Not covered: hit tests on
 // shapes other than <rect> (they go to the <svg>).
 
 #include "../glint_element.hpp"
@@ -125,23 +125,35 @@ private:
     for (char c : s)
       if (c == '&') out += "&amp;"; else if (c == '<') out += "&lt;"; else if (c == '"') out += "&quot;"; else out += c;
   }
+  void attribute(const std::string& name, const std::string& value, std::string& out) const
+  {
+    out += " " + name + "=\"";
+    if (value == "currentColor" || value == "currentcolor")
+    {
+      const glint_color c = computedStyle.color.value;
+      char hex[8];
+      std::snprintf(hex, sizeof hex, "#%02x%02x%02x", c.R, c.G, c.B);
+      out += hex;
+    }
+    else escape(value, out);
+    out += '"';
+  }
   /** The rest of e's start tag, its content and its end tag. */
   void write(const glint_element& e, std::string& out) const
   {
+    const std::string& css = e.computedStyle.svgPaint;   // "fill:none;stroke:red;", over the attributes
+    for (size_t i = 0; i < css.size();)
+    {
+      const size_t colon = css.find(':', i), end = css.find(';', colon);
+      attribute(css.substr(i, colon - i), css.substr(colon + 1, end - colon - 1), out);
+      i = end + 1;
+    }
     for (const auto& a : e.attributes())
     {
+      if (css.compare(0, a.first.size() + 1, a.first + ":") == 0 || css.find(";" + a.first + ":") != std::string::npos) continue;
       if (a.first.compare(0, 5, "data-") == 0 || a.first.compare(0, 5, "aria-") == 0 || a.first.compare(0, 5, "xmlns") == 0) continue;
       if (&e == this && (a.first == "width" || a.first == "height" || a.first == "style")) continue;
-      out += " " + a.first + "=\"";
-      if (a.second == "currentColor" || a.second == "currentcolor")
-      {
-        const glint_color c = computedStyle.color.value;
-        char hex[8];
-        std::snprintf(hex, sizeof hex, "#%02x%02x%02x", c.R, c.G, c.B);
-        out += hex;
-      }
-      else escape(a.second, out);
-      out += '"';
+      attribute(a.first, a.second, out);
     }
     if (!e.id.empty()) { out += " id=\""; escape(e.id, out); out += '"'; }
     out += '>';

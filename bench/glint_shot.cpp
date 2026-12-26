@@ -1,6 +1,7 @@
 // glint_shot PAGE.html OUT.png [WIDTH HEIGHT SCALE [SCRIPT.js ...]]: a page as
 // glint draws it, to put beside a browser's screenshot. With scripts (glint::js),
-// after they ran for a second.
+// after they ran for a second. Among those, @page runs the page's own scripts
+// at its place in the list, and @dark, given first, asks for the dark colours.
 #include "glint/glint_standalone.hpp"
 #include "glint/glint_html_parser/glint_html.hpp"
 #ifdef GLINT_SHOT_JS
@@ -31,16 +32,18 @@ int main(int argc, char** argv)
   const std::string page = argv[1], dir = page.substr(0, page.rfind('/') + 1);
   std::string html = read(page);
   if (html.empty()) { std::fprintf(stderr, "can't read %s\n", argv[1]); return 1; }
+  const bool ownScripts = std::find(argv, argv + argc, std::string("@page")) != argv + argc;
   // Local stylesheets go into the page.
   std::smatch m;
   const std::regex link(R"re(<link[^>]*href="([^"]+\.css)"[^>]*>)re");
-  while (std::regex_search(html, m, link))
+  while (!ownScripts && std::regex_search(html, m, link))
     html = m.prefix().str() + "<style>" + read(dir + m[1].str()) + "</style>" + m.suffix().str();
   glint_document doc{ glint_rect(0, 0, static_cast<float>(w), static_cast<float>(h)), nullptr, [] {} };
   doc.mCanvas.style.display = "flex";   // as glint's windows start
   doc.mCanvas.style.flexDirection = "column";
   glint_html_use_as_page(doc);
-  glint_html_load_string(doc, html);
+  doc.prefersDarkColorScheme = std::find(argv, argv + argc, std::string("@dark")) != argv + argc;
+  const auto loaded = glint_html_load_string(doc, html, nullptr, ownScripts ? page : std::string());
 #ifdef GLINT_SHOT_JS
   doc.devicePixelRatio = scale;
   glint_js_runtime js(doc);
@@ -65,7 +68,13 @@ int main(int argc, char** argv)
     if (k != "wheel") { lastX = x; lastY = y; }
     return std::string();
   });
-  for (int i = 6; i < argc; ++i) js.eval(read(argv[i]), argv[i]);
+  for (int i = 6; i < argc; ++i)
+  {
+    const std::string arg = argv[i];
+    if (arg == "@page") js.runScripts(loaded);
+    else if (arg.compare(0, 3, "js:") == 0) std::printf("%s\n", js.evalToString(arg.substr(3)).c_str());
+    else if (arg[0] != '@') js.eval(read(arg), arg);
+  }
   const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(argc > 6 ? 1 : 0);
   while (std::chrono::steady_clock::now() < end)
   {

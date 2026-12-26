@@ -161,6 +161,21 @@ namespace glint_font_registry
     return it != m.end() ? it->second : nullptr;
   }
 
+  /** A variable font at a weight; null when it has no wght axis. */
+  inline sk_sp<SkTypeface> withWeight(const sk_sp<SkTypeface>& base, int weight)
+  {
+    const uint32_t kWght = SkSetFourByteTag('w', 'g', 'h', 't');
+    int n = base->getVariationDesignParameters(nullptr, 0);
+    if (n <= 0) return nullptr;
+    std::vector<SkFontParameters::Variation::Axis> axes(static_cast<size_t>(n));
+    n = base->getVariationDesignParameters(axes.data(), n);
+    if (std::none_of(axes.begin(), axes.begin() + std::max(0, n), [&](const auto& a) { return a.tag == kWght; })) return nullptr;
+    SkFontArguments::VariationPosition::Coordinate coord{ kWght, SkScalar(weight) };
+    SkFontArguments args;
+    args.setVariationDesignPosition({ &coord, 1 });
+    return base->makeClone(args);
+  }
+
   /**
    * Returns a typeface for the given CSS font-weight, resolved in this order:
    *  1. Exact "fontID@weight" hit in the registry (populated by @font-face
@@ -207,31 +222,7 @@ namespace glint_font_registry
     // Not registered (yet): don't cache the miss, the @font-face may still
     // be loading and must be found once it registers.
     if (!base) return nullptr;
-    {
-      const uint32_t kWght = SkSetFourByteTag('w', 'g', 'h', 't');
-      int axisCount = base->getVariationDesignParameters(nullptr, 0);
-      if (axisCount > 0)
-      {
-        std::vector<SkFontParameters::Variation::Axis> axes(static_cast<size_t>(axisCount));
-        axisCount = base->getVariationDesignParameters(axes.data(), axisCount);
-        bool hasWghtAxis = false;
-        for (int i = 0; i < axisCount; ++i)
-          if (axes[i].tag == kWght) { hasWghtAxis = true; break; }
-        if (hasWghtAxis)
-        {
-          SkFontArguments::VariationPosition::Coordinate coord;
-          coord.axis  = kWght;
-          coord.value = SkScalar(weight);
-          SkFontArguments::VariationPosition pos;
-          pos.coordinates     = &coord;
-          pos.coordinateCount = 1;
-          SkFontArguments args;
-          args.setVariationDesignPosition(pos);
-          auto wTf = base->makeClone(args);
-          if (wTf) { m[key] = wTf; return wTf; }
-        }
-      }
-    }
+    if (auto wTf = withWeight(base, weight)) { m[key] = wTf; return wTf; }
 
     // 4. No weight variant available — use base typeface unchanged.
     m[key] = base;

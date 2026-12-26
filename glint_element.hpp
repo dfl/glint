@@ -1689,7 +1689,7 @@ public:
       const float lineAdv = glint_text_style::width(font, computedStyle, ln.text.c_str(), ln.text.size(), &bounds);
       maxW = std::max(maxW, lineAdv);
     }
-    const float result = maxW + 4.f;
+    const float result = maxW + (glint_style::sCssFlexDefaults ? 0.1f : 4.f);   // a page's text takes its width
 
     mTextMeasure.prefW      = result;
     mTextMeasure.prefWValid = true;

@@ -38,9 +38,11 @@ inline std::string lower(std::string s)
   return s;
 }
 
-/** Split outside of parentheses: at commas, or at white space. */
-inline std::vector<std::string> split(const std::string& s, bool commas)
+/** Split outside of parentheses at `sep` (' ': any white space, where empty
+ *  parts are left out). */
+inline std::vector<std::string> split_at(const std::string& s, char sep)
 {
+  const bool commas = sep != ' ';
   std::vector<std::string> out;
   std::string cur;
   int depth = 0;
@@ -49,12 +51,14 @@ inline std::vector<std::string> split(const std::string& s, bool commas)
   {
     if (c == '(') ++depth;
     if (c == ')') --depth;
-    if (depth == 0 && (commas ? c == ',' : std::isspace(static_cast<unsigned char>(c)) != 0)) flush();
+    if (depth == 0 && (commas ? c == sep : std::isspace(static_cast<unsigned char>(c)) != 0)) flush();
     else cur += c;
   }
   flush();
   return out;
 }
+
+inline std::vector<std::string> split(const std::string& s, bool commas) { return split_at(s, commas ? ',' : ' '); }
 
 /** Reads `45%`, `3px`, `0.25turn`, `calc(100% - 3px)`. */
 class amount_reader
@@ -421,7 +425,39 @@ struct layer
   std::string image, color;
   std::string origin = "padding-box", clip = "border-box";
   bool boxes = false;   // named in the value
+  // A tile smaller than the box: its place, its size (unset: the box's) and
+  // whether it repeats.
+  amount x, y, w{ 1.f, 0.f }, h{ 1.f, 0.f };
+  bool sized = false, repeatX = true, repeatY = true;
+
+  SkRect tile(const SkRect& box) const
+  {
+    const float tw = w.of(box.width()), th = h.of(box.height());
+    return SkRect::MakeXYWH(box.left() + x.of(box.width() - tw), box.top() + y.of(box.height() - th), tw, th);
+  }
 };
+
+/** background-position: one to four words. */
+inline void read_place(const std::vector<std::string>& t, layer& l)
+{
+  if (t.empty()) return;
+  // An edge, then how far from it.
+  const auto from_edge = [](amount& to, bool far, const amount* by) {
+    to = far ? amount{ 1.f, 0.f } : amount{};
+    if (by) { to.share += far ? -by->share : by->share; to.abs += far ? -by->abs : by->abs; }
+  };
+  l.x = l.y = { 0.5f, 0.f };
+  bool xDone = false;
+  for (size_t i = 0; i < t.size(); ++i)
+  {
+    amount a;
+    const bool next = t.size() > 2 && i + 1 < t.size() && amount_reader::read(t[i + 1], a);
+    if (t[i] == "left" || t[i] == "right")       { from_edge(l.x, t[i] == "right", next ? &a : nullptr); xDone = true; i += next; }
+    else if (t[i] == "top" || t[i] == "bottom")  { from_edge(l.y, t[i] == "bottom", next ? &a : nullptr); i += next; }
+    else if (t[i] == "center")                   xDone = true;
+    else if (amount_reader::read(t[i], a))       { (xDone ? l.y : l.x) = a; xDone = true; }
+  }
+}
 
 /** Layers as written, the topmost first. */
 inline std::vector<layer> layers(const std::string& css)
@@ -431,17 +467,30 @@ inline std::vector<layer> layers(const std::string& css)
   {
     layer l;
     int boxes = 0;
-    for (const auto& word : split(part, false))
+    std::vector<std::string> place, size;
+    bool sizes = false;
+    std::string spaced;   // `center/10px` is three words
+    int depth = 0;
+    for (const char c : part) { depth += c == '('; depth -= c == ')'; if (c == '/' && depth == 0) spaced += " / "; else spaced += c; }
+    for (const auto& word : split(spaced, false))
     {
       const std::string w = lower(word);
       amount a;
       if (is_gradient(word)) l.image = word;
       else if (w == "border-box" || w == "padding-box" || w == "content-box") { if (boxes++ == 0) l.origin = l.clip = w; else l.clip = w; l.boxes = true; }
-      else if (w == "none" || w == "fixed" || w == "scroll" || w == "local" || w == "/" || w == "center" || w == "left" || w == "right"
-               || w == "top" || w == "bottom" || w == "cover" || w == "contain" || w == "auto" || w.compare(0, 6, "repeat") == 0
-               || w == "no-repeat" || w == "space" || w == "round" || amount_reader::read(w, a)) continue;
+      else if (w == "/") sizes = true;
+      else if (w == "center" || w == "left" || w == "right" || w == "top" || w == "bottom" || amount_reader::read(w, a)) (sizes ? size : place).push_back(w);
+      else if (w == "auto" || w == "cover" || w == "contain") size.push_back("100%");   // a gradient fills the box
+      else if (w == "no-repeat") l.repeatX = l.repeatY = false;
+      else if (w == "repeat-x")  l.repeatY = false;
+      else if (w == "repeat-y")  l.repeatX = false;
+      else if (w == "none" || w == "fixed" || w == "scroll" || w == "local" || w == "repeat" || w == "space" || w == "round") continue;
       else l.color = word;
     }
+    read_place(place, l);
+    if (!size.empty()) amount_reader::read(size[0], l.w);
+    if (size.size() > 1) amount_reader::read(size[1], l.h);
+    l.sized = !size.empty() && (l.w.share != 1.f || l.w.abs != 0.f || l.h.share != 1.f || l.h.abs != 0.f);
     out.push_back(std::move(l));
   }
   return out;

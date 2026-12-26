@@ -696,12 +696,39 @@ public:
       for (auto l = layers->rbegin(); l != layers->rend(); ++l)
       {
         if (l->image.empty()) continue;
-        auto shader = glint_gradient::cached(l->image, skRect(_maskBoxRect(l->origin)));
+        const SkRect box = skRect(_maskBoxRect(l->origin)), tile = l->sized ? l->tile(box) : box;
+        auto shader = glint_gradient::cached(l->image, tile);
         if (!shader) continue;
+        const SkRRect shape = l->clip == "border-box" ? _makeSkRRect(rect, s) : _makeMaskBoxRRect(_maskBoxRect(l->clip), l->clip);
+        if (l->sized)
+        {
+          SkPaint tp; tp.setAntiAlias(true); tp.setShader(std::move(shader));
+          tp.setAlphaf(s.opacity);
+          tp.setBlendMode(_bgBlend);
+          canvas->save();
+          canvas->clipRRect(shape, true);
+          const SkRect all = shape.getBounds();
+          const auto first = [](bool repeat, float at, float size, float from) { return repeat ? at - std::ceil((at - from) / size) * size : at; };
+          int left = 10000;   // tiles drawn at most
+          for (float y = first(l->repeatY, tile.top(), tile.height(), all.top()); y < all.bottom() && left > 0; y += tile.height())
+          {
+            for (float x = first(l->repeatX, tile.left(), tile.width(), all.left()); x < all.right() && left-- > 0; x += tile.width())
+            {
+              canvas->save();
+              canvas->translate(x - tile.left(), y - tile.top());
+              canvas->drawRect(tile, tp);
+              canvas->restore();
+              if (!l->repeatX) break;
+            }
+            if (!l->repeatY) break;
+          }
+          canvas->restore();
+          continue;
+        }
         SkPaint fp; fp.setAntiAlias(true); fp.setShader(std::move(shader));
         fp.setAlphaf(s.opacity);
         fp.setBlendMode(_bgBlend);
-        canvas->drawRRect(l->clip == "border-box" ? _makeSkRRect(rect, s) : _makeMaskBoxRRect(_maskBoxRect(l->clip), l->clip), fp);
+        canvas->drawRRect(shape, fp);
       }
     }
     // (else: no gradient — background-color was already drawn above as the only layer.)
@@ -860,6 +887,29 @@ public:
     // Close the isolation group opened for background-blend-mode (if any).
     if (_bgNeedsIsolation)
       canvas->restore();
+  }
+
+  /** clip-path: inset(top right bottom left [round radius]) of the border box. */
+  bool _clipShape(SkRRect& out) const
+  {
+    const std::string& css = computedStyle.clipPath;
+    if (css.compare(0, 6, "inset(") != 0 || css.back() != ')') return false;
+    const auto t = glint_gradient::split(css.substr(6, css.size() - 7), false);
+    const glint_rect r = GetPaintRECT();
+    glint_gradient::amount a[4], radius;
+    size_t n = 0;
+    for (; n < t.size() && n < 4 && t[n] != "round"; ++n)
+      if (!glint_gradient::amount_reader::read(t[n], a[n])) return false;
+    if (n == 0) return false;
+    if (n < t.size() && t[n] == "round" && n + 1 < t.size()) glint_gradient::amount_reader::read(t[n + 1], radius);
+    if (n < 2) a[1] = a[0];
+    if (n < 3) a[2] = a[0];
+    if (n < 4) a[3] = a[1];
+    const float l = r.L + a[3].of(r.W()), top = r.T + a[0].of(r.H());
+    const float right = std::max(l, r.R - a[1].of(r.W())), b = std::max(top, r.B - a[2].of(r.H()));
+    const float k = radius.of(std::min(r.W(), r.H()));
+    out = SkRRect::MakeRectXY(SkRect::MakeLTRB(l, top, right, b), k, k);
+    return true;
   }
 
   struct _Outline { float width = 0.f, offset = 0.f; std::string line, color; };
@@ -1675,6 +1725,10 @@ public:
       if (mFilterPad > 0.f) mRect = _expandedRECT;
       return;
     }
+
+    // clip-path: in the element's own space, inside any transform and opacity.
+    const SkAutoCanvasRestore _clipRestore(canvas, !computedStyle.clipPath.empty());
+    if (SkRRect _clip; _clipShape(_clip)) canvas->clipRRect(_clip, true);
 
     const bool _hasMask = !computedStyle.mask.empty() && computedStyle.mask != "none";
 

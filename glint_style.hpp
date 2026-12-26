@@ -1663,6 +1663,23 @@ struct glint_style
    *
    * Returns identity when transform is empty / "none".
    */
+  /** transform-origin within a box of w x h. */
+  SkV2 _transformOrigin(float w, float h) const
+  {
+    SkV2 o{ w * 0.5f, h * 0.5f };
+    std::istringstream in(transformOrigin);
+    std::string t;
+    bool x = false;   // the first length is x's
+    while (in >> t)
+      if      (t == "left")   { o.x = 0.f; x = true; }
+      else if (t == "right")  { o.x = w; x = true; }
+      else if (t == "top")    o.y = 0.f;
+      else if (t == "bottom") o.y = h;
+      else if (t == "center") x = true;
+      else if (!x) { o.x = glint_length(t.c_str()).resolve(w); x = true; }
+      else { o.y = glint_length(t.c_str()).resolve(h); break; }   // a third is z
+    return o;
+  }
   SkM44 ResolveTransformMatrix(float selfW, float selfH, float cx, float cy) const
   {
     SkM44 mat; // identity
@@ -1882,7 +1899,12 @@ struct glint_style
     // that perspective() also converges toward the transform-origin (element
     // center by default) rather than the screen origin.
     if (!(mat == SkM44{}))
+    {
+      const SkV2 o = _transformOrigin(selfW, selfH);
+      cx += o.x - selfW * 0.5f;
+      cy += o.y - selfH * 0.5f;
       mat = SkM44::Translate(cx, cy, 0) * mat * SkM44::Translate(-cx, -cy, 0);
+    }
     return mat;
   }
 
@@ -2793,7 +2815,7 @@ struct glint_style
     , left(o.left), top(o.top), right(o.right), bottom(o.bottom), width(o.width), height(o.height)
     , minWidth(o.minWidth), maxWidth(o.maxWidth), minHeight(o.minHeight), maxHeight(o.maxHeight)
     , zIndex(o.zIndex)
-    , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection), flexWrap(o.flexWrap), outline(o.outline), outlineOffset(o.outlineOffset), cssFloat(o.cssFloat), accentColor(o.accentColor)
+    , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection), flexWrap(o.flexWrap), outline(o.outline), outlineOffset(o.outlineOffset), cssFloat(o.cssFloat), accentColor(o.accentColor), justifySelf(o.justifySelf), transformOrigin(o.transformOrigin), clipPath(o.clipPath), appearance(o.appearance), svgPaint(o.svgPaint)
     , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), columnGap(o.columnGap), alignSelf(o.alignSelf), alignContent(o.alignContent), justifyItems(o.justifyItems), gridTemplateColumns(o.gridTemplateColumns), gridTemplateRows(o.gridTemplateRows), gridAutoRows(o.gridAutoRows), gridColumn(o.gridColumn), gridRow(o.gridRow), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
     , overflowX(o.overflowX), overflowY(o.overflowY)
     , overflow(&overflowX, &overflowY)                   // rebind to THIS
@@ -2922,6 +2944,7 @@ struct glint_style
     flexDirection   = o.flexDirection;
     flexWrap        = o.flexWrap;
     outline = o.outline; outlineOffset = o.outlineOffset; cssFloat = o.cssFloat; accentColor = o.accentColor;
+    justifySelf = o.justifySelf; transformOrigin = o.transformOrigin; clipPath = o.clipPath; appearance = o.appearance; svgPaint = o.svgPaint;
     justifyContent  = o.justifyContent;
     alignItems      = o.alignItems;
     gap             = o.gap;
@@ -3115,6 +3138,11 @@ struct glint_style
   std::string flexDirection   = "row";         // "row" | "column"
   std::string outline;                         // CSS outline: "2px solid #fff"
   std::string outlineOffset;                   // in px
+  std::string transformOrigin;                 // "" is the centre
+  std::string clipPath;                        // "" | "none" | "inset(...)"
+  std::string appearance;                      // "none": a <select> has no arrow of its own
+  std::string svgPaint;                        // what CSS says of an <svg> or its shapes: "fill:none;stroke:red;"
+  std::string justifySelf;                     // grid items
   std::string cssFloat;                        // CSS float: only takes a <legend> off its border
   std::string accentColor;                     // CSS accent-color of checkboxes, radios and sliders; inherited
   std::string flexWrap;                        // "" / "nowrap" | "wrap" (rows only)

@@ -216,6 +216,7 @@ inline glint_style_info glint_style_serialize(const glint_style& s)
     m["grid-auto-rows"]   = s.gridAutoRows;
     m["grid-column"]      = s.gridColumn;
     m["grid-row"]         = s.gridRow;
+    m["justify-self"]     = s.justifySelf;
     m["flex-grow"]        = ftos(s.flexGrow);
     m["flex-shrink"]      = s.flexShrink < 0.f ? std::string() : ftos(s.flexShrink);
     m["flex-basis"]       = s.flexBasis.raw;
@@ -224,6 +225,17 @@ inline glint_style_info glint_style_serialize(const glint_style& s)
     m["object-fit"]        = s.objectFit;
     m["object-position"]   = s.objectPosition;
     m["transform"]         = s.transform;
+    m["transform-origin"]  = s.transformOrigin;
+    m["clip-path"]         = s.clipPath;
+    m["appearance"]        = s.appearance;
+    m["svg"]               = s.svgPaint;
+    m["outline"]           = s.outline;
+    m["outline-offset"]    = s.outlineOffset;
+    m["accent-color"]      = s.accentColor;
+    m["letter-spacing"]    = s.letterSpacing;
+    m["text-transform"]    = s.textTransform;
+    m["text-shadow"]       = s.textShadow;
+    m["text-overflow"]     = s.textOverflow;
     m["overflow-x"]        = s.overflowX;
     m["overflow-y"]        = s.overflowY;
     m["overflow"]          = static_cast<std::string>(s.overflow);

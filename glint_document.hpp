@@ -2946,6 +2946,23 @@ private:
         if (which == 2 && el->mChildren.back().get() != box) el->insertBefore(box, nullptr);
         _applyCssToElement(box);
       }
+      // In a flex or grid container the text is an item among those boxes.
+      const auto display = el->mergedStyleForLayout().display;
+      if (el->innerText.empty() || !(glint_element::_isFlexDisplay(display) || glint_element::_isGridDisplay(display))) continue;
+      glint_element* before = nullptr;
+      bool items = false;
+      for (auto& c : el->mChildren)
+      {
+        const bool item = c->mPseudo && c->mergedStyleForLayout().position != "absolute";
+        items |= item;
+        if (item && c->mPseudo == 2) before = c.get();
+      }
+      if (!items) continue;
+      auto* run = new glint_element();
+      run->typeNameOverride = "#text";
+      run->innerText = el->innerText;
+      el->innerText.clear();
+      el->insertBefore(run, before);
     }
     mPlacingPseudos = false;
   }
@@ -4246,7 +4263,6 @@ private:
 
   void _processFontFaces(const GlintCssStylesheet& sheet)
   {
-    if (!onRequest) return;
     glint_canvas* pG = mCanvas.mpG;
 
     auto extractFontUrls = [](const GlintCssDeclaration& decl) {
@@ -4318,6 +4334,7 @@ private:
       // Collect font-family, font-weight, font-style descriptor, and src.
       std::string fontFamily;
       int fontWeightDescriptor = 400;   // default per CSS spec
+      int heaviest = 0;                 // of a variable font's range: "400 700"
       std::string fontStyleDescriptor = "normal"; // default per CSS spec
       const GlintCssDeclaration* srcDecl = nullptr;
       for (const auto& decl : rule.atRule->declarations)
@@ -4329,7 +4346,7 @@ private:
           const std::string& wv = decl.value;
           if      (wv == "normal")  fontWeightDescriptor = 400;
           else if (wv == "bold")    fontWeightDescriptor = 700;
-          else { try { fontWeightDescriptor = std::stoi(wv); } catch (...) {} }
+          else if (std::sscanf(wv.c_str(), "%d %d", &fontWeightDescriptor, &heaviest) < 2) heaviest = 0;
         }
         else if (decl.property == "font-style")
         {
@@ -4377,7 +4394,14 @@ private:
         fontReq.type   = glint_resource_request::Type::Unknown;
         fontReq.source = nullptr;
         fontReq.parseUrl();
-        onRequest(fontReq);
+        if (onRequest) onRequest(fontReq);
+        if (!fontReq.handled)   // from disk, like stylesheets
+          if (auto data = SkData::MakeFromFileName(fontReq.url.c_str()))
+          {
+            fontReq.handled = true;
+            fontReq.statusCode = 200;
+            fontReq.responseData = std::move(data);
+          }
 
         if (!fontReq.handled || fontReq.statusCode != 200 || !fontReq.responseData)
           continue; // try next src candidate
@@ -4430,6 +4454,15 @@ private:
             // fontId = concrete per-variant graphics font ID.
             glint_font_registry::registerTypefaceAxes(
               fontFamily, fontWeightDescriptor, fontStyleDescriptor, tf, variantFontID);
+            for (int w = fontWeightDescriptor + 100; w <= heaviest; w += 100)
+              if (auto heavier = glint_font_registry::withWeight(tf, w))
+              {
+                const std::string id = variantFontID + "@" + std::to_string(w);
+                glint_font_registry::registerTypeface(id, heavier);
+                glint_font_registry::markLoaded(id);
+                glint_font_registry::registerTypeface(fontFamily + "@" + std::to_string(w), heavier);
+                glint_font_registry::registerTypefaceAxes(fontFamily, w, fontStyleDescriptor, heavier, id);
+              }
           }
         }
 

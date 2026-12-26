@@ -172,6 +172,69 @@ int main()
     expect(p, "picking one says change", "said + s.value", "1c");
   }
   {
+    // Grid and shorthands, transform-origin.
+    Page p(R"(<style>body { margin: 0; } #g { width: 300px; height: 200px; display: grid; grid-template: 40px 60px auto 1fr / 50px 1fr 70px; gap: 10px 20px; }
+      #a { grid-column: 1 / -1; } #h { grid-area: 2 / 2; place-self: start end; width: 30px; height: 20px; margin: 5px; } #c { grid-area: 2 / 2; }
+      #o { position: absolute; left: 50px; top: 20px; width: 10px; height: 20px; transform-origin: 5px 40px; transform: rotate(90deg); }</style>
+      <div id=g><div id=a></div><div id=b></div><canvas id=c style='width:100%;height:100%'></canvas><p id=h></p><div id=d></div></div><div id=o></div>)");
+    p.doc.updateStyleAndLayout();
+    p.js->eval("const at = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(' '); };");
+    expect(p, "grid-template: rows / columns", "[at('a'), at('b'), at('d')].join()", "0 0 300 40,0 50 50 60,230 50 70 60");
+    expect(p, "grid-area, and two in one cell", "at('c')", "70 50 140 60");
+    expect(p, "place-self", "at('h')", "175 55 30 20");
+  }
+  {
+    // A generated box after an element's own text, in a flex container.
+    Page p("<style>button { display: flex; justify-content: space-between; align-items: center; width: 100px; height: 20px; padding: 0; background: #fff; }"
+           "button::after { content: ''; width: 30px; height: 10px; background: #f00; }</style><button id=b>Ab</button><button id=n>Ab</button>");
+    p.doc.updateStyleAndLayout();
+    const auto* b = p.el("b");
+    check(p, "the box goes to the end", b->mChildren.size() == 2 && b->mChildren.back()->mRect.R == b->mRect.R && b->mChildren.front()->mRect.L == b->mRect.L);
+    expect(p, "the text stays the element's", "b = document.getElementById('b'); b.textContent + b.children.length", "Ab0");
+    p.js->eval("b.textContent = 'Cd'");
+    p.doc.updateStyleAndLayout();
+    check(p, "and can change", b->mChildren.size() == 2 && b->mChildren.back()->mPseudo == 2 && b->mChildren.back()->mRect.R == b->mRect.R);
+    expect(p, "to one text", "b.textContent", "Cd");
+  }
+  {
+    // What a page paints with CSS alone; colours at points.
+    Page p(R"(<style>body { margin: 0; } body > * { position: absolute; }
+      #t { left: 45px; top: 0; width: 10px; height: 20px; background: #f00; transform-origin: 5px 50px; transform: rotate(var(--turn)); }
+      #clip { left: 100px; top: 0; width: 20px; height: 100px; background: linear-gradient(to top, #00f 50%, #0f0 50%); clip-path: inset(100% 0 0); }
+      select { left: 200px; top: 0; width: 100px; height: 30px; border: 0; padding: 0 18px 0 8px; font-size: 1px; appearance: none; color: #0f0;
+        background: conic-gradient(from -45deg at 50% 100%, #fff 90deg, transparent 0) right 8px center / 10px 5px no-repeat #00f; }
+      #sw { left: 300px; top: 0; width: 34px; height: 18px; box-sizing: border-box; border: 2px solid #111;
+        background: radial-gradient(circle, #ff0 6px, transparent 6.5px) 8px 50% / 30px 14px no-repeat #111; }
+      #rep { left: 400px; top: 0; width: 40px; height: 40px; background: linear-gradient(90deg, #f00 50%, #0f0 50%) 0 0 / 10px 10px; }
+      svg { left: 500px; top: 0; width: 20px; height: 20px; color: #0f0; fill: none; stroke: currentColor; stroke-width: 4; } svg .f { fill: #00f; }
+      #ring { left: 600px; top: 10px; width: 20px; height: 20px; } #ring:focus-visible { outline: 2px solid #f00; outline-offset: 3px; }</style>
+      <div id=t></div><div id=clip></div><select><option>x</select><div id=sw></div><div id=rep></div>
+      <svg viewBox="0 0 20 20"><path d="M0 10h20"/><rect class=f x=0 y=16 width=20 height=4 stroke=none /></svg><div id=ring tabindex=0></div>)");
+    const auto at = [&](int x, int y) {
+      SkBitmap b;
+      b.allocN32Pixels(800, 200);
+      SkCanvas c(b);
+      c.clear(SK_ColorWHITE);
+      p.doc.DrawToCanvas(c);
+      char hex[8];
+      std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
+      return std::string(hex);
+    };
+    check(p, "transform-origin: at rest", at(50, 10) == "ff0000");
+    p.js->eval("document.getElementById('t').style.setProperty('--turn', '90deg')");
+    check(p, "and turned about the point below", at(90, 50) == "ff0000" && at(50, 10) == "ffffff");
+    check(p, "clip-path: inset(100%) hides", at(110, 90) == "ffffff");
+    p.js->eval("document.getElementById('clip').style.clipPath = 'inset(20% 0 0)'");
+    check(p, "a script opens it", at(110, 90) == "0000ff" && at(110, 30) == "00ff00" && at(110, 10) == "ffffff");
+    check(p, "a gradient of its own size and place", at(287, 16) == "ffffff" && at(287, 8) == "0000ff" && at(270, 15) == "0000ff");
+    check(p, "a slide switch", at(325, 9) == "ffff00" && at(309, 9) == "111111");
+    check(p, "a gradient repeats", at(402, 5) == "ff0000" && at(407, 25) == "00ff00" && at(432, 35) == "ff0000");
+    check(p, "CSS colours an svg", at(510, 10) == "00ff00" && at(510, 5) == "ffffff" && at(510, 18) == "0000ff");
+    glint_key_press tab; tab.vk = 0x09;
+    p.doc.OnKeyDown(tab);
+    check(p, "the page's own focus ring, and no other", at(610, 6) == "ff0000" && at(601, 10) == "ffffff");
+  }
+  {
     // Forms: a page that answers submit itself.
     Page p("<style>form { position: absolute; left: 0; top: 0; } button { width: 50px; height: 20px; } input { width: 100px; height: 20px; }</style>"
            "<form id=f style='display:flex'><input id=n><button type=submit id=y>Yes</button><button type=button id=no>No</button></form>");

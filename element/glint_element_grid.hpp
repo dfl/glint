@@ -4,7 +4,7 @@
 // max-content, minmax() and repeat() (a count, auto-fill, auto-fit),
 // grid-auto-rows, grid-column / grid-row with line numbers and span, row auto
 // placement, gap, justify-content and align-content by free space, align-items,
-// justify-items and align-self.
+// justify-items, align-self and justify-self.
 // Not covered: named lines and areas, grid-auto-flow: column, dense, subgrid.
 
   struct _GridSize   // one side of a track's minmax()
@@ -371,7 +371,7 @@
       const float cellY = rect.T + (i.row ? _gridSpan(grid.rows, 0, i.row, grid.rowGap) + grid.rowGap : 0.f);
       const float roomW = std::max(0.f, _gridSpan(grid.cols, i.col, i.cols, between) - mL - mR);
       const float roomH = std::max(0.f, _gridSpan(grid.rows, i.row, i.rows, grid.rowGap) - mT - mB);
-      const std::string& ji = computedStyle.justifyItems;
+      const std::string& ji = cs.justifySelf.empty() || cs.justifySelf == "auto" ? computedStyle.justifyItems : cs.justifySelf;
       const std::string& ai = cs.alignSelf.empty() || cs.alignSelf == "auto" ? computedStyle.alignItems : cs.alignSelf;
       const bool fillW = !childHasExplicitW(*i.el), fillH = !childHasExplicitH(*i.el);
       const float w = fillW ? std::min(roomW, childPrefW(*i.el, roomW)) : childPrefW(*i.el, roomW);

@@ -466,26 +466,17 @@ protected:
 
   void DrawToCanvas(SkCanvas* canvas) override
   {
+    computedStyle = _mergedStyle();
+    if (computedStyle.display == "none") return;
     if (_tickStateTransitions()) setDirty(false);
 
     const glint_style& active = mStateComputedStyle;
-    const glint_color bg  = ApplyOpacity(active.backgroundColor.value, active.opacity);
-    const glint_color brd = ApplyOpacity(active.borderColor.value,     active.opacity);
-    const float  br  = active.borderRadius.resolve(std::min(mRect.W(), mRect.H()));
-
-    if (bg.A > 0)
-    {
-      SkPaint p; p.setColor(skColor(bg)); p.setAntiAlias(true);
-      if (br > 0.f) canvas->drawRoundRect(skRect(mRect), br, br, p);
-      else          canvas->drawRect(skRect(mRect), p);
-    }
-    if (active.borderWidth > 0.f && brd.A > 0)
-    {
-      SkPaint p; p.setColor(skColor(brd)); p.setAntiAlias(true);
-      p.setStyle(SkPaint::kStroke_Style); p.setStrokeWidth(active.borderWidth);
-      if (br > 0.f) canvas->drawRoundRect(skRect(mRect), br, br, p);
-      else          canvas->drawRect(skRect(mRect), p);
-    }
+    const bool ownArrow = active.appearance.empty() || active.appearance == "auto";
+    _drawShadowSkia(canvas, active, mRect);
+    _drawBackgroundSkia(canvas, active, mRect);
+    _drawShadowSkia(canvas, active, mRect, true);
+    _drawBorderSkia(canvas, active, mRect);
+    _drawOutline(canvas, active, mRect);
 
     const float fSize = active.fontSize.toFloat() > 0.f ? active.fontSize.toFloat() : 12.f;
     SkFont       font  = skFont(fSize, computedStyle.fontFamily.c_str(), computedStyle.fontWeight,
@@ -495,7 +486,7 @@ protected:
     tp.setAntiAlias(true);
 
     const glint_rect r        = getContent();
-    const float chevronW = fSize + 4.f;
+    const float chevronW = ownArrow ? fSize + 4.f : 0.f;
     const glint_rect labelR(r.L, r.T, r.R - chevronW, r.B);
     const glint_rect chevR(r.R - chevronW, r.T, r.R, r.B);
 
@@ -507,9 +498,15 @@ protected:
     // Label (left-aligned)
     const std::string& lbl = value();
     if (!lbl.empty())
+    {
+      canvas->save();
+      canvas->clipRect(skRect(glint_rect(labelR.L, mRect.T, labelR.R, mRect.B)));
       canvas->drawString(lbl.c_str(), labelR.L, baselineY(labelR), font, tp);
+      canvas->restore();
+    }
 
     // Chevron — downward-pointing filled triangle centred in chevR
+    if (ownArrow)
     {
       const float triW = fSize * 0.45f;
       const float triH = triW * 0.6f;
