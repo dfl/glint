@@ -370,7 +370,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     "${CMAKE_CURRENT_LIST_DIR}/components/input/color/glint_input_colorpicker_bridge.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_cursor_mac.mm"
     "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_window_mac.mm"
-    "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_view_mac.mm")
+    "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_view_mac.mm"
+    "${CMAKE_CURRENT_LIST_DIR}/render/glint_partial_paint.cpp")
+  set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/render/glint_partial_paint.cpp"
+    PROPERTIES COMPILE_FLAGS "-fno-rtti")
   set_source_files_properties(
     "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_cursor_mac.mm"
     "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_window_mac.mm"

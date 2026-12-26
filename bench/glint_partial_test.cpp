@@ -1,0 +1,171 @@
+// glint_partial_test - a partly repainted buffer must equal a full repaint, but
+// for a stray pixel rounded the other way.
+#include "glint/glint_standalone.hpp"
+#include "glint/glint_html_parser/glint_html.hpp"
+#include "glint/render/glint_partial_paint.hpp"
+
+#include "include/core/SkBitmap.h"
+
+#include <cstdio>
+#include <cstring>
+#include <random>
+#include <string>
+#include <vector>
+
+static int gFailures = 0;
+static void check(const char* what, bool ok)
+{
+  std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
+  gFailures += !ok;
+}
+
+static const char* kPage = R"(<style>
+body { margin: 0; background: #17191d; color: #e8e6df; font-family: Helvetica; font-size: 13px; }
+#app { display: flex; flex-direction: column; gap: 10px; padding: 20px; }
+.row { display: flex; flex-direction: row; gap: 6px; }
+.c { width: 32px; height: 32px; border-radius: 4px; background-color: #33373f; }
+.on { background-color: #e8a13a; }
+.now { box-shadow: 0 0 6px 1px #7cc4ff; }
+.faded { opacity: 0.4; }
+.soft { filter: blur(3px); }
+.glass { backdrop-filter: blur(4px); position: absolute; left: 90px; top: 30px; width: 120px; height: 90px; background: rgba(255,255,255,0.1); }
+.turned { transform: rotate(20deg); }
+.grad { background: linear-gradient(90deg, #ff0000, #0000ff); }
+.inset { box-shadow: inset 0 0 5px 2px #000000; }
+.clip { overflow: hidden; width: 200px; height: 30px; border-radius: 10px; background: #224422; }
+.wide { width: 300px; }
+.knob { width: 60px; height: 60px; border-radius: 30px; background: #8899aa; border: 3px solid #ffffff; }
+.dot { position: absolute; width: 14px; height: 9px; background: #ff3355; }
+</style><div id="app"><div class="row">%CELLS%</div><div class="row soft">%CELLS%</div>
+<div class="row">%CELLS%</div><div class="clip"><div class="row">%CELLS%</div></div>
+<div class="row"><span class="t">Alpha</span><span class="t">Beta gamma</span><div class="knob"></div><div class="knob turned"></div>
+<svg width="120" height="50" viewBox="0 0 120 50"><path d="M0 25 L10 5 L20 44 L30 12 L45 40 L60 3 L80 47 L100 20 L120 30" stroke="#5fd38a" stroke-width="2" fill="none"/><circle cx="60" cy="25" r="18" fill="#445566"/></svg></div>
+<div class="dot"></div>GLASS</div>)";
+
+static std::string page(bool glass)
+{
+  std::string s = kPage, cells;
+  for (int i = 0; i < 8; ++i) cells += "<div class=\"c\"></div>";
+  for (size_t p; (p = s.find("%CELLS%")) != s.npos;) s.replace(p, 7, cells);
+  s.replace(s.find("GLASS"), 5, glass ? "<div class=\"glass\"></div>" : "");
+  return s;
+}
+
+struct Fixture
+{
+  static constexpr int W = 400, H = 300;
+  glint_document doc{ glint_rect(0, 0, W, H), nullptr, [] {} };
+  glint_partial_painter painter;
+  SkBitmap buffers[glint_partial_painter::kBuffers];
+  float scale = 2.f;
+
+  explicit Fixture(bool glass)
+  {
+    glint_html_load_string(doc, page(glass));
+    doc.devicePixelRatio = scale;
+    for (auto& b : buffers) { alloc(b); b.eraseColor(SK_ColorMAGENTA); }
+  }
+  void alloc(SkBitmap& b) { b.allocPixels(SkImageInfo::Make(W * scale, H * scale, kBGRA_8888_SkColorType, kPremul_SkAlphaType)); }
+  bool record() { return painter.record(W * scale, H * scale, scale, SK_ColorBLACK, [&](SkCanvas& c) { doc.DrawToCanvas(c); }); }
+  void paint(int i) { SkCanvas c(buffers[i]); painter.paint(i, c); }
+  struct Difference { int pixels = 0, most = 0; };   // most: largest difference of a channel
+  static Difference compare(const SkBitmap& a, const SkBitmap& b)
+  {
+    Difference d;
+    for (int y = 0; y < a.height(); ++y)
+      for (int x = 0; x < a.width(); ++x)
+      {
+        const uint32_t p = *a.getAddr32(x, y), q = *b.getAddr32(x, y);
+        if (p == q) continue;
+        ++d.pixels;
+        for (int s = 0; s < 32; s += 8) d.most = std::max(d.most, std::abs(int(p >> s & 255) - int(q >> s & 255)));
+      }
+    return d;
+  }
+  Difference fromDirect(int i)   // against a frame drawn straight to a bitmap
+  {
+    SkBitmap full;
+    alloc(full);
+    SkCanvas c(full);
+    c.clear(SK_ColorBLACK);
+    c.scale(scale, scale);
+    doc.DrawToCanvas(c);
+    return compare(full, buffers[i]);
+  }
+  Difference fromWhole(int i)    // against the same recording painted whole
+  {
+    glint_partial_painter fresh;
+    fresh.record(W * scale, H * scale, scale, SK_ColorBLACK, [&](SkCanvas& c) { doc.DrawToCanvas(c); });
+    SkBitmap full;
+    alloc(full);
+    SkCanvas c(full);
+    fresh.paint(0, c);
+    return compare(full, buffers[i]);
+  }
+  double damaged() const
+  {
+    double a = 0;
+    for (SkRegion::Iterator i(painter.damage()); !i.done(); i.next()) a += double(i.rect().width()) * i.rect().height();
+    return a / (W * scale * H * scale);
+  }
+};
+
+static void toggle(glint_element* e, const std::string& cls)
+{
+  e->classList.toggle(cls);
+}
+
+int main()
+{
+  for (bool glass : { false, true })
+  {
+    Fixture f(glass);
+    f.record();
+    f.paint(0);
+    check("first frame equals a direct one", f.fromDirect(0).pixels == 0);
+    check("the same frame again needs no paint", !f.record());
+
+    auto cells = f.doc.querySelectorAll(".c");
+    auto dot = f.doc.querySelectorAll(".dot")[0];   // slides over everything
+    auto words = f.doc.querySelectorAll(".t");
+    std::mt19937 rng(7);
+    const char* classes[] = { "on", "now", "faded", "turned", "grad", "inset", "wide" };
+    int wrong = 0;
+    Fixture::Difference whole, direct;
+    double area = 0;
+    int frames = 0;
+    for (int frame = 0; frame < 300; ++frame)
+    {
+      for (int k = rng() % 3; k >= 0; --k)
+        toggle(cells[rng() % cells.size()], classes[rng() % 7]);
+      if (rng() % 2 == 0)
+      {
+        dot->style.left = std::to_string(rng() % 380) + "px";
+        dot->style.top = std::to_string(rng() % 290) + "px";
+      }
+      if (rng() % 4 == 0) words[rng() % words.size()]->style.fontSize = std::to_string(10 + rng() % 8) + "px";
+      if (!f.record() || rng() % 5 == 0) continue;   // some frames find no free buffer
+      const int i = rng() % glint_partial_painter::kBuffers;
+      f.paint(i);
+      area += f.damaged();
+      ++frames;
+      const auto w = f.fromWhole(i), d = f.fromDirect(i);
+      wrong += w.pixels > 0;
+      whole = { std::max(whole.pixels, w.pixels), std::max(whole.most, w.most) };
+      direct = { std::max(direct.pixels, d.pixels), std::max(direct.most, d.most) };
+    }
+    std::printf("      %s: mean damage %.1f%%; whole repaint: %d frames differ, up to %d pixels by %d; direct: up to %d pixels by %d\n",
+                glass ? "glass" : "plain", 100 * area / frames, wrong, whole.pixels, whole.most, direct.pixels, direct.most);
+    check("300 random changes", whole.pixels <= 2 && whole.most <= 1);   // rounding
+    check("the recording looks like a direct frame", direct.most <= 2);
+  }
+  Fixture f(false);
+  f.record();
+  f.paint(0);
+  toggle(f.doc.querySelectorAll(".c")[2], "now");
+  check("a glow needs a paint", f.record());
+  std::printf("      damage %.2f%%\n", 100 * f.damaged());
+  check("and damages little", f.damaged() < 0.05);
+  std::printf(gFailures ? "%d failed\n" : "all passed\n", gFailures);
+  return gFailures != 0;
+}

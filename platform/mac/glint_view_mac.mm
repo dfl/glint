@@ -760,10 +760,18 @@ void glint_view_mac::_paintCpu()
       mCpuH = ph;
     }
 
+    mRedrawRequested = false;
+    mDocument->devicePixelRatio = static_cast<float>(scale);
+    if (!mCpuPainter.record(pw, ph, static_cast<float>(scale), mOptions.clearColor,
+                            [this](SkCanvas& canvas) { mDocument->DrawToCanvas(canvas); }))
+      return;   // looks the same as what is on screen
+
     // One the window server isn't reading; made on first need.
     IOSurfaceRef target = nullptr;
-    for (auto& s : mCpuSurfaces)
+    int index = 0;
+    for (; index < kCpuSurfaces; ++index)
     {
+      auto& s = mCpuSurfaces[index];
       if (!s)
       {
         s = (void*) IOSurfaceCreate((CFDictionaryRef) @{
@@ -771,6 +779,7 @@ void glint_view_mac::_paintCpu()
           (id) kIOSurfaceBytesPerElement : @4, (id) kIOSurfacePixelFormat : @((uint32_t) 'BGRA') });
         if (!s) return;
         IOSurfaceSetValue((IOSurfaceRef) s, kIOSurfaceColorSpace, kCGColorSpaceSRGB);
+        mCpuPainter.invalidate(index);
       }
       if (!IOSurfaceIsInUse((IOSurfaceRef) s))
       {
@@ -779,19 +788,15 @@ void glint_view_mac::_paintCpu()
       }
     }
     if (!target)
-      return;   // all on screen or queued: the next tick tries again
+    {
+      mRedrawRequested = true;   // all on screen or queued: the next tick tries again
+      return;
+    }
 
     IOSurfaceLock(target, 0, nullptr);
-    mRedrawRequested = false;
     const auto info = SkImageInfo::Make(pw, ph, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
     if (auto surface = SkSurfaces::WrapPixels(info, IOSurfaceGetBaseAddress(target), IOSurfaceGetBytesPerRow(target)))
-    {
-      SkCanvas* canvas = surface->getCanvas();
-      canvas->clear(mOptions.clearColor);
-      canvas->scale(static_cast<SkScalar>(scale), static_cast<SkScalar>(scale));
-      mDocument->devicePixelRatio = static_cast<float>(scale);
-      mDocument->DrawToCanvas(*canvas);
-    }
+      mCpuPainter.paint(index, *surface->getCanvas());
     IOSurfaceUnlock(target, 0, nullptr);
     layer.contentsScale = scale;
     layer.contents = (id) target;

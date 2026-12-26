@@ -13,6 +13,7 @@
  */
 
 #include "../glint_view_base.hpp"
+#include "../../render/glint_partial_paint.hpp"
 
 #include <CoreVideo/CVDisplayLink.h>
 #include <atomic>
@@ -99,9 +100,10 @@ private:
   // CPU backend: Skia draws into IOSurfaces that the window server shows as the
   // layer's contents. The process never draws with Metal, whose driver takes
   // over 200 MB in every process that does.
-  static constexpr int kCpuSurfaces = 3;
+  static constexpr int kCpuSurfaces = glint_partial_painter::kBuffers;
   void* mCpuLayer = nullptr;                  // CALayer*      (+1 retain)
   void* mCpuSurfaces[kCpuSurfaces] = {};      // IOSurfaceRef  (+1 retain)
+  glint_partial_painter mCpuPainter;
   int   mCpuW = 0, mCpuH = 0;                 // their size in pixels
 
   void* mMetalDevice  = nullptr;  // id<MTLDevice>        (+1 retain, released in teardownMetal)
