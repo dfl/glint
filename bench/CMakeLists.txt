@@ -129,6 +129,19 @@ if(TARGET glint::js)
     target_link_libraries(glint_view_linux_test PRIVATE glint::js glint::host_linux)
   endif()
 
+  # The plugin adapter's page, without iPlug2
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../adapters/iplug2/glint_iplug2.cmake")
+  add_executable(glint_page_test ../adapters/iplug2/glint_page_test.cpp)
+  set_property(TARGET glint_page_test PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_libraries(glint_page_test PRIVATE glint_page)
+  if(APPLE)
+    set_source_files_properties(../adapters/iplug2/glint_page_test.cpp PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
+    target_link_libraries(glint_page_test PRIVATE "-framework Cocoa")
+  elseif(NOT WIN32)
+    target_link_libraries(glint_page_test PRIVATE X11)
+  endif()
+
   if(APPLE)
     add_executable(glint_js_demo ../glint_js/demo/main.mm)
     target_link_libraries(glint_js_demo PRIVATE glint::js glint::host_mac)

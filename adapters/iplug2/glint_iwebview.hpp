@@ -59,7 +59,15 @@ public:
     mWebRoot.Set(path.Get());
     mWebRoot.remove_filepart();
     if (mFrame) mFrame->pageLoading();
-    if (mPage && mPage->load(path.Get())) mOwner->OnWebContentLoaded();
+    // The page's localStorage, in the user's folder for programs' data
+    std::string storage;
+    if (bundleID && *bundleID)
+    {
+      WDL_String support;
+      AppSupportPath(support, false);
+      if (support.GetLength()) storage = std::string(support.Get()) + "/" + bundleID + "/localStorage.json";
+    }
+    if (mPage && mPage->load(path.Get(), storage)) mOwner->OnWebContentLoaded();
   }
 
   void EvaluateJavaScript(const char* script, IWebView::completionHandlerFunc func)
@@ -75,7 +83,7 @@ public:
   }
   void GetWebRoot(WDL_String& path) const { path.Set(mWebRoot.Get()); }
 
-  // Not supported: a page is a file with its script beside it.
+  // Not supported: a page is a file.
   void LoadHTML(const char*) {}
   void LoadURL(const char*) {}
   void ReloadPageContent() {}

@@ -26,8 +26,10 @@ public:
   ~glint_page();
 
   /** Show an HTML file (UTF-8 path), then run the script of the same name beside
-   *  it (index.html, index.js). False if either is missing or the script throws. */
-  bool load(const std::string& htmlPath);
+   *  it (index.html, index.js), or without one the page's own <script>s. False if
+   *  there is no page or script, or one throws. localStorage is kept in the file
+   *  storagePath; "" forgets it with the page. */
+  bool load(const std::string& htmlPath, const std::string& storagePath = "");
 
   /** Run a script; its result as a string ("" if it throws). */
   std::string eval(const std::string& script);
