@@ -1912,6 +1912,9 @@ struct glint_style
   std::string backgroundImage    = "";           // disk path parsed from url(); "" = none
   std::string backgroundSize     = "auto";       // "auto" | "cover" | "contain" | "W H"
   std::string backgroundPosition = "50% 50%";   // CSS background-position
+  // Gradients as written in CSS, topmost first (render/glint_gradient.hpp).
+  // "none" takes away those of a weaker rule.
+  std::string backgroundLayers;
   std::string backgroundRepeat   = "no-repeat"; // "repeat" | "no-repeat" | "repeat-x" | "repeat-y"
 
   // ── background shorthand proxy ──────────────────────────────────────────────
@@ -2758,6 +2761,7 @@ struct glint_style
     , backgroundImage(o.backgroundImage)
     , backgroundSize(o.backgroundSize)
     , backgroundPosition(o.backgroundPosition)
+    , backgroundLayers(o.backgroundLayers)
     , backgroundRepeat(o.backgroundRepeat)
     , borderColor(o.borderColor), borderWidth(o.borderWidth)
     , borderRadius(o.borderRadius), borderStyle(o.borderStyle), strokeDashoffset(o.strokeDashoffset)
@@ -2856,6 +2860,7 @@ struct glint_style
     backgroundSize           = o.backgroundSize;
     backgroundPosition       = o.backgroundPosition;
     backgroundRepeat         = o.backgroundRepeat;
+    backgroundLayers         = o.backgroundLayers;
     borderColor     = o.borderColor;
     borderWidth     = o.borderWidth;
     borderRadius       = o.borderRadius;

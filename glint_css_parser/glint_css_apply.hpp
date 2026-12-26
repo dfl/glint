@@ -110,6 +110,7 @@
 
 #include "glint_css_rule.hpp"
 #include "../glint_style.hpp"
+#include "../render/glint_gradient.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -143,7 +144,25 @@ public:
     if (prop == "color")               { style.color = val.c_str(); return; }
     if (prop == "background-color")    { style.backgroundColor = val.c_str(); return; }
     if (prop == "opacity")             { style.opacity = toFloat(val); return; }
-    if (prop == "background")          { style.background = val.c_str(); return; }
+    if (prop == "background")
+    {
+      const bool layered = glint_gradient::is_gradient_list(val);
+      style.background = layered ? "none" : val.c_str();
+      style.backgroundLayers = layered ? val : "none";
+      if (layered)
+      {
+        const auto layers = glint_gradient::layers(val);
+        if (!layers.back().color.empty()) style.backgroundColor = layers.back().color.c_str();
+      }
+      return;
+    }
+    if (prop == "background-image" && (val == "none" || glint_gradient::is_gradient_list(val)))
+    {
+      style.backgroundImageProp = "none";
+      style.backgroundGradient.clear();
+      style.backgroundLayers = val;
+      return;
+    }
     if (prop == "background-image" ||
         prop == "background-img")    { style.backgroundImageProp = val.c_str(); return; }   // -img: legacy alias
     if (prop == "background-size")     { style.backgroundSize     = val; return; }
@@ -404,7 +423,14 @@ public:
     if (prop == "background-blend-mode") { style.backgroundBlendMode = val; return; }
     if (prop == "isolation")             { style.isolation           = val; return; }
     // ── MASK ──────────────────────────────────────────────────────────────────
-    if (prop == "mask")             { style.mask           = val; return; }
+    if (prop == "mask")             { style.mask = val; return; }
+    if (prop == "-webkit-mask")     { style.mask = val; return; }
+    if (prop == "-webkit-mask-composite")
+    {
+      const std::string low = toLower(val);
+      style.maskComposite = low == "xor" ? "exclude" : low == "source-in" ? "intersect" : low == "source-out" ? "subtract" : low == "source-over" ? "add" : low;
+      return;
+    }
     if (prop == "mask-mode")        { style.maskMode       = val; return; }
     if (prop == "mask-position")    { style.maskPosition   = val; return; }
     if (prop == "mask-size")        { style.maskSize       = val; return; }

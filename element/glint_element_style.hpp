@@ -589,7 +589,7 @@
     H.s(st.backgroundGradientType); H.f(st.backgroundGradientAngle);
     H.s(st.backgroundGradientDirection);
     H.f(st.backgroundGradientCX); H.f(st.backgroundGradientCY); H.f(st.backgroundGradientRadius);
-    H.s(st.backgroundImage); H.s(st.backgroundSize); H.s(st.backgroundPosition); H.s(st.backgroundRepeat);
+    H.s(st.backgroundImage); H.s(st.backgroundSize); H.s(st.backgroundPosition); H.s(st.backgroundRepeat); H.s(st.backgroundLayers);
     H.f(st.borderWidth._val);
     H.l(st.borderTopWidth); H.l(st.borderRightWidth); H.l(st.borderBottomWidth); H.l(st.borderLeftWidth);
     H.c(st.borderColor.value);
@@ -708,6 +708,9 @@
     _IW_C(color);  _IW_C(backgroundColor);  _IW_OF(opacity);
     // Background gradient / img
     if (!style.backgroundGradient.empty())  r.backgroundGradient = style.backgroundGradient;
+    if (!style.backgroundGradient.empty() || !style.backgroundImage.empty()) r.backgroundLayers.clear();
+    _IW_S(backgroundLayers);
+    if (!style.backgroundLayers.empty()) { r.backgroundGradient.clear(); r.backgroundImage.clear(); }
     _IW_S(backgroundGradientType);
     // When inline gradient stops are present the angle is meaningful even at 0°
     // (the default), so we must not skip it via _IW_F which ignores default values.

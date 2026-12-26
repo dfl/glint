@@ -30,6 +30,7 @@
  */
 
 #include "../glint_style.hpp"
+#include "glint_gradient.hpp"
 #include "glint_resource_cache.hpp"
 #include "glint_svg_cache.hpp"
 
@@ -207,12 +208,13 @@ inline std::vector<glint_mask_layer> glint_parse_mask_layers(const glint_style& 
     glint_mask_layer layer;
 
     // ── Detect img type ────────────────────────────────────────────────────
-    if (startsWith(tok, "linear-gradient(") ||
-        startsWith(tok, "radial-gradient(")  ||
-        startsWith(tok, "conic-gradient("))
+    std::string origin, clip;   // named in the mask itself
+    if (glint_gradient::is_gradient_list(tok))
     {
+      const auto parts = glint_gradient::layers(tok);
       layer.type        = glint_mask_layer::GRADIENT;
-      layer.gradientStr = tok;
+      layer.gradientStr = parts[0].image;
+      if (parts[0].boxes) { origin = parts[0].origin; clip = parts[0].clip; }
     }
     else if (startsWith(tok, "url("))
     {
@@ -262,6 +264,7 @@ inline std::vector<glint_mask_layer> glint_parse_mask_layers(const glint_style& 
     layer.repeat    = nthOrLast(repList,   i);  if (layer.repeat.empty())    layer.repeat    = "no-repeat";
     layer.origin    = nthOrLast(origList,  i);  if (layer.origin.empty())    layer.origin    = "border-box";
     layer.clip      = nthOrLast(clipList,  i);  if (layer.clip.empty())      layer.clip      = "border-box";
+    if (!origin.empty()) { layer.origin = origin; layer.clip = clip; }
     layer.composite = nthOrLast(compList,  i);  if (layer.composite.empty()) layer.composite = "add";
 
     // "match-source" → "alpha" for non-SVG sources (SVG sources → "luminance" per spec,
@@ -281,9 +284,6 @@ inline std::vector<glint_mask_layer> glint_parse_mask_layers(const glint_style& 
 
 /**
  * Build an SkShader from a CSS gradient function string and a bounds rect.
- * Uses the existing sk_background_shorthand parser by routing through a
- * temporary glint_style, then replicating the _drawBackgroundSkia shader logic.
- *
  * Returns nullptr if the string cannot be parsed as a valid gradient.
  */
 inline sk_sp<SkShader> glint_mask_gradient_shader(const glint_mask_layer& layer,
@@ -291,67 +291,7 @@ inline sk_sp<SkShader> glint_mask_gradient_shader(const glint_mask_layer& layer,
 {
   if (layer.gradientStr.empty()) return nullptr;
 
-  // Parse via the existing background shorthand (populates gradient* fields).
-  glint_style tmp;
-  tmp.background = layer.gradientStr.c_str();
-
-  if (tmp.backgroundGradient.size() < 2) return nullptr;
-
-  // Sort stops by position.
-  std::vector<sk_gradient_stop> sorted = tmp.backgroundGradient;
-  std::stable_sort(sorted.begin(), sorted.end());
-
-  std::vector<SkColor>  colors;
-  std::vector<SkScalar> positions;
-  colors.reserve(sorted.size());
-  positions.reserve(sorted.size());
-  for (const auto& st : sorted) {
-    colors.push_back(SkColorSetARGB(st.color.A, st.color.R,
-                                    st.color.G, st.color.B));
-    positions.push_back(static_cast<SkScalar>(st.position));
-  }
-
-  const float rW = bounds.W(), rH = bounds.H();
-  sk_sp<SkShader> shader;
-  const std::string& gtype = tmp.backgroundGradientType;
-
-  if (gtype == "radial") {
-    const float cx = bounds.L + rW * tmp.backgroundGradientCX;
-    const float cy = bounds.T + rH * tmp.backgroundGradientCY;
-    const float r  = std::min(rW, rH) * 0.5f * tmp.backgroundGradientRadius;
-    shader = SkGradientShader::MakeRadial(
-        {cx, cy}, std::max(r, 1.f),
-        colors.data(), positions.data(),
-        static_cast<int>(colors.size()), SkTileMode::kClamp);
-  }
-  else if (gtype == "conic") {
-    const float cx       = bounds.L + rW * tmp.backgroundGradientCX;
-    const float cy       = bounds.T + rH * tmp.backgroundGradientCY;
-    const float startDeg = tmp.backgroundGradientAngle;
-    SkMatrix localMatrix;
-    localMatrix.setRotate(startDeg - 90.f, cx, cy);
-    shader = SkGradientShader::MakeSweep(
-        cx, cy,
-        colors.data(), positions.data(),
-        static_cast<int>(colors.size()),
-        SkTileMode::kClamp,
-      0.f, 360.f,
-      0, &localMatrix);
-  }
-  else {
-    // Linear gradient
-    const float rad = tmp.backgroundGradientAngle * 3.14159265358979323846f / 180.f;
-    const float cx  = bounds.L + rW * 0.5f;
-    const float cy  = bounds.T + rH * 0.5f;
-    const float dx  = std::sin(rad) * rW * 0.5f;
-    const float dy  = -std::cos(rad) * rH * 0.5f;
-    SkPoint pts[2]  = { {cx - dx, cy - dy}, {cx + dx, cy + dy} };
-    shader = SkGradientShader::MakeLinear(
-        pts, colors.data(), positions.data(),
-        static_cast<int>(colors.size()), SkTileMode::kClamp);
-  }
-
-  return shader;
+  return glint_gradient::cached(layer.gradientStr, SkRect::MakeLTRB(bounds.L, bounds.T, bounds.R, bounds.B));
 }
 
 // ── Image shader builder (position / size / repeat) ──────────────────────────

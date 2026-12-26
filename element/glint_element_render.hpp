@@ -640,6 +640,20 @@ public:
       fp.setBlendMode(_bgBlend);
       canvas->drawRRect(_makeSkRRect(rect, s), fp);
     }
+    if (!s.backgroundLayers.empty() && s.backgroundLayers != "none")
+    {
+      const auto layers = glint_gradient::cached_layers(s.backgroundLayers);
+      for (auto l = layers->rbegin(); l != layers->rend(); ++l)
+      {
+        if (l->image.empty()) continue;
+        auto shader = glint_gradient::cached(l->image, skRect(_maskBoxRect(l->origin)));
+        if (!shader) continue;
+        SkPaint fp; fp.setAntiAlias(true); fp.setShader(std::move(shader));
+        fp.setAlphaf(s.opacity);
+        fp.setBlendMode(_bgBlend);
+        canvas->drawRRect(l->clip == "border-box" ? _makeSkRRect(rect, s) : _makeMaskBoxRRect(_maskBoxRect(l->clip), l->clip), fp);
+      }
+    }
     // (else: no gradient — background-color was already drawn above as the only layer.)
 
     // ── Background img (background-img: url("path") or `background` shorthand) ──────
@@ -1521,6 +1535,7 @@ public:
       && !_hasRenderableChildren
       && innerText.empty()
       && computedStyle.backgroundGradient.empty()
+      && (computedStyle.backgroundLayers.empty() || computedStyle.backgroundLayers == "none")
       && computedStyle.backgroundImage.empty();
 
     if (_canDrawDirectBlurredBackground)
