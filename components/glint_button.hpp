@@ -415,6 +415,9 @@ protected:
     mActiveStyle = &mStateComputedStyle;
     DrawContentToCanvas(canvas);
 
+    // The label and box have the opacity in their colors; children share a layer.
+    const bool faded = active.opacity < 1.f && !(_normalChildren.empty() && _zeroChildren.empty() && _positiveChildren.empty() && _overlayChildren.empty());
+    if (faded) canvas->saveLayerAlphaf(nullptr, active.opacity);
     for (auto* child : _normalChildren)
       child->DrawToCanvas(canvas);
     for (auto* child : _zeroChildren)
@@ -423,6 +426,8 @@ protected:
       child->DrawToCanvas(canvas);
     for (auto* child : _overlayChildren)
       child->DrawToCanvas(canvas);
+
+    if (faded) canvas->restore();
 
     mActiveStyle = nullptr;
     _drawBorderSkia(canvas, active, mRect);

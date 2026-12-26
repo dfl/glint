@@ -1783,6 +1783,12 @@ struct glint_style
         const float sz = vals.size() > 2 ? ResolveTransformLength(vals[2], 1.f) : 1.f;
         mat.preConcat(SkM44::Scale(sx, sy, sz));
       }
+      else if (name == "skew" || name == "skewx" || name == "skewy")
+      {
+        const auto tangent = [&](size_t i) { return vals.size() > i ? std::tan(ResolveAngleDeg(vals[i]) * kDeg2Rad) : 0.f; };
+        const float kx = name == "skewy" ? 0.f : tangent(0), ky = name == "skewy" ? tangent(0) : name == "skew" ? tangent(1) : 0.f;
+        mat.preConcat(SkM44(1, kx, 0, 0,  ky, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1));
+      }
       // rotate / rotateZ — Z-axis rotation (screen plane).  Positive = clockwise.
       else if (name == "rotate" || name == "rotatez")
       {
@@ -2788,7 +2794,7 @@ struct glint_style
     , minWidth(o.minWidth), maxWidth(o.maxWidth), minHeight(o.minHeight), maxHeight(o.maxHeight)
     , zIndex(o.zIndex)
     , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection), flexWrap(o.flexWrap), outline(o.outline), outlineOffset(o.outlineOffset), cssFloat(o.cssFloat), accentColor(o.accentColor)
-    , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), columnGap(o.columnGap), alignSelf(o.alignSelf), justifyItems(o.justifyItems), gridTemplateColumns(o.gridTemplateColumns), gridTemplateRows(o.gridTemplateRows), gridAutoRows(o.gridAutoRows), gridColumn(o.gridColumn), gridRow(o.gridRow), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
+    , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), columnGap(o.columnGap), alignSelf(o.alignSelf), alignContent(o.alignContent), justifyItems(o.justifyItems), gridTemplateColumns(o.gridTemplateColumns), gridTemplateRows(o.gridTemplateRows), gridAutoRows(o.gridAutoRows), gridColumn(o.gridColumn), gridRow(o.gridRow), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
     , overflowX(o.overflowX), overflowY(o.overflowY)
     , overflow(&overflowX, &overflowY)                   // rebind to THIS
     , scrollbarWidth(o.scrollbarWidth)
@@ -2921,6 +2927,7 @@ struct glint_style
     gap             = o.gap;
     columnGap       = o.columnGap;
     alignSelf       = o.alignSelf;
+    alignContent    = o.alignContent;
     justifyItems    = o.justifyItems;
     gridTemplateColumns = o.gridTemplateColumns;
     gridTemplateRows    = o.gridTemplateRows;
@@ -3119,7 +3126,8 @@ struct glint_style
   std::string alignItems      = "flex-start";  // cross-axis alignment
   glint_length gap           = 0.f;           // gap between items (px or "8px" string)
   glint_length columnGap;                     // between columns; unset: same as gap
-  std::string alignSelf;                      // grid items only
+  std::string alignSelf;                      // grid and flex items
+  std::string alignContent;                   // wrapped flex lines; empty: normal
   // display: grid (element/glint_element_grid.hpp)
   std::string justifyItems;
   std::string gridTemplateColumns, gridTemplateRows, gridAutoRows;

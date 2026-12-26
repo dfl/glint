@@ -110,8 +110,8 @@ void treeChecks()
              "ul(li(::marker.glint-marker-square #text{\"c\"}))))))");
   expectTree("unknown + custom tags", "<section><my-widget>w</my-widget></section>",
              "section(my-widget{\"w\"})");
-  expectTree("inline svg skipped", "<div>a<svg><rect/></svg></div>",
-             "div{\"a\"}");
+  expectTree("inline svg", "<div>a<svg><rect/></svg></div>",
+             "div(#text{\"a\"} svg(rect))");
 
   // Attributes, typed component fields.
   {

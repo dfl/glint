@@ -615,6 +615,10 @@ public:
    *  instead of the paint-only path. */
   bool mRelayoutOnScroll = false;
 
+  /** Set on the body by views that draw on the CPU: see _drawKeptBackground(). */
+  struct glint_kept_background { std::string key; sk_sp<SkImage> image; };
+  std::unique_ptr<glint_kept_background> mKeptBackground;
+
   /** True for elements with no component behavior: Layout(), hover hooks and
    *  drawing are the stock implementations, so a paint-only restyle can skip
    *  reflow. Any subclass is conservatively treated as a component. */
@@ -1039,6 +1043,14 @@ public:
         _onAttributeChanged();
         return;
       }
+  }
+
+  /** Value of a CSS variable (--x) in effect here, "" when not set. */
+  std::string cssVariable(const std::string& name) const
+  {
+    if (!mVars_) return {};
+    const auto it = mVars_->find(name);
+    return it == mVars_->end() ? std::string() : it->second;
   }
 
   bool hasAttribute(const std::string& name) const
@@ -1599,6 +1611,9 @@ public:
   // preferredH(availW): returns the content height for this leaf element.
   // Pass availW > 0 to simulate word-wrapping at that pixel width; 0 = no wrap (explicit \n only).
   // Uses the identical greedy-probe algorithm as _renderText() so line counts always match.
+  /** True when preferredW() / preferredH() hold whatever the children are,
+   *  as for an <svg>, whose shapes take no part in layout. */
+  virtual bool sizesItself() const { return false; }
   virtual float preferredH(float availW = 0.f) const
   {
     if (innerText.empty()) return 0.f;
@@ -2374,7 +2389,7 @@ public:
     }
 
     _layoutLegend(g);
-    if (computedStyle.display == "flex")
+    if (_isFlexDisplay(computedStyle.display))
     {
       const glint_rect c = getContent();
       layoutFlex(g, c, c.W(), c.H());
@@ -2752,7 +2767,7 @@ public:
 
   bool _isFlexItem() const
   {
-    return mParent && mParent->computedStyle.display == "flex";
+    return mParent && _isFlexDisplay(mParent->computedStyle.display);
   }
 
   bool _createsStackingContextForPaintOrder() const

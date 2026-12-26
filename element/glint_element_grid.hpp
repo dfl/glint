@@ -15,6 +15,7 @@
   struct _GridTrack { _GridSize min, max; float size = 0.f, limit = 0.f; };
   struct _GridItem  { glint_element* el; int col, row, cols, rows; };
 
+  static bool _isFlexDisplay(const std::string& d) { return d == "flex" || d == "inline-flex"; }
   static bool _isGridDisplay(const std::string& d) { return d == "grid" || d == "inline-grid"; }
 
   static std::vector<std::string> _gridSplit(const std::string& s, char sep)
@@ -277,7 +278,7 @@
       return c.innerText.empty() ? full : std::max(0.f, full - (c.preferredW() - c.minContentW()));
     const float inset = static_cast<float>(s.paddingLeft) + static_cast<float>(s.paddingRight)
                       + s.resolvedBorderWidth(1) + s.resolvedBorderWidth(3);
-    const bool row = s.display == "flex" && s.flexDirection != "column" && s.flexDirection != "column-reverse";
+    const bool row = _isFlexDisplay(s.display) && s.flexDirection != "column" && s.flexDirection != "column-reverse";
     if (_isGridDisplay(s.display)) return full;
     float w = 0.f;
     int n = 0;

@@ -360,6 +360,7 @@ public:
     if (prop == "row-gap")          { style.gap            = val.c_str(); return; }
     if (prop == "column-gap")       { style.columnGap      = val.c_str(); return; }
     if (prop == "align-self")       { style.alignSelf      = val; return; }
+    if (prop == "align-content")    { style.alignContent   = val; return; }
     if (prop == "justify-items")    { style.justifyItems   = val; return; }
     if (prop == "place-items")
     {

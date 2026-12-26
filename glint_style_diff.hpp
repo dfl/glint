@@ -80,6 +80,7 @@ enum glint_restyle_flags : uint8_t
 inline bool glint_css_prop_is_paint_only(const std::string& prop)
 {
   static const std::unordered_set<std::string> kPaintOnly = {
+    "outline", "outline-offset", "accent-color", "text-shadow",
     "color",
     "opacity",
     "background", "background-color", "background-image", "background-img", "background-position",

@@ -21,7 +21,7 @@
  *     inline formatting, tables...) is appended to the document's UA sheet.
  *
  * Known gaps: inline elements that contain elements (e.g. <a>x <b>y</b></a>)
- * lay out as one unbreakable box; inline <svg>/<math> is skipped; table row
+ * lay out as one unbreakable box; inline <math> is skipped; table row
  * groups (thead/tbody/tfoot) are flattened into the table; <img> has no
  * intrinsic size yet, so give it width and height (attributes or CSS).
  * See README.md (next to this file) for the full guide.
@@ -61,6 +61,13 @@ glint_html_result glint_html_set_inner_html(glint_element* parent, std::string_v
 /** Append the parsed fragment after parent's existing children. */
 glint_html_result glint_html_append(glint_element* parent, std::string_view html,
                                     const glint_html_options& opts = {});
+
+/**
+ * Make `doc` behave as a browser's window. Call it before loading a web page:
+ * CSS flex defaults, a <body> that is a block (glint's windows start as a flex
+ * column, which would squeeze the page into the window) and that scrolls.
+ */
+void glint_html_use_as_page(glint_document& doc);
 
 /** Parse a whole document. Head stylesheets go to `doc`; <body> attributes and
  *  children go to `target` (doc.mCanvas when null), appended after its

@@ -26,6 +26,7 @@
   
   static bool _hasInFlowChildren(const glint_element& c)
   {
+    if (c.sizesItself()) return false;
     for (const auto& child : c.mChildren)
     {
       if (child->computedStyle.display == "none") continue;
@@ -279,7 +280,7 @@
     if (!p) return horizontal ? cb.L : cb.T;
 
     // Only applies when the direct parent is a flex container.
-    if (p->computedStyle.display != "flex") return horizontal ? cb.L : cb.T;
+    if (!_isFlexDisplay(p->computedStyle.display)) return horizontal ? cb.L : cb.T;
 
     const bool isRow = (p->computedStyle.flexDirection != "column" &&
                         p->computedStyle.flexDirection != "column-reverse");
@@ -685,7 +686,7 @@
     const float insetB = padB + brdB;
     const float insetL = padL + brdL;
     const float insetR = padR + brdR;
-    const bool  isRow = (c.computedStyle.display == "flex" &&
+    const bool  isRow = (_isFlexDisplay(c.computedStyle.display) &&
                          c.computedStyle.flexDirection != "column" &&
                          c.computedStyle.flexDirection != "column-reverse");
     const float gap  = c.computedStyle.gapBetween(isRow);
@@ -1055,7 +1056,7 @@
     const float brdR = c.computedStyle.resolvedBorderWidth(1);
     const float insetL = padL + brdL;
     const float insetR = padR + brdR;
-    const bool  isRow = (c.computedStyle.display == "flex" &&
+    const bool  isRow = (_isFlexDisplay(c.computedStyle.display) &&
                          c.computedStyle.flexDirection != "column" &&
                          c.computedStyle.flexDirection != "column-reverse");
     const float gap  = c.computedStyle.gapBetween(isRow);
@@ -1558,7 +1559,6 @@
     const bool  isReverse = (flexDir == "row-reverse" || flexDir == "column-reverse");
     const float mainAvail = isRow ? cW : cH;
     const float gap       = c.computedStyle.gapBetween(isRow);
-    const bool  doStretch = _flexStretches(c.computedStyle);
     std::vector<_FlexItem> all;
 
     _forLayoutChildren(c, [&](glint_element* child)
@@ -1578,13 +1578,13 @@
         ci.c1 = child->computedStyle.marginTop.resolve(cW);   ci.c2 = child->computedStyle.marginBottom.resolve(cW);
         ci.main  = w;
         ci.cross = h;
-        ci.stretch = doStretch && !childHasExplicitH(*child);
+        ci.stretch = _flexStretches(c.computedStyle, child->computedStyle) && !childHasExplicitH(*child);
       } else {
         ci.m1 = child->computedStyle.marginTop.resolve(cW);   ci.m2 = child->computedStyle.marginBottom.resolve(cW);
         ci.c1 = child->computedStyle.marginLeft.resolve(cW);  ci.c2 = child->computedStyle.marginRight.resolve(cW);
         ci.main  = h;
         ci.cross = w;
-        ci.stretch = doStretch && !childHasExplicitW(*child);
+        ci.stretch = _flexStretches(c.computedStyle, child->computedStyle) && !childHasExplicitW(*child);
       }
       ci.m1Auto = isRow ? child->computedStyle.marginLeft.isAuto()  : child->computedStyle.marginTop.isAuto();
       ci.m2Auto = isRow ? child->computedStyle.marginRight.isAuto() : child->computedStyle.marginBottom.isAuto();
@@ -1721,8 +1721,13 @@
     return lines;
   }
 
-  static bool _flexStretches(const glint_style& s)
+  static const std::string& _flexAlign(const glint_style& s, const glint_style& item)
   {
+    return item.alignSelf.empty() || item.alignSelf == "auto" ? s.alignItems : item.alignSelf;
+  }
+  static bool _flexStretches(const glint_style& s, const glint_style& item)
+  {
+    if (!item.alignSelf.empty() && item.alignSelf != "auto") return item.alignSelf == "stretch" || item.alignSelf == "normal";
     return s.alignItems == "stretch" || (glint_style::sCssFlexDefaults && (s.alignItems == "flex-start" || s.alignItems == "normal"));
   }
 
@@ -1740,15 +1745,22 @@
     auto lines = _flexLines(*this, cW, cH, true);
     const bool  wraps   = isRow && computedStyle.flexWrap == "wrap";
     const float lineGap = computedStyle.gapBetween(!isRow);
-    // Lines share what is left of the height (align-content: normal).
-    float spare = 0.f;
+    // Lines share what is left of the height, or are placed in it (align-content).
+    float spare = 0.f, lead = 0.f, between = 0.f;
     if (wraps && !lines.empty())
     {
       spare = cH - lineGap * static_cast<float>(lines.size() - 1);
       for (const auto& l : lines) spare -= l.cross;
-      spare = std::max(0.f, spare) / static_cast<float>(lines.size());
+      const auto& ac = computedStyle.alignContent;
+      const float n = static_cast<float>(lines.size());
+      const bool packed = ac == "center" || ac == "start" || ac == "flex-start" || ac == "end" || ac == "flex-end";
+      if (packed) lead = ac == "center" ? spare * 0.5f : ac.find("end") != std::string::npos ? spare : 0.f;
+      else if (spare > 0.f && ac == "space-between") between = n > 1.f ? spare / (n - 1.f) : 0.f;
+      else if (spare > 0.f && ac == "space-around")  { between = spare / n; lead = between * 0.5f; }
+      else if (spare > 0.f && ac == "space-evenly")  { between = lead = spare / (n + 1.f); }
+      spare = packed || ac.compare(0, 6, "space-") == 0 ? 0.f : std::max(0.f, spare) / n;
     }
-    float originCrs = isRow ? content.T : content.L;
+    float originCrs = (isRow ? content.T : content.L) + lead;
     for (auto& line : lines)
     {
     auto& infos = line.items;
@@ -1787,9 +1799,9 @@
     }
 
     // Position and recurse
-    const auto& ai = computedStyle.alignItems;
     for (auto& ci : infos)
     {
+      const std::string& ai = _flexAlign(computedStyle, ci.node->computedStyle);
       if (ci.stretch) ci.cross = std::max(0.f, crsAvail - ci.c1 - ci.c2);
       cursor += ci.m1 + (ci.m1Auto ? autoMarginSize : 0.f);
       float crossPos = originCrs + ci.c1;
@@ -1818,7 +1830,7 @@
       cursor += mainSz + ci.m2 + (ci.m2Auto ? autoMarginSize : 0.f) + itemSpacing;
       _layoutChild(ci.node, g);
     }
-    originCrs += crsAvail + lineGap;
+    originCrs += crsAvail + lineGap + between;
     }
 
     // Absolute children — positioned against their CSS containing block
@@ -3101,7 +3113,7 @@
     if (computedStyle.overflowY == "auto" || computedStyle.overflowX == "auto")
     {
       auto layoutForRect = [&](const glint_rect& r) {
-        if (computedStyle.display == "flex")
+        if (_isFlexDisplay(computedStyle.display))
           layoutFlex(g, r, r.W(), r.H());
         else if (_isGridDisplay(computedStyle.display))
           layoutGrid(g, r, r.W(), r.H());
@@ -3159,7 +3171,7 @@
     if (!sameAsProbe)
     {
       _bumpLayoutPass();
-      if (computedStyle.display == "flex")
+      if (_isFlexDisplay(computedStyle.display))
         layoutFlex(g, contentR, contentR.W(), contentR.H());
       else if (_isGridDisplay(computedStyle.display))
         layoutGrid(g, contentR, contentR.W(), contentR.H());

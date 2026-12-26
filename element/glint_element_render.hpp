@@ -329,6 +329,9 @@ public:
     SkFont f(tf, size);
     f.setSubpixel(true);
     f.setEdging(SkFont::Edging::kSubpixelAntiAlias);
+    // A family without an italic is slanted, as in browsers.
+    if (tf && style && (!std::strcmp(style, "italic") || !std::strcmp(style, "oblique")) && !tf->isItalic())
+      f.setSkewX(-0.25f);
     return f;
   }
 
@@ -1145,8 +1148,47 @@ public:
   {
     const glint_rect box = _decoratedBox();
     _drawShadowSkia(canvas, computedStyle, box);
-    _drawBackgroundSkia(canvas, computedStyle, box);
+    if (!mKeptBackground || !_drawKeptBackground(canvas, box))
+      _drawBackgroundSkia(canvas, computedStyle, box);
     _drawShadowSkia(canvas, computedStyle, box, true);
+  }
+
+  /** The background as a picture of pixels, made again when it changes. A page's
+   *  gradients lie under everything: on the CPU each repaint, however small,
+   *  would work them out anew. False when it can't be kept as one. */
+  bool _drawKeptBackground(SkCanvas* canvas, const glint_rect& box) const
+  {
+    const auto& s = computedStyle;
+    if (s.backgroundLayers.find("gradient(") == std::string::npos || s.backgroundLayers.find("url(") != std::string::npos
+        || s.backgroundBlendMode != glint_style{}.backgroundBlendMode)
+      return false;
+    const SkMatrix m = canvas->getTotalMatrix();
+    const SkRect to = m.mapRect(skRect(box));
+    const SkIRect pixels = to.round();
+    if (!m.isScaleTranslate() || pixels.isEmpty() || !SkRect::Make(pixels).contains(to.makeInset(0.01f, 0.01f))
+        || !to.makeOutset(0.01f, 0.01f).contains(SkRect::Make(pixels)) || pixels.width() > 8192 || pixels.height() > 8192)
+      return false;
+    const auto radii = s.resolveCornerRadii(box.W(), box.H());
+    for (float r : radii) if (r > 0.f) return false;
+    const glint_color c = ApplyOpacity(s.backgroundColor, s.opacity);
+    auto& kept = *mKeptBackground;
+    std::string key = s.backgroundLayers;
+    for (const std::string* part : { &s.backgroundSize, &s.backgroundPosition, &s.backgroundRepeat }) key += '|' + *part;
+    for (float v : { float(c.A), float(c.R), float(c.G), float(c.B), float(s.opacity), m.getScaleX(), m.getScaleY(), box.W(), box.H() })
+      key += '|' + std::to_string(v);
+    if (!kept.image || kept.key != key)
+    {
+      auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(pixels.width(), pixels.height()));
+      if (!surface) return false;
+      auto* k = surface->getCanvas();
+      k->translate(float(-pixels.left()), float(-pixels.top()));
+      k->concat(m);
+      _drawBackgroundSkia(k, s, box);
+      kept.image = surface->makeImageSnapshot();
+      kept.key = key;
+    }
+    canvas->drawImageRect(kept.image, skRect(box), SkSamplingOptions());
+    return true;
   }
 
   glint_rect _stackingVisualBounds()

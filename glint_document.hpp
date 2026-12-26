@@ -1020,6 +1020,8 @@ public:
 
   /** Read-only access to the currently focused node (nullptr if none). */
   glint_element* getFocusedNode() const { return mFocusedNode; }
+  /** DOM elementFromPoint, as of the last layout. */
+  glint_element* elementFromPoint(float x, float y) const { return hitTest(x, y); }
 
   /** True when the current focus arrived via Tab/Shift+Tab keyboard navigation
    *  (:focus-visible semantics).  False when focus came from a mouse click. */
@@ -1567,6 +1569,22 @@ public:
     _finishFrameStats();
   }
 
+  /** Set the class attribute the way a page's script does: a class whose rules
+   *  only repaint (colours, shadows, outlines) costs no reflow. Assigning
+   *  `el.className` always lays out, for C++ code that changes styles beside it. */
+  void setClass(glint_element& el, const std::string& value)
+  {
+    if (value == el.className._raw()) return;
+    const std::string before = el.mCascadedClassName_;
+    el.className._raw() = value;
+    std::vector<glint_element*> restyled;
+    uint8_t flags = _applyCssToElement(&el);
+    if (flags != glint_restyle_none) restyled.push_back(&el);
+    flags |= _restyleClassDependents(&el, before, &restyled);
+    if (flags != glint_restyle_none) _invalidateAfterRestyle(flags, restyled);
+    else if (!mPendingHasChecks.empty()) setPaintOnlyDirty();   // checked in the next frame
+  }
+
   /** Re-run the CSS cascade for every element and relayout (e.g. after
    *  external changes the cascade can't observe). Also a reference point for
    *  verifying incremental restyles. */
@@ -1948,6 +1966,7 @@ public:
   // until the next frame, so an input event arriving first would be routed by
   // the old boxes, to the wrong element. Like a browser, bring style and
   // layout up to date before hit-testing; nothing to do when nothing changed.
+  void layoutIfNeeded() { _layoutBeforeHitTest(); }
   void _layoutBeforeHitTest()
   {
     if (mInTickAndLayout || mNoLayoutBeforeHitTest) return;
@@ -3661,10 +3680,12 @@ private:
   }
 
   /** className / classList changed on `el` (previous class list: `before`). */
-  void _restyleClassDependents(glint_element* el, const std::string& before)
+  uint8_t _restyleClassDependents(glint_element* el, const std::string& before,
+                                  std::vector<glint_element*>* restyled = nullptr)
   {
+    uint8_t flags = glint_restyle_none;
     _ensureCascadeIndex();
-    if (mCascadeIndex.classDeps.empty() && mCascadeIndex.hasClasses.empty()) return;
+    if (mCascadeIndex.classDeps.empty() && mCascadeIndex.hasClasses.empty()) return flags;
     auto tokens = [](const std::string& s) {
       std::vector<std::string> out;
       std::istringstream ss(s);
@@ -3679,10 +3700,11 @@ private:
     for (const auto& cls : changed)
     {
       const auto it = mCascadeIndex.classDeps.find(cls);
-      if (it != mCascadeIndex.classDeps.end()) _restyleDependents(el, &it->second);
+      if (it != mCascadeIndex.classDeps.end()) flags |= _restyleDependents(el, &it->second, restyled);
     }
     for (const auto& cls : changed)
       if (mCascadeIndex.hasClasses.count(cls)) { _queueHasCheck(el, false); break; }
+    return flags;
   }
 
   /**

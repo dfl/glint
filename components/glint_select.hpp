@@ -56,6 +56,8 @@ class glint_select : public glint_element
 public:
   // ── Public fields — set in the builder callback ───────────────────────────
   std::vector<std::string>                    options;
+  std::vector<std::string>                    optionValues;         // <option value>, one per option; empty: the options themselves
+  std::vector<std::string>                    optionGroups;         // <optgroup label>, one per option, or empty
   int                                         selectedIndex = -1;   // -1 = nothing selected
   std::string                                 name;
   std::string                                 placeholder   = "Select…";
@@ -106,7 +108,7 @@ public:
     if (selectedIndex < 0 || selectedIndex >= static_cast<int>(options.size())) return;
     glint_form_value selectedValue;
     selectedValue.name = name;
-    selectedValue.value = options[selectedIndex];
+    selectedValue.value = this->selectedValue();
     selectedValue.control = const_cast<glint_select*>(this);
     values.push_back(std::move(selectedValue));
   }
@@ -119,6 +121,13 @@ public:
     if (selectedIndex >= 0 && selectedIndex < static_cast<int>(options.size()))
       return options[selectedIndex];
     return placeholder;
+  }
+
+  /** DOM value of the selected option, "" when nothing is selected. */
+  std::string selectedValue() const
+  {
+    if (selectedIndex < 0 || selectedIndex >= static_cast<int>(options.size())) return {};
+    return selectedIndex < static_cast<int>(optionValues.size()) ? optionValues[selectedIndex] : options[selectedIndex];
   }
 
   /** Programmatically pick an option by index and fire onChange. */
@@ -413,9 +422,19 @@ protected:
     using P = std::pair<int, std::string>;
     std::vector<P> items;
     items.reserve(options.size());
+    std::vector<int> disabled;
+    std::string group;
     for (int i = 0; i < static_cast<int>(options.size()); ++i)
+    {
+      const std::string g = i < static_cast<int>(optionGroups.size()) ? optionGroups[i] : std::string();
+      if (g != group)
+      {
+        group = g;
+        disabled.push_back(static_cast<int>(options.size()) + 1 + i);   // a heading
+        if (!g.empty()) items.push_back({disabled.back(), g});
+      }
       items.push_back({i + 1, options[i]});
-    const std::vector<int> disabled;
+    }
     const int selectedId = (selectedIndex >= 0 && selectedIndex < static_cast<int>(options.size()))
       ? selectedIndex + 1
       : 0;

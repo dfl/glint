@@ -119,6 +119,12 @@ struct GlintCssDomAdapter : GlintCssDomElement
     // As browsers do: after the keyboard, or in a text field; not after a click
     if (pseudo == "focus-visible") return el->mIsFocused && (el->_isFocusViaKeyboard() || el->consumesCtrlA());
     if (pseudo == "focus-within") return el->mIsFocusWithin;
+    if (pseudo == "disabled" || pseudo == "enabled")
+    {
+      bool off = el->isFormControlDisabled();
+      for (const auto& a : el->attributes()) off = off || a.first == "disabled";
+      return off == (pseudo == "disabled");
+    }
     return false;
   }
 

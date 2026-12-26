@@ -81,6 +81,7 @@ textarea {
   font-family: monospace; width: 182px; padding: 2px;
   border: 1px solid #858585; border-radius: 2px; background-color: #3b3b3b;
 }
+canvas, svg { display: inline-block; }
 progress { display: inline-block; width: 10em; height: 1em; }
 meter    { display: inline-block; width: 5em;  height: 1em; }
 
