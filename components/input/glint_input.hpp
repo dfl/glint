@@ -1334,7 +1334,6 @@ public:
   /** Sets the current value from a float (convenience for type "range"). */
   void setFloatValue(float v)
   {
-    mInitialFloatValue = v;
     if (mSlider) { mSlider->SetValue(v); return; }
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%g", v);
@@ -1957,7 +1956,6 @@ private:
   glint_checkbox*    mCheckbox   = nullptr;
   glint_radio*       mRadio      = nullptr;
   glint_input_colorpicker_bridge* mColorPickerBridge = nullptr;
-  float              mInitialFloatValue = 0.f;
   std::string        mPendingValue;
   std::vector<glint_form_value::file_entry> mSelectedFiles;
   std::vector<glint_form_value::file_entry> mDefaultFiles;
@@ -1975,6 +1973,14 @@ private:
   float              mDefaultFloatValue = 0.f;
   std::string        mDefaultValue;
   std::shared_ptr<bool> mAlive = std::make_shared<bool>(true);
+
+  // Without min or max, a slider goes from 0 to 100, as in HTML.
+  void _syncSliderRange()
+  {
+    mSlider->min  = min == std::numeric_limits<float>::lowest() ? 0.f : min;
+    mSlider->max  = max == std::numeric_limits<float>::max() ? 100.f : max;
+    mSlider->step = step;
+  }
 
   void _buildDelegate()
   {
@@ -2145,7 +2151,10 @@ private:
       addChild(sl);
       applyAttachedUserAgentStyle(sl);
       mSlider = sl;
-      mSlider->SetValue(mInitialFloatValue);
+      _syncSliderRange();   // first: SetValue() clamps to it
+      float initial = (mSlider->min + mSlider->max) * 0.5f;
+      if (!mPendingValue.empty()) { try { initial = std::stof(mPendingValue); } catch (...) {} }
+      mSlider->SetValue(initial);
     }
     else if (delegateKind == "date")
     {
@@ -2388,9 +2397,7 @@ private:
     }
     if (mSlider)
     {
-      mSlider->min  = min;
-      mSlider->max  = max;
-      mSlider->step = step;
+      _syncSliderRange();
     }
     if (mCheckbox)
     {

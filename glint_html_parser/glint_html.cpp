@@ -439,9 +439,11 @@ struct Translator
       if (getAttr(el, "height", h) && !h.empty()) GlintCssApply::applyOne("height", dim(h), node->style);
     }
     if (hasInlineStyle)
+    {
       // url()s in a style attribute are relative to the page.
       GlintCssApply::apply(GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(inlineStyle, baseUrl)),
                            node->style);
+    }
   }
 
   bool boolAttr(lxb_dom_element_t* el, const char* name)
@@ -489,6 +491,7 @@ struct Translator
       in->min          = toFloat(attrOr(el, "min"),  in->min);
       in->max          = toFloat(attrOr(el, "max"),  in->max);
       in->step         = toFloat(attrOr(el, "step"), in->step);
+      if (type == "range" && attrOr(el, "step").empty()) in->step = 1.f;
 
       std::string value;
       const bool hasValue = getAttr(el, "value", value);
