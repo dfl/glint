@@ -4,6 +4,8 @@ A distortion with a filter, as VST3, CLAP, AU and app. [iPlug2](https://iplug2.g
 is the plugin; the window is a web page in TypeScript, HTML and CSS that glint draws, so
 no browser engine runs in the host.
 
+<img src="screenshot.png" width="640" alt="The plugin's window: a scope, three modes and five knobs">
+
 | | Window drawn by | Formats |
 |---|---|---|
 | macOS | glint | VST3, CLAP, AU, app |
