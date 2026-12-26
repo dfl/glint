@@ -75,6 +75,10 @@ if(APPLE AND TARGET glint::html)
   if(TARGET glint::js)
     target_link_libraries(glint_shot PRIVATE glint::js)
     target_compile_definitions(glint_shot PRIVATE GLINT_SHOT_JS)
+    # glint_view_test - the macOS view: keys, focus, appearance, tooltips.
+    add_executable(glint_view_test glint_view_test.mm)
+    target_link_libraries(glint_view_test PRIVATE glint::js glint::host_mac)
+    set_source_files_properties(glint_view_test.mm PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
   endif()
 endif()
 

@@ -907,6 +907,7 @@ glint_js_runtime::glint_js_runtime(glint_document& doc, glint_element* body)
   : mImpl(std::make_unique<impl>(*this, doc))
 {
   auto& m = *mImpl;
+  doc.onMediaChange = [this] { mediaChanged(); };
   m.rt = JS_NewRuntime();
   m.ctx = JS_NewContext(m.rt);
   JS_SetContextOpaque(m.ctx, &m);
@@ -960,6 +961,7 @@ glint_js_runtime::~glint_js_runtime()
 {
   auto& m = *mImpl;
   m.life.reset();
+  m.doc.onMediaChange = nullptr;
   for (JSValue v : { m.onNative, m.pumpFn, m.delayFn, m.dropFn, m.mediaFn, m.host }) JS_FreeValue(m.ctx, v);
   for (auto& s : m.shares) JS_FreeValue(m.ctx, s.second.buffer);
   for (auto* cache : { &m.getters, &m.setters })

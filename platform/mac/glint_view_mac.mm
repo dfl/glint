@@ -153,6 +153,31 @@ int glint_virtual_key_from_event(NSEvent* event)
   return 0;
 }
 
+// DOM KeyboardEvent.code by NSEvent.keyCode
+const char* glint_code_from_event(NSEvent* event)
+{
+  static const char* const kCodes[128] = {
+    "KeyA", "KeyS", "KeyD", "KeyF", "KeyH", "KeyG", "KeyZ", "KeyX",
+    "KeyC", "KeyV", "IntlBackslash", "KeyB", "KeyQ", "KeyW", "KeyE", "KeyR",
+    "KeyY", "KeyT", "Digit1", "Digit2", "Digit3", "Digit4", "Digit6", "Digit5",
+    "Equal", "Digit9", "Digit7", "Minus", "Digit8", "Digit0", "BracketRight", "KeyO",
+    "KeyU", "BracketLeft", "KeyI", "KeyP", "Enter", "KeyL", "KeyJ", "Quote",
+    "KeyK", "Semicolon", "Backslash", "Comma", "Slash", "KeyN", "KeyM", "Period",
+    "Tab", "Space", "Backquote", "Backspace", "", "Escape", "", "",
+    "", "", "", "", "", "", "", "",
+    "", "NumpadDecimal", "", "NumpadMultiply", "", "NumpadAdd", "", "NumLock",
+    "", "", "", "NumpadDivide", "NumpadEnter", "", "NumpadSubtract", "",
+    "", "NumpadEqual", "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5",
+    "Numpad6", "Numpad7", "", "Numpad8", "Numpad9", "", "", "",
+    "F5", "F6", "F7", "F3", "F8", "F9", "", "F11",
+    "", "", "", "", "", "F10", "", "F12",
+    "", "", "", "Home", "PageUp", "Delete", "F4", "End",
+    "F2", "PageDown", "F1", "ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "",
+  };
+  const unsigned short k = [event keyCode];
+  return k < 128 ? kCodes[k] : "";
+}
+
 glint_key_press glint_key_press_from_event(NSEvent* event, bool includeText)
 {
   glint_key_press kp = {};
@@ -162,6 +187,8 @@ glint_key_press glint_key_press_from_event(NSEvent* event, bool includeText)
   kp.shift = (flags & NSEventModifierFlagShift) != 0;
   kp.ctrl  = (flags & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) != 0;
   kp.alt   = (flags & NSEventModifierFlagOption) != 0;
+  kp.meta  = (flags & NSEventModifierFlagCommand) != 0;
+  kp.code  = glint_code_from_event(event);
 
   kp.repeat = [event type] == NSEventTypeKeyDown && [event isARepeat];
 
@@ -213,9 +240,11 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
   glint_view_mac* cppView;
   NSTrackingArea* trackingArea;
   GlintAxHost* axHost;
+  NSString* tip;     // the title under the pointer
 }
 - (instancetype) initWithView:(glint_view_mac*) view frame:(NSRect) frame;
 - (void) handleAnimationTimer:(NSTimer*) timer;
+- (void) tellAll;
 @end
 
 @implementation GlintMacView
@@ -238,6 +267,7 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
   }
   [axHost close];
   [axHost release];
+  [tip release];
   [super dealloc];
 }
 
@@ -246,6 +276,48 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
 - (NSArray*) accessibilityChildren               { return [axHost children]; }
 - (id) accessibilityFocusedUIElement             { id e = [axHost focused]; return e ? e : [super accessibilityFocusedUIElement]; }
 - (id) accessibilityHitTest:(NSPoint) point      { id e = [axHost hitTest:point]; return e ? e : [super accessibilityHitTest:point]; }
+// ── Focus, appearance ───────────────────────────────────────────────────────
+// A page has the focus while its view is first responder of the key window.
+- (void) tellFocus:(BOOL) first
+{
+  if (cppView) cppView->_setWindowFocus(first && [[self window] isKeyWindow]);
+}
+- (BOOL) becomeFirstResponder { [self tellFocus:YES]; return [super becomeFirstResponder]; }
+- (BOOL) resignFirstResponder { [self tellFocus:NO];  return [super resignFirstResponder]; }
+- (void) windowKeyChanged:(NSNotification*) n { (void) n; [self tellFocus:[[self window] firstResponder] == self]; }
+- (void) viewWillMoveToWindow:(NSWindow*) window
+{
+  NSNotificationCenter* center = [NSNotificationCenter defaultCenter];
+  for (NSNotificationName name in @[NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification])
+  {
+    if ([self window]) [center removeObserver:self name:name object:[self window]];
+    if (window) [center addObserver:self selector:@selector(windowKeyChanged:) name:name object:window];
+  }
+  [super viewWillMoveToWindow:window];
+}
+- (void) viewDidChangeEffectiveAppearance
+{
+  [super viewDidChangeEffectiveAppearance];
+  NSAppearanceName name = [[self effectiveAppearance] bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+  if (cppView) cppView->_setDark([name isEqualToString:NSAppearanceNameDarkAqua]);
+}
+
+// ── title="..." ─────────────────────────────────────────────────────────────
+- (void) updateToolTip:(NSPoint) pt
+{
+  const std::string title = cppView ? cppView->_titleAt(static_cast<float>(pt.x), static_cast<float>(pt.y)) : "";
+  NSString* now = title.empty() ? nil : [NSString stringWithUTF8String:title.c_str()];
+  if (now == tip || [now isEqualToString:tip]) return;
+  [tip release];
+  tip = [now copy];
+  [self removeAllToolTips];
+  if (tip) [self addToolTipRect:[self bounds] owner:self userData:nil];
+}
+- (NSString*) view:(NSView*) view stringForToolTip:(NSToolTipTag) tag point:(NSPoint) point userData:(void*) data
+{
+  (void) view; (void) tag; (void) point; (void) data;
+  return tip;
+}
 
 - (BOOL) isFlipped                      { return YES; }
 - (BOOL) acceptsFirstResponder          { return YES; }
@@ -265,6 +337,13 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
   [[self window] setAcceptsMouseMovedEvents:YES];
   if (cppView)
     cppView->_viewDidMoveToWindow((__bridge void*)[self window]);
+  if ([self window])
+    [self tellAll];
+}
+- (void) tellAll
+{
+  [self viewDidChangeEffectiveAppearance];
+  [self tellFocus:[[self window] firstResponder] == self];
 }
 
 - (void) resetCursorRects
@@ -373,6 +452,7 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
     const NSPoint pt = [self convertPoint:[event locationInWindow] fromView:nil];
     cppView->_handleMouseMove(static_cast<float>(pt.x), static_cast<float>(pt.y),
                               glint_buttons_from_event(event));
+    [self updateToolTip:pt];
   }
 }
 
@@ -495,6 +575,8 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
     return;   // a listener prevented it
   // Route through AppKit so dead-key composition is resolved.
   [self interpretKeyEvents:@[event]];
+  if (cppView && !cppView->_keyUsed() && !cppView->_takesText())
+    [super keyDown:event];   // the host's
 }
 
 // ── NSTextInputClient ───────────────────────────────────────────────────────
@@ -538,8 +620,8 @@ bool glint_should_schedule_redraw(glint_document* doc, bool redrawRequested)
 
 - (void) keyUp:(NSEvent*) event
 {
-  if (cppView)
-    cppView->_handleKeyUp(glint_key_press_from_event(event, false));
+  if (cppView && !cppView->_handleKeyUp(glint_key_press_from_event(event, false)) && !cppView->_takesText())
+    [super keyUp:event];
 }
 
 // ── Files dragged from outside ──────────────────────────────────────────────
@@ -687,6 +769,7 @@ bool glint_view_mac::open()
 
   initDocument();
   view->axHost = [[GlintAxHost alloc] initWithView:view document:mDocument.get()];
+  [view tellAll];
 
   // Drive repaints from the display's actual refresh rate via CVDisplayLink.
   // The callback fires on a dedicated CV thread and dispatches to the main
@@ -878,6 +961,7 @@ void glint_view_mac::resize(int width, int height)
   }
 
   requestRedraw();
+  if (mDocument && mDocument->onMediaChange) mDocument->onMediaChange();
 }
 
 void glint_view_mac::requestRedraw()
@@ -1004,7 +1088,8 @@ void glint_view_mac::_handleGesture(float x, float y, glint_gesture_kind kind,
 bool glint_view_mac::_handleKeyDown(const glint_key_press& kp)
 {
   if (!mDocument) return false;
-  mDocument->OnKeyDown(kp);
+  const bool used = mDocument->OnKeyDown(kp);
+  mKeyUsed = used || (kp.textOnly && mKeyUsed);
   requestRedraw();
   return !mDocument->mKeyPrevented;
 }
@@ -1017,10 +1102,31 @@ bool glint_view_mac::_handleFiles(glint_file_drag what, float x, float y, const 
   return taken;
 }
 
-void glint_view_mac::_handleKeyUp(const glint_key_press& kp)
+bool glint_view_mac::_handleKeyUp(const glint_key_press& kp)
 {
-  if (!mDocument) return;
-  mDocument->OnKeyUp(kp);
+  return mDocument && mDocument->OnKeyUp(kp);
+}
+
+void glint_view_mac::_setWindowFocus(bool on)
+{
+  if (mDocument) mDocument->setWindowFocus(on);
+  requestRedraw();
+}
+
+void glint_view_mac::_setDark(bool on)
+{
+  if (!mDocument || mDocument->prefersDarkColorScheme == on) return;
+  mDocument->prefersDarkColorScheme = on;
+  mDocument->setDirty();
+  if (mDocument->onMediaChange) mDocument->onMediaChange();
+}
+
+std::string glint_view_mac::_titleAt(float x, float y) const
+{
+  bool found = false;
+  for (auto* el = mDocument ? mDocument->elementFromPoint(x, y) : nullptr; el; el = el->mParent)
+    if (auto title = el->getAttribute("title", found); found) return title;
+  return {};
 }
 
 void glint_view_mac::_handleAnimationTimer()

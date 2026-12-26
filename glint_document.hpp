@@ -958,6 +958,8 @@ public:
   /** Answer for `@media (prefers-color-scheme: dark)`.  Takes effect on the
    *  next frame (stylesheets re-cascade if a rule's result changes). */
   bool prefersDarkColorScheme = false;
+  /** Called when that or the size of the view changed. */
+  std::function<void()> onMediaChange;
 
   /** Whether a media query list holds now. */
   bool matchesMedia(const std::string& query) const { return glint_css_media_matches(query, _currentMediaContext()); }

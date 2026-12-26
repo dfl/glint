@@ -117,9 +117,16 @@ for it.
   after a click.
 - A body with a width in px keeps it: wider than the window it scrolls sideways,
   narrower it stays left, or in the middle with `margin: 0 auto`.
+- `glint_js_runtime::runScripts(result)` runs the `<script>`s of a loaded page. The
+  host keeps `localStorage`: fill `storage` before, save in `onStorage`. `@page` after
+  SCALE does so in `glint_shot`; `@dark` draws by night, `js:CODE` prints a result.
+- The macOS view tells the page about focus (first responder of the key window),
+  dark mode and `title` tooltips, and passes keys the page did not use to the host's
+  view. `glint_view_test` checks this in an unseen window.
+- Boxes sit on whole pixels, so a column of fractional heights can end a few pixels
+  higher or lower than in a browser.
 - Not there yet: `unicodeRange` of a FontFace, the arrows of number fields,
-  selects as wide as their options, `:focus-visible` on a text field after a
-  click.
+  selects as wide as their options, `getBoundingClientRect` of most svg shapes.
 - Tab stops at elements with `tabindex="0"`, in the order of the tree. Plain buttons
   need it too; then Enter and Space click them.
 - Screen readers get the page's controls in an embedded view, on macOS and Windows: role,
