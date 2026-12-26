@@ -761,6 +761,8 @@ void glint_view_mac::_paintCpu()
     }
 
     mRedrawRequested = false;
+    if (!mDocument->mCanvas.mKeptBackground)
+      mDocument->mCanvas.mKeptBackground = std::make_unique<glint_element::glint_kept_background>();
     mDocument->devicePixelRatio = static_cast<float>(scale);
     if (!mCpuPainter.record(pw, ph, static_cast<float>(scale), mOptions.clearColor,
                             [this](SkCanvas& canvas) { mDocument->DrawToCanvas(canvas); }))

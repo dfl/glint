@@ -64,6 +64,11 @@ input[type="range"] {
   cursor: default;
 }
 
+input[type="range"] {
+  width: 129px;
+  height: 16px;
+}
+
 input[type="file"] {
   height: 36px;
 }

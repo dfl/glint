@@ -42,6 +42,27 @@ for it.
 - In REAPER, total memory swings by hundreds of MB on its own, as REAPER uses
   Metal. Compare readings without the driver's pool, with windows open and closed.
 
+- `glint_shot page.html out.png` draws a page to a file, to put beside a browser's
+  screenshot.
+
+## Styles
+
+- `var()`, `color-mix(in srgb, ...)`, `::before`, `::after` and `display: grid`
+  work. Limits: no `var()` in `@keyframes`, no named grid lines or areas, no
+  `grid-auto-flow: column`, only `srgb` in `color-mix()`.
+- `glint_document::setInlineStyle(el, "--x", v)`, then `doc.refreshInlineStyle(el)`,
+  restyles only the elements that read variables. Set it on the smallest element
+  that needs it, not on the body.
+- Without `sCssFlexDefaults` (see Porting a web page), `align-items: flex-start`
+  stretches in a grid, as glint can't tell it from an unset value. Write `start`.
+- With `doc.setClass(el, "...")`, a class whose rules only repaint (colours, shadows,
+  outlines, transforms) costs no layout, and one that sets a size lays out the page.
+  Assigning `el.className` always lays out.
+- The body's gradients are kept as pixels on the CPU backend (one window of memory).
+  Gradients on other large boxes are worked out again in every repaint above them.
+- `backdrop-filter: blur()` with a radius of 6px or more is worked out at a smaller
+  size. It is still the dearest thing to have under something that changes.
+
 ## Resizing a plugin's window
 
 - VST3 and CLAP hosts tell the plugin its new size: call `view->resize(w, h)`.
@@ -53,3 +74,28 @@ for it.
 - An AU host doesn't ask for limits either. Clamp the handle, and let the page look
   right in a window wider than it.
 - Test with a host view that never resizes yours, besides one that does.
+
+## Porting a web page
+
+- Set `glint_style::sCssFlexDefaults = true` before loading the page. Flex items
+  then stretch and shrink by default, as in CSS.
+- Compare with a browser: `bench/glint_shot PAGE.html OUT.png [W H SCALE]`.
+- `display: contents` works inside flex and grid containers. In a block it is a
+  plain box.
+- `flex-wrap` works for rows, not for columns.
+- A fieldset's `<legend>` sits on its top border, as in browsers. Give the legend
+  `float: left` to keep it inside the frame. Browsers can still draw that one on
+  the border when the fieldset is a flex container.
+- `accent-color` colors checkboxes, radios and the filled part of sliders. The
+  boxes themselves keep Glint's look.
+- `float` does nothing else.
+- Call `glint_html_use_as_page(doc)` before loading a page. Without it the body is
+  the flex column that glint's windows start with, and sections shrink into the
+  window and overlap instead of scrolling.
+- `:focus-visible` matches after Tab or the arrow, Home, End and Page keys, not
+  after a click.
+- A body with a width in px keeps it: wider than the window it scrolls sideways,
+  narrower it stays left, or in the middle with `margin: 0 auto`.
+- Not there yet: the arrows of number fields,
+  selects as wide as their options, `:focus-visible` on a text field after a
+  click, Tab stopping at plain buttons.

@@ -55,6 +55,7 @@ public:
 
     const char* trackColor = "#444444";
     const char* thumbColor = "#ffffff";
+    std::string accent;         // CSS color of the track up to the thumb, if any
 
     std::function<void(float)> onChange;
 
@@ -136,9 +137,14 @@ private:
     {
         v = std::clamp(v, min, max);
         if (step > 0.f)
-            v = min + std::round((v - min) / step) * step;
-        return std::clamp(v, min, max);
+        {
+            // Steps like 0.1 aren't exact: keep the digits a user would type.
+            const double base = _digits(min), by = _digits(step);
+            v = static_cast<float>(_digits(base + std::round((v - base) / by) * by));
+        }
+        return std::clamp(v, min, max) + 0.f;   // no -0
     }
+    static double _digits(double v) { return std::round(v * 1e6) / 1e6; }
 
     // Convert a window-space x coordinate to a value in [min, max].
     float _xToValue(float x) const
@@ -176,6 +182,13 @@ private:
             mTrack->style.height          = trackHeight;
             mTrack->style.borderRadius    = trackHeight * 0.5f;
             mTrack->style.backgroundColor = trackColor;
+            if (accent.empty()) mTrack->style.backgroundLayers.clear();
+            else
+            {
+                char at[32];
+                std::snprintf(at, sizeof at, "%.2fpx", w > thumbSize ? t * (w - thumbSize) + thumbSize * 0.5f : 0.f);
+                mTrack->style.backgroundLayers = "linear-gradient(90deg, " + accent + " " + at + ", transparent " + at + ")";
+            }
         }
 
         if (mThumb)

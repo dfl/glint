@@ -126,6 +126,8 @@ public:
    * The field does NOT automatically blur — call blur() in the handler if desired.
    */
   std::function<void(const std::string&)> onSubmit;
+  /** After an arrow key changed a number: a whole edit, unlike a typed character. */
+  std::function<void()> onStep;
 
   /**
    * Optional key interceptor — called first in OnKeyDown, before built-in handling.
@@ -340,8 +342,13 @@ public:
     // Up/Down → increment/decrement for number type.
     if (!key.ctrl && type == "number")
     {
-      if (key.vk == glint_vk::UP)   { _adjustNumber( 1.f); return true; }
-      if (key.vk == glint_vk::DOWN) { _adjustNumber(-1.f); return true; }
+      if (key.vk == glint_vk::UP || key.vk == glint_vk::DOWN)
+      {
+        const auto life = lifeToken();
+        _adjustNumber(key.vk == glint_vk::UP ? 1.f : -1.f);
+        if (!life.expired() && onStep) onStep();
+        return true;
+      }
     }
 
     return glint_text_editor_base::OnKeyDown(key);
@@ -1144,6 +1151,8 @@ public:
 
   /** Called when the user presses Enter (text types only). */
   std::function<void(const std::string&)> onSubmit;
+  /** After an arrow key changed a number: a whole edit, unlike a typed character. */
+  std::function<void()> onStep;
 
   /** Called when the control is clicked (button, submit, reset). */
   std::function<void(const std::string&)> onClick;
@@ -1334,7 +1343,6 @@ public:
   /** Sets the current value from a float (convenience for type "range"). */
   void setFloatValue(float v)
   {
-    mInitialFloatValue = v;
     if (mSlider) { mSlider->SetValue(v); return; }
     char buf[64];
     std::snprintf(buf, sizeof(buf), "%g", v);
@@ -1683,7 +1691,16 @@ public:
     if (type == "checkbox" || type == "radio")
       return checkSize > 0.f ? checkSize : 16.f;
 
-    if (!_isButtonLikeType(type)) return glint_element::preferredH(availW);
+    if (!_isButtonLikeType(type))
+    {
+      if (type == "hidden" || type == "range") return glint_element::preferredH(availW);
+      // A text field is one line high, filled in or not.
+      const float px = computedStyle.fontSize.toFloat() > 0.f ? computedStyle.fontSize.toFloat() : 13.f;
+      if (const float used = computedStyle.usedLineHeight(px); used > 0.f) return used;
+      SkFontMetrics m;
+      skFont(px, computedStyle.fontFamily.c_str(), computedStyle.fontWeight, computedStyle.fontStyle.c_str()).getMetrics(&m);
+      return std::round(-m.fAscent) + std::round(m.fDescent) + std::max(0.f, m.fLeading);
+    }
   
     const std::string label = _resolvedButtonLabel();
     if (label.empty()) return 0.f;
@@ -1957,7 +1974,6 @@ private:
   glint_checkbox*    mCheckbox   = nullptr;
   glint_radio*       mRadio      = nullptr;
   glint_input_colorpicker_bridge* mColorPickerBridge = nullptr;
-  float              mInitialFloatValue = 0.f;
   std::string        mPendingValue;
   std::vector<glint_form_value::file_entry> mSelectedFiles;
   std::vector<glint_form_value::file_entry> mDefaultFiles;
@@ -1975,6 +1991,15 @@ private:
   float              mDefaultFloatValue = 0.f;
   std::string        mDefaultValue;
   std::shared_ptr<bool> mAlive = std::make_shared<bool>(true);
+
+  // Without min or max, a slider goes from 0 to 100, as in HTML.
+  void _syncSliderRange()
+  {
+    mSlider->min  = min == std::numeric_limits<float>::lowest() ? 0.f : min;
+    mSlider->max  = max == std::numeric_limits<float>::max() ? 100.f : max;
+    mSlider->step = step;
+    mSlider->accent = computedStyle.accentColor == "auto" ? std::string() : computedStyle.accentColor;
+  }
 
   void _buildDelegate()
   {
@@ -2145,7 +2170,10 @@ private:
       addChild(sl);
       applyAttachedUserAgentStyle(sl);
       mSlider = sl;
-      mSlider->SetValue(mInitialFloatValue);
+      _syncSliderRange();   // first: SetValue() clamps to it
+      float initial = (mSlider->min + mSlider->max) * 0.5f;
+      if (!mPendingValue.empty()) { try { initial = std::stof(mPendingValue); } catch (...) {} }
+      mSlider->SetValue(initial);
     }
     else if (delegateKind == "date")
     {
@@ -2250,6 +2278,7 @@ private:
                       { return onKeyDown ? onKeyDown(k) : false; };
       ti->onFocus   = [this]() { if (onFocus) onFocus(); };
       ti->onBlur    = [this]() { if (onBlur)  onBlur();  };
+      ti->onStep    = [this]() { if (onStep)  onStep();  };
       addChild(ti);
       applyAttachedUserAgentStyle(ti);
       mTextInput = ti;
@@ -2388,9 +2417,17 @@ private:
     }
     if (mSlider)
     {
-      mSlider->min  = min;
-      mSlider->max  = max;
-      mSlider->step = step;
+      _syncSliderRange();
+    }
+    if (const std::string& css = computedStyle.accentColor; mCheckbox || mRadio)
+    {
+      const bool own = !css.empty() && css != "auto";
+      const glint_color fill = own ? sk_color(css.c_str()).value : glint_color(255, 51, 153, 255);
+      // Dark on a light accent.
+      const bool light = fill.R * 299 + fill.G * 587 + fill.B * 114 > 150 * 1000;
+      const glint_color mark = own && light ? glint_color(255, 16, 20, 32) : glint_color(255, 255, 255, 255);
+      if (mCheckbox) { mCheckbox->checkedBg = fill; mCheckbox->checkmarkCol = mark; }
+      if (mRadio)    { mRadio->checkedCol = fill; mRadio->dotCol = mark; }
     }
     if (mCheckbox)
     {

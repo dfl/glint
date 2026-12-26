@@ -507,6 +507,9 @@ public:
    *  to every child in addChild().  Never owned — lifetime is that of glint_document. */
   std::mutex* mTreeMutex = nullptr;
 
+  /** Generated box: 1 ::before, 2 ::after, 0 a real element. */
+  uint8_t mPseudo = 0;
+
   // Owned children — may be added either in constructors or during attachment.
   std::vector<std::unique_ptr<glint_element>> mChildren;
 
@@ -611,6 +614,10 @@ public:
    *  While any such node exists, scrolling falls back to a full relayout
    *  instead of the paint-only path. */
   bool mRelayoutOnScroll = false;
+
+  /** Set on the body by views that draw on the CPU: see _drawKeptBackground(). */
+  struct glint_kept_background { std::string key; sk_sp<SkImage> image; };
+  std::unique_ptr<glint_kept_background> mKeptBackground;
 
   /** True for elements with no component behavior: Layout(), hover hooks and
    *  drawing are the stock implementations, so a paint-only restyle can skip
@@ -717,6 +724,7 @@ public:
   }
 
   /** Returns the inner rect after subtracting padding and border from all four sides. */
+  float mLegendExtra = 0.f;   // a fieldset with its legend on the border: see _layoutLegend()
   glint_rect getContent() const
   {
     const glint_rect& base = GetPaintRECT();
@@ -726,7 +734,7 @@ public:
     const float bL = computedStyle.resolvedBorderWidth(3);
     return glint_rect(
       base.L + static_cast<float>(computedStyle.paddingLeft)   + bL,
-      base.T + static_cast<float>(computedStyle.paddingTop)    + bT,
+      base.T + static_cast<float>(computedStyle.paddingTop)    + bT + mLegendExtra,
       base.R - static_cast<float>(computedStyle.paddingRight)  - bR,
       base.B - static_cast<float>(computedStyle.paddingBottom) - bB
     );
@@ -746,7 +754,7 @@ public:
     const float bL = computedStyle.resolvedBorderWidth(3);
     return glint_rect(
       base.L + bL,
-      base.T + bT,
+      base.T + bT + mLegendExtra,
       base.R - bR,
       base.B - bB
     );
@@ -1037,6 +1045,14 @@ public:
       }
   }
 
+  /** Value of a CSS variable (--x) in effect here, "" when not set. */
+  std::string cssVariable(const std::string& name) const
+  {
+    if (!mVars_) return {};
+    const auto it = mVars_->find(name);
+    return it == mVars_->end() ? std::string() : it->second;
+  }
+
   bool hasAttribute(const std::string& name) const
   {
     bool found = false;
@@ -1200,6 +1216,9 @@ public:
   {
     std::vector<_TxtLine> result;
     if (innerText.empty()) { result.push_back({"", 0, 0}); return result; }
+    const bool changed = glint_text_style::transforms(computedStyle);
+    const std::string other = changed ? glint_text_style::shown(innerText, computedStyle) : std::string();
+    const std::string& shown = changed ? other : innerText;
 
     const _WhiteSpaceMode ws = _whiteSpaceMode();
     const bool collapseWS = (ws == _WhiteSpaceMode::Normal || ws == _WhiteSpaceMode::NoWrap || ws == _WhiteSpaceMode::PreLine);
@@ -1221,9 +1240,9 @@ public:
       std::string cur;
       int curOff = 0;
       int i = 0;
-      while (i < static_cast<int>(innerText.size()))
+      while (i < static_cast<int>(shown.size()))
       {
-        const char c = innerText[static_cast<std::size_t>(i)];
+        const char c = shown[static_cast<std::size_t>(i)];
         if (_isWhiteSpaceChar(c))
         {
           if (!cur.empty())
@@ -1244,7 +1263,7 @@ public:
         ++i;
       }
       if (!cur.empty())
-        toks.push_back({cur, curOff, static_cast<int>(innerText.size()), false, true});
+        toks.push_back({cur, curOff, static_cast<int>(shown.size()), false, true});
     }
     else
     {
@@ -1259,9 +1278,9 @@ public:
       };
 
       int i = 0;
-      while (i < static_cast<int>(innerText.size()))
+      while (i < static_cast<int>(shown.size()))
       {
-        char c = innerText[static_cast<std::size_t>(i)];
+        char c = shown[static_cast<std::size_t>(i)];
         if (c == '\r') { ++i; continue; }
         if (c == '\t') c = ' ';
 
@@ -1301,7 +1320,7 @@ public:
         }
         ++i;
       }
-      flush(static_cast<int>(innerText.size()));
+      flush(static_cast<int>(shown.size()));
     }
 
     std::string line;
@@ -1317,9 +1336,9 @@ public:
       lineStarted = false;
     };
 
-    auto measure = [&font](const std::string& s) -> float {
+    auto measure = [&](const std::string& s) -> float {
       GLINT_PERF_TEXT(s.size());
-      return font.measureText(s.c_str(), s.size(), SkTextEncoding::kUTF8);
+      return glint_text_style::width(font, computedStyle, s.c_str(), s.size());
     };
     const float spaceAdv = (wrap && collapseWS) ? measure(" ") : 0.f;
 
@@ -1412,14 +1431,28 @@ public:
           && mTxtCacheTextAlign == computedStyle.textAlign
           && mTxtCacheFontFamily== computedStyle.fontFamily
           && mTxtCacheFontGen   == glint_font_registry::generation().load()
-          && mTxtCacheFontStyle == computedStyle.fontStyle)
+          && mTxtCacheFontStyle == computedStyle.fontStyle
+          && mTxtCacheMore      == _textKey())
       {
         return mInlineTextRenderLines;
       }
     }
 
     std::vector<_TxtRenderLine> result;
-    const auto wrapped = _buildWrappedLines(font, availW);
+    auto wrapped = _buildWrappedLines(font, availW);
+    if (computedStyle.textOverflow == "ellipsis" && computedStyle.overflowX != "visible")
+      for (auto& ln : wrapped)
+      {
+        auto w = [&](const std::string& t) { return glint_text_style::width(font, computedStyle, t.c_str(), t.size()); };
+        if (ln.text.empty() || w(ln.text) <= availW + 0.5f) continue;
+        const std::string dots = "\xE2\x80\xA6";
+        while (!ln.text.empty() && w(ln.text + dots) > availW)
+        {
+          while (!ln.text.empty() && (static_cast<unsigned char>(ln.text.back()) & 0xC0u) == 0x80u) ln.text.pop_back();
+          if (!ln.text.empty()) ln.text.pop_back();
+        }
+        ln.text += dots;
+      }
     if (wrapped.empty()) {
       mInlineTextRenderLines.clear();
       mTxtCacheValid = false;
@@ -1437,7 +1470,21 @@ public:
     const float halfLeading = std::max(0.f, lh - (ascent + descent)) * 0.5f;
     const float baselineFromTop = halfLeading + ascent;
 
-    float top = r.T;
+    // Text straight in a flex or grid box is an item of it: as wide as its longest line, placed by the box.
+    float itemL = r.L, itemW = r.W(), top = r.T;
+    if (_ownTextIsItem())
+    {
+      const auto [ax, ay] = _ownTextAlign();
+      if (ax > 0.f)
+      {
+        itemW = 0.f;
+        for (const auto& ln : wrapped)
+          itemW = std::max(itemW, glint_text_style::width(font, computedStyle, ln.text.c_str(), ln.text.size()));
+        itemL = r.L + (r.W() - itemW) * ax;
+      }
+      top += (r.H() - lh * static_cast<float>(wrapped.size())) * ay;
+    }
+    const bool shrunk = itemW != r.W();
     for (const auto& ln : wrapped)
     {
       float lineW = 0.f;
@@ -1448,7 +1495,7 @@ public:
       {
         SkRect bounds;
         GLINT_PERF_TEXT(ln.text.size());
-        lineW = font.measureText(ln.text.c_str(), ln.text.size(), SkTextEncoding::kUTF8, &bounds);
+        lineW = glint_text_style::width(font, computedStyle, ln.text.c_str(), ln.text.size(), &bounds);
         if (bounds.height() > 0.f)
         {
           inkTopAboveBaseline = -bounds.top();
@@ -1463,11 +1510,12 @@ public:
       const float inkTop = drawBaselineY - inkTopAboveBaseline;
       const float inkBottom = drawBaselineY + inkBottomBelowBaseline;
 
-      float x = r.L + 2.f;
+      const float inset = shrunk ? 0.f : 2.f;
+      float x = itemL + inset;
       if (computedStyle.textAlign == EAlign::Center)
-        x = r.L + (r.W() - lineW) * 0.5f;
+        x = itemL + (itemW - lineW) * 0.5f;
       else if (computedStyle.textAlign == EAlign::Far)
-        x = r.R - lineW - 2.f;
+        x = itemL + itemW - lineW - inset;
 
       result.push_back({
         ln.text,
@@ -1503,6 +1551,7 @@ public:
     mTxtCacheTextAlign   = computedStyle.textAlign;
     mTxtCacheFontFamily  = computedStyle.fontFamily;
     mTxtCacheFontStyle   = computedStyle.fontStyle;
+    mTxtCacheMore        = _textKey();
     return result;
   }
 
@@ -1537,7 +1586,7 @@ public:
       if (!ln.text.empty())
       {
         GLINT_PERF_TEXT(ln.text.size());
-        maxW = std::max(maxW, font.measureText(ln.text.c_str(), ln.text.size(), SkTextEncoding::kUTF8));
+        maxW = std::max(maxW, glint_text_style::width(font, computedStyle, ln.text.c_str(), ln.text.size()));
       }
     mTextMeasure.minContentW      = maxW;
     mTextMeasure.minContentWValid = true;
@@ -1565,7 +1614,7 @@ public:
       if (ln.text.empty()) continue;
       SkRect bounds;
       GLINT_PERF_TEXT(ln.text.size());
-      const float lineAdv = font.measureText(ln.text.c_str(), ln.text.size(), SkTextEncoding::kUTF8, &bounds);
+      const float lineAdv = glint_text_style::width(font, computedStyle, ln.text.c_str(), ln.text.size(), &bounds);
       maxW = std::max(maxW, lineAdv);
     }
     const float result = maxW + 4.f;
@@ -1577,6 +1626,9 @@ public:
   // preferredH(availW): returns the content height for this leaf element.
   // Pass availW > 0 to simulate word-wrapping at that pixel width; 0 = no wrap (explicit \n only).
   // Uses the identical greedy-probe algorithm as _renderText() so line counts always match.
+  /** True when preferredW() / preferredH() hold whatever the children are,
+   *  as for an <svg>, whose shapes take no part in layout. */
+  virtual bool sizesItself() const { return false; }
   virtual float preferredH(float availW = 0.f) const
   {
     if (innerText.empty()) return 0.f;
@@ -2351,10 +2403,16 @@ public:
       return;
     }
 
-    if (computedStyle.display == "flex")
+    _layoutLegend(g);
+    if (_isFlexDisplay(computedStyle.display))
     {
       const glint_rect c = getContent();
       layoutFlex(g, c, c.W(), c.H());
+    }
+    else if (_isGridDisplay(computedStyle.display))
+    {
+      const glint_rect c = getContent();
+      layoutGrid(g, c, c.W(), c.H());
     }
     else if (computedStyle.display == "table")
     {
@@ -2646,6 +2704,19 @@ public:
                       + 3.f * std::fabs(cs.shadowBlur) + std::fabs(cs.shadowSpread) + 2.f;
       grow(b.L - ext, b.T - ext, b.R + ext, b.B + ext);
     }
+    if (!cs.outline.empty())
+    {
+      const auto o = _outlineOf(cs);
+      const float ext = o.width > 0.f ? std::max(0.f, o.width + o.offset) + 1.f : 0.f;
+      grow(b.L - ext, b.T - ext, b.R + ext, b.B + ext);
+    }
+    for (const auto& m : _moreShadows(cs))
+    {
+      const float ext = std::fabs(m.shadowOffsetX) + std::fabs(m.shadowOffsetY) + 3.f * std::fabs(m.shadowBlur) + std::fabs(m.shadowSpread) + 2.f;
+      const glint_rect r = GetRECT();
+      grow(r.L - ext, r.T - ext, r.R + ext, r.B + ext);
+    }
+    if (!innerText.empty() && !cs.textShadow.empty() && cs.textShadow != "none") return false;
     if (!innerText.empty())
     {
       // Text may overflow the box (no-wrap, long words): use the laid-out
@@ -2711,7 +2782,7 @@ public:
 
   bool _isFlexItem() const
   {
-    return mParent && mParent->computedStyle.display == "flex";
+    return mParent && _isFlexDisplay(mParent->computedStyle.display);
   }
 
   bool _createsStackingContextForPaintOrder() const
@@ -2985,6 +3056,7 @@ protected:
 
   #include "element/glint_element_style.hpp"
   #include "element/glint_element_layout.hpp"
+  #include "element/glint_element_grid.hpp"
   #include "element/glint_element_render.hpp"
   // Called after addChild() and notifyStyleChanged() respectively.
   // Implemented as out-of-line inlines at the bottom of glint_document.hpp so
@@ -3136,6 +3208,7 @@ protected:
     std::string fontFamily;
     std::string fontStyle;
     std::string whiteSpace;
+    std::string more;
     float       fontSize   = 0.f;   // computedStyle.fontSize as resolved (before defaults)
     float       fontWeight = 0.f;
     uint64_t    fontGen    = 0;     // glint_font_registry::generation()
@@ -3148,6 +3221,38 @@ protected:
     int   nextPrefHSlot    = 0;
   };
   mutable _TextMeasureCache mTextMeasure;
+
+  mutable std::string mTxtCacheMore;   // _textKey() of the cached lines
+  std::string _textKey() const
+  {
+    const auto& c = computedStyle;
+    std::string key;
+    if (_ownTextIsItem())
+    {
+      const auto [ax, ay] = _ownTextAlign();
+      if (ax > 0.f || ay > 0.f)
+        key = std::to_string(ax) + ',' + std::to_string(ay) + ',' + std::to_string(getContent().H()) + '|';
+    }
+    if (c.letterSpacing.empty() && c.textTransform.empty() && c.textOverflow.empty() && c.whiteSpace.empty()) return key;
+    return key + c.letterSpacing + '|' + c.textTransform + '|' + c.textOverflow + '|' + c.whiteSpace;
+  }
+
+  bool _ownTextIsItem() const
+  {
+    const std::string& d = computedStyle.display;
+    return mChildren.empty() && (d == "flex" || d == "inline-flex" || d == "grid" || d == "inline-grid");
+  }
+  // Where the box puts it: 0 start, 0.5 centre, 1 end, across and down.
+  std::pair<float, float> _ownTextAlign() const
+  {
+    const auto& c = computedStyle;
+    const auto at = [](const std::string& v) {
+      return v == "center" || v == "space-around" || v == "space-evenly" ? 0.5f : v == "flex-end" || v == "end" ? 1.f : 0.f;
+    };
+    if (c.display == "grid" || c.display == "inline-grid") return { at(c.justifyItems), at(c.alignItems) };
+    const bool column = c.flexDirection.compare(0, 6, "column") == 0;
+    return column ? std::pair{ at(c.alignItems), at(c.justifyContent) } : std::pair{ at(c.justifyContent), at(c.alignItems) };
+  }
 
   void _validateTextMeasureCache() const
   {
@@ -3162,7 +3267,8 @@ protected:
         && c.text       == innerText
         && c.fontFamily == computedStyle.fontFamily
         && c.fontStyle  == computedStyle.fontStyle
-        && c.whiteSpace == computedStyle.whiteSpace)
+        && c.whiteSpace == computedStyle.whiteSpace
+        && c.more       == _textKey())
       return;
     c = _TextMeasureCache{};
     c.keyValid   = true;
@@ -3170,6 +3276,7 @@ protected:
     c.fontFamily = computedStyle.fontFamily;
     c.fontStyle  = computedStyle.fontStyle;
     c.whiteSpace = computedStyle.whiteSpace;
+    c.more       = _textKey();
     c.fontSize   = fs;
     c.fontWeight = fw;
     c.fontGen    = gen;
@@ -3286,7 +3393,7 @@ protected:
       while (next < n && (static_cast<unsigned char>(ln.text[next]) & 0xC0u) == 0x80u) ++next;
       SkRect b0, b1;
       const float adv0 = font.measureText(ln.text.c_str(), static_cast<std::size_t>(i),    SkTextEncoding::kUTF8, &b0);
-      const float adv1 = font.measureText(ln.text.c_str(), static_cast<std::size_t>(next), SkTextEncoding::kUTF8, &b1);
+      const float adv1 = glint_text_style::width(font, computedStyle, ln.text.c_str(), static_cast<std::size_t>(next), &b1);
       if (localX < (adv0 + adv1) * 0.5f) return ln.byteStart + i;
       i = next;
     }
@@ -3322,8 +3429,8 @@ protected:
       const int localE = std::min(selE - ln.byteStart, (int)ln.text.size());
 
       SkRect bS, bE;
-      const float advS = font.measureText(ln.text.c_str(), static_cast<std::size_t>(localS), SkTextEncoding::kUTF8, &bS);
-      const float advE = font.measureText(ln.text.c_str(), static_cast<std::size_t>(localE), SkTextEncoding::kUTF8, &bE);
+      const float advS = glint_text_style::width(font, computedStyle, ln.text.c_str(), static_cast<std::size_t>(localS), &bS);
+      const float advE = glint_text_style::width(font, computedStyle, ln.text.c_str(), static_cast<std::size_t>(localE), &bE);
       const float selTop = ln.lineBoxTop;
       const float selBottom = std::max(ln.lineBoxTop, ln.lineBoxBottom);
       canvas->drawRect(SkRect::MakeLTRB(ln.x + advS, selTop,

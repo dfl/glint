@@ -26,6 +26,7 @@
   
   static bool _hasInFlowChildren(const glint_element& c)
   {
+    if (c.sizesItself()) return false;
     for (const auto& child : c.mChildren)
     {
       if (child->computedStyle.display == "none") continue;
@@ -279,7 +280,7 @@
     if (!p) return horizontal ? cb.L : cb.T;
 
     // Only applies when the direct parent is a flex container.
-    if (p->computedStyle.display != "flex") return horizontal ? cb.L : cb.T;
+    if (!_isFlexDisplay(p->computedStyle.display)) return horizontal ? cb.L : cb.T;
 
     const bool isRow = (p->computedStyle.flexDirection != "column" &&
                         p->computedStyle.flexDirection != "column-reverse");
@@ -351,6 +352,7 @@
       const glint_element& child = *childPtr;
       const auto& cs = child.computedStyle;
       if (cs.display == "none" || cs.position == "absolute") continue;
+      if (_isBorderLegend(child)) continue;
       const float cw = childPrefW(child, contentRefW, refWDefinite);
       const float mL = cs.marginLeft.resolve(contentRefW);
       const float mR = cs.marginRight.resolve(contentRefW);
@@ -366,7 +368,7 @@
       if (cs.display == "inline" && !child.innerText.empty())
       {
         const SkFont font = _inheritedInlineFont(&child);
-        spaceAdv   = font.measureText(" ", 1, SkTextEncoding::kUTF8);
+        spaceAdv   = glint_text_style::width(font, cs, " ", 1);
         leadingWS  = glint_element::_isWhiteSpaceChar(child.innerText.front());
         trailingWS = glint_element::_isWhiteSpaceChar(child.innerText.back());
         allWS      = std::all_of(child.innerText.begin(), child.innerText.end(),
@@ -403,7 +405,8 @@
       const glint_element& child = *childPtr;
       const auto& cs = child.computedStyle;
       if (cs.display == "none" || cs.position == "absolute") continue;
-      const bool isBlockLevel = (cs.display == "block" || cs.display == "flex") ||
+      if (_isBorderLegend(child)) continue;
+      const bool isBlockLevel = (cs.display == "block" || cs.display == "flex" || cs.display == "grid") ||
                                 (!_isInlineLevelDisplay(cs.display) && child.innerText.empty() && !child.mChildren.empty());
       if (isBlockLevel)
       {
@@ -430,10 +433,10 @@
         if (lh <= 0.f) lh = -m.fAscent + m.fDescent + std::max(0.f, m.fLeading);
         auto adv = [&](const std::string& s) {
           GLINT_PERF_TEXT(s.size());
-          return font.measureText(s.c_str(), s.size(), SkTextEncoding::kUTF8);
+          return glint_text_style::width(font, cs, s.c_str(), s.size());
         };
         const float spaceAdv = adv(" ");
-        const std::string& t = child.innerText;
+        const std::string t = glint_text_style::shown(child.innerText, cs);
         const bool leadingWS  = glint_element::_isWhiteSpaceChar(t.front());
         const bool trailingWS = glint_element::_isWhiteSpaceChar(t.back());
         bool needGap = pendingSpace || leadingWS;
@@ -498,6 +501,90 @@
     return a + b;
   }
 
+  /** The children that take part in this element's layout: those of a
+   *  `display: contents` child stand in its place. */
+  template <class Fn>
+  static void _forLayoutChildren(const glint_element& c, Fn&& fn)
+  {
+    for (const auto& ch : c.mChildren)
+      if (_isBorderLegend(*ch)) continue;
+      else if (ch->computedStyle.display == "contents") _forLayoutChildren(*ch, fn);
+      else fn(ch.get());
+  }
+  // ── <legend> ──
+  // A fieldset's first legend sits on its top border, which stops for it, as
+  // in browsers. `float: left` keeps it inside, as a child like any other.
+  static bool _isTag(const glint_element& e, const char* tag) { return std::strcmp(e.tagName(), tag) == 0; }
+  static glint_element* _borderLegend(const glint_element& c)
+  {
+    if (c.mChildren.empty() || !_isTag(c, "fieldset")) return nullptr;
+    for (const auto& ch : c.mChildren)
+    {
+      const auto& s = ch->computedStyle;
+      if (!_isTag(*ch, "legend") || s.display == "none") continue;
+      return !s.cssFloat.empty() && s.cssFloat != "none" || s.position == "absolute" ? nullptr : ch.get();
+    }
+    return nullptr;
+  }
+  static bool _isBorderLegend(const glint_element& e)
+  {
+    return e.mParent && _isTag(e, "legend") && _borderLegend(*e.mParent) == &e;
+  }
+  /** Height the legend adds above the padding, beyond the border's own. */
+  static float _legendExtra(const glint_element& c, float contentW)
+  {
+    const glint_element* l = _borderLegend(c);
+    return l ? std::max(0.f, childPrefH(*l, 0.f, contentW) - c.computedStyle.resolvedBorderWidth(0)) : 0.f;
+  }
+  void _layoutLegend(glint_canvas* g)
+  {
+    mLegendExtra = 0.f;
+    glint_element* l = _borderLegend(*this);
+    if (!l) return;
+    const glint_rect box = GetPaintRECT(), c = getContent();
+    const auto& s = l->computedStyle;
+    const float w = std::min(c.W(), childPrefW(*l, c.W())), h = childPrefH(*l, 0.f, w);
+    mLegendExtra = std::max(0.f, h - computedStyle.resolvedBorderWidth(0));
+    const float x = c.L + s.marginLeft.resolve(c.W());
+    l->mRect = l->mPaintRECT = _snapRect(x, box.T, x + w, box.T + h);
+    _layoutChild(l, g);
+  }
+  /** The box its background and border are drawn in. */
+  glint_rect _decoratedBox() const
+  {
+    glint_rect r = mRect;
+    r.T += std::round(mLegendExtra * 0.5f);
+    return r;
+  }
+
+  static const glint_element* _layoutParent(const glint_element& e)
+  {
+    const glint_element* p = e.mParent;
+    while (p && p->computedStyle.display == "contents") p = p->mParent;
+    return p;
+  }
+  /** After layout: a `display: contents` child covers its children. */
+  void _settleContents()
+  {
+    for (auto& ch : mChildren)
+    {
+      if (ch->computedStyle.display != "contents") continue;
+      ch->_settleContents();
+      glint_rect r(mRect.L, mRect.T, mRect.L, mRect.T);
+      bool any = false;
+      for (const auto& k : ch->mChildren)
+      {
+        if (k->computedStyle.display == "none") continue;
+        const auto& b = k->mRect;
+        r = any ? glint_rect(std::min(r.L, b.L), std::min(r.T, b.T), std::max(r.R, b.R), std::max(r.B, b.B)) : b;
+        any = true;
+      }
+      ch->mRect = ch->mPaintRECT = ch->mLastLayoutRect = ch->mLastLayoutPaintRect = r;
+      ch->mHasLaidOut = true;
+      ch->mSubtreeLayoutDirty = false;
+    }
+  }
+
   static bool _isInFlow(const glint_element& e)
   {
     return e.computedStyle.display != "none" && e.computedStyle.position != "absolute"
@@ -541,7 +628,7 @@
     const glint_element* edge = _edgeInFlowChild(e, top);
     if (!edge) return false;
     const auto& ed = edge->computedStyle.display;
-    return ed.empty() || ed == "block" || ed == "flex" || ed == "table";   // block-level child
+    return ed.empty() || ed == "block" || ed == "flex" || ed == "grid" || ed == "table";   // block-level child
   }
   static bool _topMarginCollapsesThrough(const glint_element& e)    { return _marginCollapsesThrough(e, true); }
   static bool _bottomMarginCollapsesThrough(const glint_element& e) { return _marginCollapsesThrough(e, false); }
@@ -569,9 +656,10 @@
     if (!w.empty() && w != "auto" && w != "fit-content" && w != "min-content" && w != "max-content")
       return true;
     if (cs.position == "absolute" || cs.position == "fixed") return false;
-    if (cs.display != "" && cs.display != "block" && cs.display != "flex") return false;
-    const glint_element* p = c.mParent;
+    if (cs.display != "" && cs.display != "block" && cs.display != "flex" && cs.display != "grid") return false;
+    const glint_element* p = _layoutParent(c);
     if (!p) return true;
+    if (p->computedStyle.display == "grid") return true;   // the caller passes its cell's width
     const auto& pd = p->computedStyle.display;
     if (pd == "flex")
       return p->computedStyle.flexDirection == "column" || p->computedStyle.flexDirection == "column-reverse";
@@ -594,14 +682,14 @@
     const float brdB = c.computedStyle.resolvedBorderWidth(2);
     const float brdL = c.computedStyle.resolvedBorderWidth(3);
     const float brdR = c.computedStyle.resolvedBorderWidth(1);
-    const float insetT = padT + brdT;
+    const float insetT = padT + brdT + _legendExtra(c, std::max(0.f, refW - padL - padR - brdL - brdR));
     const float insetB = padB + brdB;
     const float insetL = padL + brdL;
     const float insetR = padR + brdR;
-    const float gap  = c.computedStyle.gap.toFloat();
-    const bool  isRow = (c.computedStyle.display == "flex" &&
+    const bool  isRow = (_isFlexDisplay(c.computedStyle.display) &&
                          c.computedStyle.flexDirection != "column" &&
                          c.computedStyle.flexDirection != "column-reverse");
+    const float gap  = c.computedStyle.gapBetween(isRow);
     // The content area available to percentage-height children is refH minus
     // this component's own padding+border.  Pass that as parentH so grandchildren
     // with height="50%" resolve against THIS component's content height, not
@@ -610,6 +698,12 @@
     // Available content width for this container's children (for text-wrap measurement).
     const float contentRefW = std::max(0.f, refW - insetL - insetR);
 
+    if (_isGridDisplay(c.computedStyle.display))
+    {
+      const float w = flowW > 0.f ? std::max(0.f, flowW - insetL - insetR) : contentRefW;
+      const auto g = _gridMeasure(c, w, w > 0.f, 0.f, false);
+      return insetT + _gridSpan(g.rows, 0, static_cast<int>(g.rows.size()), g.rowGap) + insetB;
+    }
     if (_isTableDisplay(c.computedStyle.display))
     {
       const auto rows = _collectTableRows(c);
@@ -688,6 +782,20 @@
       }
     }
 
+    if (isRow)
+    {
+      // Items that wrap, or that shrink and so get taller: as layoutFlex does it.
+      const float w = std::max(0.f, (flowW > 0.f ? flowW : refW) - insetL - insetR);
+      if (w > 0.f && (c.computedStyle.flexWrap == "wrap" || (glint_style::sCssFlexDefaults && flowW > 0.f)))
+      {
+        const auto lines = _flexLines(c, w, contentRefH, false);
+        float total = 0.f;
+        for (const auto& l : lines) total += l.cross;
+        if (!lines.empty()) total += c.computedStyle.gapBetween(false) * static_cast<float>(lines.size() - 1);
+        return insetT + total + insetB;
+      }
+    }
+
     float result = 0.f;
     int   n      = 0;
     // Block containers collapse adjoining margins; flex containers don't.
@@ -695,10 +803,10 @@
     const bool absorbFirstTop   = collapse && _topMarginCollapsesThrough(c);
     const bool absorbLastBottom = collapse && _bottomMarginCollapsesThrough(c);
     float pendingMB = 0.f;
-    for (const auto& child : c.mChildren)
+    _forLayoutChildren(c, [&](const glint_element* child)
     {
-      if (child->computedStyle.display  == "none")     continue;
-      if (child->computedStyle.position == "absolute") continue;
+      if (child->computedStyle.display  == "none")     return;
+      if (child->computedStyle.position == "absolute") return;
       // Row-flex: child's available width = its own preferred width.
       // Column-flex / block: child stretches to the full container content width
       // (the real one when the caller knows it: refW may be an estimate).
@@ -734,7 +842,7 @@
         result += mT + ch + mB;
       }
       ++n;
-    }
+    });
     if (collapse && n > 0 && !absorbLastBottom) result += pendingMB;
     return insetT + result + insetB;
   }
@@ -948,12 +1056,17 @@
     const float brdR = c.computedStyle.resolvedBorderWidth(1);
     const float insetL = padL + brdL;
     const float insetR = padR + brdR;
-    const float gap  = c.computedStyle.gap.toFloat();
-    const bool  isRow = (c.computedStyle.display == "flex" &&
+    const bool  isRow = (_isFlexDisplay(c.computedStyle.display) &&
                          c.computedStyle.flexDirection != "column" &&
                          c.computedStyle.flexDirection != "column-reverse");
+    const float gap  = c.computedStyle.gapBetween(isRow);
     const float contentRefW = std::max(0.f, refW - insetL - insetR);
 
+    if (_isGridDisplay(c.computedStyle.display))
+    {
+      const auto g = _gridMeasure(c, 0.f, false, 0.f, false);
+      return insetL + _gridSpan(g.cols, 0, static_cast<int>(g.cols.size()), g.colGap) + insetR;
+    }
     if (_isTableDisplay(c.computedStyle.display))
     {
       const auto rows = _collectTableRows(c);
@@ -982,10 +1095,10 @@
 
     float result = 0.f;
     int   n      = 0;
-    for (const auto& child : c.mChildren)
+    _forLayoutChildren(c, [&](const glint_element* child)
     {
-      if (child->computedStyle.display  == "none")     continue;
-      if (child->computedStyle.position == "absolute") continue;
+      if (child->computedStyle.display  == "none")     return;
+      if (child->computedStyle.position == "absolute") return;
       const float cw = childPrefW(*child, contentRefW, refWDefinite);
       const float mL = child->computedStyle.marginLeft.resolve(contentRefW);
       const float mR = child->computedStyle.marginRight.resolve(contentRefW);
@@ -997,7 +1110,8 @@
       else
         result = std::max(result, mL + cw + mR);
       ++n;
-    }
+    });
+    if (const auto* l = _borderLegend(c)) result = std::max(result, childPrefW(*l, contentRefW, refWDefinite));
     return insetL + result + insetR;
   }
 
@@ -1234,6 +1348,8 @@
           else flowW = grandW - c.computedStyle.marginLeft.resolve(grandW)
                               - c.computedStyle.marginRight.resolve(grandW);
         }
+        else if (glint_style::sCssFlexDefaults && parentW > 0.f && parentW < selfW - 0.5f && c.mParent)
+          flowW = parentW;   // a row item squeezed below the width it wants
         h = measureIntrinsicH(c, selfW > 0.f ? selfW : grandW, parentH, flowW);
       }
       else
@@ -1321,7 +1437,7 @@
     {
       const float insetL = c.computedStyle.left.resolve(cbW);
       const float insetR = c.computedStyle.right.resolve(cbW);
-      return _clampWidthToStyle(c, std::max(0.f, cbW - insetL - insetR), cbW);
+      return _clampWidthToStyle(c, std::max(0.f, cbW - insetL - insetR - c.computedStyle.marginLeft.resolve(cbW) - c.computedStyle.marginRight.resolve(cbW)), cbW);
     }
     return std::max(0.f, childPrefW(c, cbW));
   }
@@ -1334,7 +1450,7 @@
     {
       const float insetT = c.computedStyle.top.resolve(cbH);
       const float insetB = c.computedStyle.bottom.resolve(cbH);
-      return _clampHeightToStyle(c, std::max(0.f, cbH - insetT - insetB), cbH);
+      return _clampHeightToStyle(c, std::max(0.f, cbH - insetT - insetB - c.computedStyle.marginTop.resolve(usedW) - c.computedStyle.marginBottom.resolve(usedW)), cbH);
     }
     return std::max(0.f, childPrefH(c, cbH, usedW));
   }
@@ -1417,42 +1533,41 @@
     return w;
   }
 
-  void layoutFlex(glint_canvas* g, const glint_rect& content, float cW, float cH)
+  struct _FlexItem
   {
-    // Note: text-line caches on children are NOT cleared here. _buildRenderLines
-    // self-invalidates when its inputs (text, font, content rect) change.
+    glint_element* node;
+    float main, cross, m1, m2, c1, c2, grow, extra;
+    float shrink    = 1.f;
+    float minMain   = 0.f;
+    float maxMain   = 1e30f;
+    float violation = 0.f;
+    float contentMain = 0.f;   // content-based size, before flex-basis
+    bool  m1Auto = false, m2Auto = false, frozen = false;
+    bool  textLeaf = false;    // automatic minimum = longest word (measured lazily)
+    bool  stretch = false;      // fills the line
+    bool  autoMin = false;     // CSS automatic minimum (measured lazily)
+    bool  cssShrink = false;   // flex-shrink set explicitly (else glint's original rule)
+  };
+  struct _FlexLine { std::vector<_FlexItem> items; float outer = 0.f, cross = 0.f; };
 
-    const std::string& flexDir = computedStyle.flexDirection;
+  /** The items of a flex container in lines, with their final sizes.
+   *  A line's `cross` is what its items need. */
+  static std::vector<_FlexLine> _flexLines(const glint_element& c, float cW, float cH, bool crossDefinite)
+  {
+    const auto& flexDir   = c.computedStyle.flexDirection;
     const bool  isRow     = (flexDir != "column" && flexDir != "column-reverse");
     const bool  isReverse = (flexDir == "row-reverse" || flexDir == "column-reverse");
     const float mainAvail = isRow ? cW : cH;
-    const float crsAvail  = isRow ? cH : cW;
-    const float gap       = computedStyle.gap.toFloat();
-    const bool  doStretch = (computedStyle.alignItems == "stretch");
-    constexpr float kNoMax = 1e30f;
+    const float gap       = c.computedStyle.gapBetween(isRow);
+    std::vector<_FlexItem> all;
 
-    struct CI
+    _forLayoutChildren(c, [&](glint_element* child)
     {
-      glint_element* node;
-      float main, cross, m1, m2, c1, c2, grow, extra;
-      float shrink    = 1.f;
-      float minMain   = 0.f;
-      float maxMain   = kNoMax;
-      float violation = 0.f;
-      float contentMain = 0.f;   // content-based size, before flex-basis
-      bool  m1Auto = false, m2Auto = false, frozen = false;
-      bool  textLeaf = false;    // automatic minimum = longest word (measured lazily)
-      bool  cssShrink = false;   // flex-shrink set explicitly (else glint's original rule)
-    };
-    std::vector<CI> infos;
-
-    for (auto& child : mChildren)
-    {
-      _refreshLayoutStyle(child.get());
-      if (child->computedStyle.display   == "none")     continue;
-      if (child->computedStyle.position  == "absolute") continue;
-      CI ci;
-      ci.node  = child.get();
+      _refreshLayoutStyle(child);
+      if (child->computedStyle.display   == "none")     return;
+      if (child->computedStyle.position  == "absolute") return;
+      _FlexItem ci;
+      ci.node  = child;
       ci.extra = 0.f;
       const float w = childPrefW(*child, cW);
       // For height, pass the child's available width so text wrapping is accounted for:
@@ -1462,26 +1577,23 @@
         ci.m1 = child->computedStyle.marginLeft.resolve(cW);  ci.m2 = child->computedStyle.marginRight.resolve(cW);
         ci.c1 = child->computedStyle.marginTop.resolve(cW);   ci.c2 = child->computedStyle.marginBottom.resolve(cW);
         ci.main  = w;
-        // stretch: fill cross axis if child has no explicit height
-        ci.cross = (doStretch && !childHasExplicitH(*child))
-                   ? std::max(0.f, crsAvail - ci.c1 - ci.c2)
-                   : h;
+        ci.cross = h;
+        ci.stretch = _flexStretches(c.computedStyle, child->computedStyle) && !childHasExplicitH(*child);
       } else {
         ci.m1 = child->computedStyle.marginTop.resolve(cW);   ci.m2 = child->computedStyle.marginBottom.resolve(cW);
         ci.c1 = child->computedStyle.marginLeft.resolve(cW);  ci.c2 = child->computedStyle.marginRight.resolve(cW);
         ci.main  = h;
-        // stretch: fill cross axis if child has no explicit width
-        ci.cross = (doStretch && !childHasExplicitW(*child))
-                   ? std::max(0.f, crsAvail - ci.c1 - ci.c2)
-                   : w;
+        ci.cross = w;
+        ci.stretch = _flexStretches(c.computedStyle, child->computedStyle) && !childHasExplicitW(*child);
       }
       ci.m1Auto = isRow ? child->computedStyle.marginLeft.isAuto()  : child->computedStyle.marginTop.isAuto();
       ci.m2Auto = isRow ? child->computedStyle.marginRight.isAuto() : child->computedStyle.marginBottom.isAuto();
 
       // Negative flex factors are invalid CSS (and made the totals explode).
       ci.grow      = std::max(0.f, child->computedStyle.flexGrow);
-      ci.cssShrink = child->computedStyle.flexShrink >= 0.f;
-      ci.shrink    = ci.cssShrink ? child->computedStyle.flexShrink : 0.f;
+      const bool ownShrink = child->computedStyle.flexShrink >= 0.f;
+      ci.cssShrink = ownShrink || glint_style::sCssFlexDefaults;
+      ci.shrink    = ownShrink ? child->computedStyle.flexShrink : ci.cssShrink ? 1.f : 0.f;
 
       // flex-basis: a definite basis replaces the width / content size.
       ci.contentMain = ci.main;
@@ -1499,6 +1611,8 @@
         ci.maxMain = std::max(0.f, maxL.resolve(mainRef));
       if (!minL.raw.empty() && minL.raw != "auto")
         ci.minMain = std::max(0.f, minL.resolve(mainRef));
+      else if (glint_style::sCssFlexDefaults)
+        ci.autoMin = isRow;
       else
         ci.textLeaf = ci.cssShrink && isRow && !hasBasis && !childHasExplicitW(*child)
                    && !child->innerText.empty() && !_hasInFlowChildren(*child);
@@ -1508,76 +1622,151 @@
       // row-reverse / column-reverse lay out from the main end (mirrored
       // below), so the margin before an item is its end-side margin.
       if (isReverse) { std::swap(ci.m1, ci.m2); std::swap(ci.m1Auto, ci.m2Auto); }
-      infos.push_back(ci);
-    }
+      all.push_back(ci);
+    });
 
-    // ── Resolve flexible lengths (CSS Flexbox §9.7) ─────────────────────────
-    // Grow shares positive free space by flex-grow.  An overflow is taken
-    // back by flex-shrink × base size for items with an explicit flex-shrink,
-    // and by flex-grow (glint's original rule) for the rest.  Items clamped
-    // by min/max are frozen and the rest re-distributed until nothing
-    // violates its limits.
-    auto shrinkWeight = [](const CI& ci) {
-      return ci.cssShrink ? ci.shrink * ci.main : ci.grow;
-    };
-    float outer = 0.f;   // margins + gaps
-    for (const auto& ci : infos) outer += ci.m1 + ci.m2;
-    if (!infos.empty()) outer += gap * (float)(infos.size() - 1);
-    float baseTotal = 0.f;
-    for (const auto& ci : infos) baseTotal += ci.main;
-    const float initialFree = mainAvail - outer - baseTotal;
-    const bool  growing     = initialFree > 0.f;
-    // Only an overflow needs the text leaves' longest-word minimum.
-    if (initialFree < 0.f)
-      for (auto& ci : infos)
-        if (ci.textLeaf)
-          ci.minMain = std::min(ci.maxMain, std::max(0.f,
-            ci.contentMain - (ci.node->preferredW() - ci.node->minContentW())));
-    for (auto& ci : infos)
-      ci.frozen = (initialFree == 0.f) || (growing ? ci.grow <= 0.f : shrinkWeight(ci) <= 0.f);
-
-    for (size_t iter = 0; iter <= infos.size(); ++iter)
+    std::vector<_FlexLine> lines;
+    const bool wraps = isRow && c.computedStyle.flexWrap == "wrap";
+    float used = 0.f;
+    for (auto& ci : all)
     {
-      float used = 0.f, factors = 0.f, scaledShrink = 0.f;
-      bool  anyOpen = false, allCssShrink = true;
-      for (const auto& ci : infos)
-      {
-        used += ci.frozen ? ci.main + ci.extra : ci.main;
-        if (ci.frozen) continue;
-        anyOpen       = true;
-        factors      += growing ? ci.grow : (ci.cssShrink ? ci.shrink : ci.grow);
-        scaledShrink += shrinkWeight(ci);
-        allCssShrink  = allCssShrink && ci.cssShrink;
-      }
-      if (!anyOpen) break;
-      float freeSpace = mainAvail - outer - used;
-      // Factors summing below 1 take only that fraction of the free space
-      // (not for glint's original shrink rule, which always fits the line).
-      if ((growing || allCssShrink) && factors < 1.f
-          && std::abs(initialFree * factors) < std::abs(freeSpace))
-        freeSpace = initialFree * factors;
-
-      float totalViolation = 0.f;
-      for (auto& ci : infos)
-      {
-        if (ci.frozen) continue;
-        if (growing) ci.extra = factors      > 0.f ? freeSpace * ci.grow / factors                 : 0.f;
-        else         ci.extra = scaledShrink > 0.f ? freeSpace * shrinkWeight(ci) / scaledShrink : 0.f;
-        const float target  = ci.main + ci.extra;
-        const float clamped = std::min(std::max(target, ci.minMain), ci.maxMain);
-        ci.violation   = clamped - target;
-        ci.extra       = clamped - ci.main;
-        totalViolation += ci.violation;
-      }
-      if (std::abs(totalViolation) < 0.001f) break;
-      for (auto& ci : infos)
-        if (!ci.frozen && ((totalViolation > 0.f && ci.violation > 0.f)
-                        || (totalViolation < 0.f && ci.violation < 0.f)))
-          ci.frozen = true;
+      const float size = ci.m1 + ci.main + ci.m2;
+      if (lines.empty() || (wraps && !lines.back().items.empty() && used + gap + size > mainAvail + 0.01f)) { lines.emplace_back(); used = -gap; }
+      used += gap + size;
+      lines.back().items.push_back(ci);
     }
+    for (auto& line : lines)
+    {
+      auto& infos = line.items;
+      // ── Resolve flexible lengths (CSS Flexbox §9.7) ─────────────────────────
+      // Grow shares positive free space by flex-grow.  An overflow is taken
+      // back by flex-shrink × base size for items with an explicit flex-shrink,
+      // and by flex-grow (glint's original rule) for the rest.  Items clamped
+      // by min/max are frozen and the rest re-distributed until nothing
+      // violates its limits.
+      auto shrinkWeight = [](const _FlexItem& ci) {
+        return ci.cssShrink ? ci.shrink * ci.main : ci.grow;
+      };
+      float outer = 0.f;   // margins + gaps
+      for (const auto& ci : infos) outer += ci.m1 + ci.m2;
+      if (!infos.empty()) outer += gap * (float)(infos.size() - 1);
+      float baseTotal = 0.f;
+      for (const auto& ci : infos) baseTotal += ci.main;
+      const float initialFree = mainAvail - outer - baseTotal;
+      const bool  growing     = initialFree > 0.f;
+      // Only an overflow needs the text leaves' longest-word minimum.
+      if (initialFree < 0.f)
+        for (auto& ci : infos)
+          if (ci.autoMin)
+          {
+            const auto& cs = ci.node->computedStyle;
+            const bool clips = !cs.overflowX.empty() && cs.overflowX != "visible";
+            ci.minMain = clips ? 0.f : std::min(ci.maxMain, _gridMinW(*ci.node, true));
+          }
+          else if (ci.textLeaf)
+            ci.minMain = std::min(ci.maxMain, std::max(0.f,
+              ci.contentMain - (ci.node->preferredW() - ci.node->minContentW())));
+      for (auto& ci : infos)
+        ci.frozen = (initialFree == 0.f) || (growing ? ci.grow <= 0.f : shrinkWeight(ci) <= 0.f);
 
+      for (size_t iter = 0; iter <= infos.size(); ++iter)
+      {
+        float used = 0.f, factors = 0.f, scaledShrink = 0.f;
+        bool  anyOpen = false, allCssShrink = true;
+        for (const auto& ci : infos)
+        {
+          used += ci.frozen ? ci.main + ci.extra : ci.main;
+          if (ci.frozen) continue;
+          anyOpen       = true;
+          factors      += growing ? ci.grow : (ci.cssShrink ? ci.shrink : ci.grow);
+          scaledShrink += shrinkWeight(ci);
+          allCssShrink  = allCssShrink && ci.cssShrink;
+        }
+        if (!anyOpen) break;
+        float freeSpace = mainAvail - outer - used;
+        // Factors summing below 1 take only that fraction of the free space
+        // (not for glint's original shrink rule, which always fits the line).
+        if ((growing || allCssShrink) && factors < 1.f
+            && std::abs(initialFree * factors) < std::abs(freeSpace))
+          freeSpace = initialFree * factors;
+
+        float totalViolation = 0.f;
+        for (auto& ci : infos)
+        {
+          if (ci.frozen) continue;
+          if (growing) ci.extra = factors      > 0.f ? freeSpace * ci.grow / factors                 : 0.f;
+          else         ci.extra = scaledShrink > 0.f ? freeSpace * shrinkWeight(ci) / scaledShrink : 0.f;
+          const float target  = ci.main + ci.extra;
+          const float clamped = std::min(std::max(target, ci.minMain), ci.maxMain);
+          ci.violation   = clamped - target;
+          ci.extra       = clamped - ci.main;
+          totalViolation += ci.violation;
+        }
+        if (std::abs(totalViolation) < 0.001f) break;
+        for (auto& ci : infos)
+          if (!ci.frozen && ((totalViolation > 0.f && ci.violation > 0.f)
+                          || (totalViolation < 0.f && ci.violation < 0.f)))
+            ci.frozen = true;
+      }
+
+      line.outer = outer;
+      for (auto& ci : infos)
+      {
+        // Text wraps anew at the width the item got.
+        if (isRow && glint_style::sCssFlexDefaults && std::abs(ci.extra) > 0.5f && !childHasExplicitH(*ci.node))
+          ci.cross = childPrefH(*ci.node, cH, std::max(0.f, ci.main + ci.extra), crossDefinite);
+        line.cross = std::max(line.cross, ci.c1 + ci.cross + ci.c2);
+      }
+    }
+    return lines;
+  }
+
+  static const std::string& _flexAlign(const glint_style& s, const glint_style& item)
+  {
+    return item.alignSelf.empty() || item.alignSelf == "auto" ? s.alignItems : item.alignSelf;
+  }
+  static bool _flexStretches(const glint_style& s, const glint_style& item)
+  {
+    if (!item.alignSelf.empty() && item.alignSelf != "auto") return item.alignSelf == "stretch" || item.alignSelf == "normal";
+    return s.alignItems == "stretch" || (glint_style::sCssFlexDefaults && (s.alignItems == "flex-start" || s.alignItems == "normal"));
+  }
+
+  void layoutFlex(glint_canvas* g, const glint_rect& content, float cW, float cH)
+  {
+    // Note: text-line caches on children are NOT cleared here. _buildRenderLines
+    // self-invalidates when its inputs (text, font, content rect) change.
+
+    const std::string& flexDir = computedStyle.flexDirection;
+    const bool  isRow     = (flexDir != "column" && flexDir != "column-reverse");
+    const bool  isReverse = (flexDir == "row-reverse" || flexDir == "column-reverse");
+    const float mainAvail = isRow ? cW : cH;
+    const float gap       = computedStyle.gapBetween(isRow);
+
+    auto lines = _flexLines(*this, cW, cH, true);
+    const bool  wraps   = isRow && computedStyle.flexWrap == "wrap";
+    const float lineGap = computedStyle.gapBetween(!isRow);
+    // Lines share what is left of the height, or are placed in it (align-content).
+    float spare = 0.f, lead = 0.f, between = 0.f;
+    if (wraps && !lines.empty())
+    {
+      spare = cH - lineGap * static_cast<float>(lines.size() - 1);
+      for (const auto& l : lines) spare -= l.cross;
+      const auto& ac = computedStyle.alignContent;
+      const float n = static_cast<float>(lines.size());
+      const bool packed = ac == "center" || ac == "start" || ac == "flex-start" || ac == "end" || ac == "flex-end";
+      if (packed) lead = ac == "center" ? spare * 0.5f : ac.find("end") != std::string::npos ? spare : 0.f;
+      else if (spare > 0.f && ac == "space-between") between = n > 1.f ? spare / (n - 1.f) : 0.f;
+      else if (spare > 0.f && ac == "space-around")  { between = spare / n; lead = between * 0.5f; }
+      else if (spare > 0.f && ac == "space-evenly")  { between = lead = spare / (n + 1.f); }
+      spare = packed || ac.compare(0, 6, "space-") == 0 ? 0.f : std::max(0.f, spare) / n;
+    }
+    float originCrs = (isRow ? content.T : content.L) + lead;
+    for (auto& line : lines)
+    {
+    auto& infos = line.items;
+    const float crsAvail = wraps ? line.cross + spare : (isRow ? cH : cW);
     // ── Leftover space: auto margins first, then justify-content ────────────
-    float usedMain = outer;
+    float usedMain = line.outer;
     for (const auto& ci : infos) usedMain += std::max(0.f, ci.main + ci.extra);
     const float remaining = mainAvail - usedMain;   // < 0: the line overflows
     int autoMargins = 0;
@@ -1585,8 +1774,7 @@
     const float autoMarginSize = (remaining > 0.f && autoMargins > 0) ? remaining / (float)autoMargins : 0.f;
 
     const float originMain = isRow ? content.L : content.T;
-    const float originCrs  = isRow ? content.T : content.L;
-    float cursor = originMain, itemSpacing = gap;
+        float cursor = originMain, itemSpacing = gap;
     if (autoMargins == 0 && !infos.empty())
     {
       std::string jc = computedStyle.justifyContent;
@@ -1611,9 +1799,10 @@
     }
 
     // Position and recurse
-    const auto& ai = computedStyle.alignItems;
     for (auto& ci : infos)
     {
+      const std::string& ai = _flexAlign(computedStyle, ci.node->computedStyle);
+      if (ci.stretch) ci.cross = std::max(0.f, crsAvail - ci.c1 - ci.c2);
       cursor += ci.m1 + (ci.m1Auto ? autoMarginSize : 0.f);
       float crossPos = originCrs + ci.c1;
       // align-items: center — center the margin box, then offset by the cross-start margin.
@@ -1621,7 +1810,7 @@
       // margin-box-start = originCrs + free/2; content-box-start = margin-box-start + c1.
       // Simplified: originCrs + (crsAvail - cross + c1 - c2) / 2
       if (ai == "center")        crossPos = originCrs + (crsAvail - ci.cross + ci.c1 - ci.c2) * 0.5f;
-      else if (ai == "flex-end") crossPos = originCrs + crsAvail - ci.cross - ci.c2;
+      else if (ai == "flex-end" || ai == "end") crossPos = originCrs + crsAvail - ci.cross - ci.c2;
       // "stretch": crossPos stays at originCrs + ci.c1 (already the default)
       const float mainSz  = std::max(0.f, ci.main + ci.extra);
       // Reverse directions run from the main end: mirror the position.
@@ -1641,36 +1830,39 @@
       cursor += mainSz + ci.m2 + (ci.m2Auto ? autoMarginSize : 0.f) + itemSpacing;
       _layoutChild(ci.node, g);
     }
+    originCrs += crsAvail + lineGap + between;
+    }
 
     // Absolute children — positioned against their CSS containing block
     // (nearest positioned ancestor, per CSS spec; falls back to direct parent).
     // Browser CSS rules: left wins over right; top wins over bottom.
     // Scrollbar children are excluded — _positionScrollbars() owns their rects.
     // (Styles were refreshed by the first loop over all children.)
-    for (auto& child : mChildren)
+    _forLayoutChildren(*this, [&](glint_element* child)
     {
-      if (child->computedStyle.position != "absolute") continue;
-      if (child.get() == mScrollbarV || child.get() == mScrollbarH || child.get() == mScrollCorner) continue;
-      const glint_rect cb  = _containingBlockContent(child.get());
+      if (child->computedStyle.position != "absolute" || child->computedStyle.display == "none") return;
+      if (child == mScrollbarV || child == mScrollbarH || child == mScrollCorner) return;
+      const glint_rect cb  = _containingBlockContent(child);
       const float cbW = cb.W(), cbH = cb.H();
       const float w = _absoluteUsedW(*child, cbW);
       const float h = _absoluteUsedH(*child, cbH, w);
       // X: left → right → static-position (Chrome flex behaviour)
       float l;
-      if      (!child->computedStyle.left.raw.empty())  l = cb.L + child->computedStyle.left.resolve(cbW);
-      else if (!child->computedStyle.right.raw.empty()) l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - w;
-      else                                       l = _absFlexStaticPos(child.get(), cb, true,  w);
+      if      (!child->computedStyle.left.raw.empty())  l = cb.L + child->computedStyle.left.resolve(cbW) + child->computedStyle.marginLeft.resolve(cbW);
+      else if (!child->computedStyle.right.raw.empty()) l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - child->computedStyle.marginRight.resolve(cbW) - w;
+      else                                       l = _absFlexStaticPos(child, cb, true,  w) + child->computedStyle.marginLeft.resolve(cbW);
       // Y: top → bottom → static-position (Chrome flex behaviour)
       float t;
-      if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH);
-      else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - h;
-      else                                        t = _absFlexStaticPos(child.get(), cb, false, h);
+      if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH) + child->computedStyle.marginTop.resolve(cbW);
+      else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - child->computedStyle.marginBottom.resolve(cbW) - h;
+      else                                        t = _absFlexStaticPos(child, cb, false, h) + child->computedStyle.marginTop.resolve(cbW);
       if (_hasSubpixelIntent(*child, cbW, cbH))
         child->mRect = child->mPaintRECT = glint_rect(l, t, l + w, t + h);
       else
         child->mRect = child->mPaintRECT = _snapRect(l, t, l + w, t + h);
-      _layoutChild(child.get(), g);
-    }
+      _layoutChild(child, g);
+    });
+    _settleContents();
   }
 
   // ── Inline formatting context ─────────────────────────────────────────────
@@ -1761,11 +1953,11 @@
       return font.measureText(word.c_str(), word.size(), SkTextEncoding::kUTF8, &bounds);
     };
 
+    const glint_style* textStyle = &computedStyle;   // of the child being laid out
     auto skTextW = [&](const SkFont& font, const std::string& word) -> float {
       if (word.empty()) return 0.f;
-      SkRect bounds;
       GLINT_PERF_TEXT(word.size());
-      return font.measureText(word.c_str(), word.size(), SkTextEncoding::kUTF8, &bounds);
+      return glint_text_style::width(font, *textStyle, word.c_str(), word.size());
     };
 
     auto resolveFontMetrics = [&](const glint_style& s, const glint_style* fallbackStyle) -> _InlineFontMetrics {
@@ -2077,13 +2269,15 @@
     {
       glint_element* child = childPtr.get();
       _refreshLayoutStyle(child);
-      if (child->computedStyle.display == "none") continue;
+      textStyle = &child->computedStyle;
+      const std::string childText = glint_text_style::shown(child->innerText, child->computedStyle);
+      if (child->computedStyle.display == "none" || _isBorderLegend(*child)) continue;
       if (child->computedStyle.position == "absolute") continue;
 
       const auto& disp = child->computedStyle.display;
 
       const bool isBlockLevel =
-        (disp == "block" || disp == "flex") ||
+        (disp == "block" || disp == "flex" || disp == "grid") ||
         (!_isInlineLevelDisplay(disp) && child->innerText.empty() && !child->mChildren.empty());
 
       if (isBlockLevel)
@@ -2149,9 +2343,9 @@
           std::string cur;
           int curOff = 0;
           int i = 0;
-          while (i < static_cast<int>(child->innerText.size()))
+          while (i < static_cast<int>(childText.size()))
           {
-            const char c = child->innerText[static_cast<std::size_t>(i)];
+            const char c = childText[static_cast<std::size_t>(i)];
             if (child->_isWhiteSpaceChar(c))
             {
               if (!cur.empty())
@@ -2170,7 +2364,7 @@
             ++i;
           }
           if (!cur.empty())
-            toks.push_back({cur, curOff, static_cast<int>(child->innerText.size()), false, true});
+            toks.push_back({cur, curOff, static_cast<int>(childText.size()), false, true});
         }
         else
         {
@@ -2185,9 +2379,9 @@
           };
 
           int i = 0;
-          while (i < static_cast<int>(child->innerText.size()))
+          while (i < static_cast<int>(childText.size()))
           {
-            char c = child->innerText[static_cast<std::size_t>(i)];
+            char c = childText[static_cast<std::size_t>(i)];
             if (c == '\r') { ++i; continue; }
             if (c == '\t') c = ' ';
             if (preserveNL && c == '\n')
@@ -2462,11 +2656,11 @@
       const float cw = _absoluteUsedW(*child, cbW);
       const float ch = _absoluteUsedH(*child, cbH, cw);
       float l, t;
-      if      (!child->computedStyle.left.raw.empty())   l = cb.L + child->computedStyle.left.resolve(cbW);
-      else if (!child->computedStyle.right.raw.empty())  l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - cw;
+      if      (!child->computedStyle.left.raw.empty())   l = cb.L + child->computedStyle.left.resolve(cbW) + child->computedStyle.marginLeft.resolve(cbW);
+      else if (!child->computedStyle.right.raw.empty())  l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - child->computedStyle.marginRight.resolve(cbW) - cw;
       else                                        l = cb.L;
-      if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH);
-      else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - ch;
+      if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH) + child->computedStyle.marginTop.resolve(cbW);
+      else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - child->computedStyle.marginBottom.resolve(cbW) - ch;
       else                                        t = cb.T;
       child->mRect = child->mPaintRECT =
         _snapRect(l, t, l + cw, t + ch);
@@ -2593,11 +2787,11 @@
       const float cw = _absoluteUsedW(*child, cbW);
       const float ch = _absoluteUsedH(*child, cbH, cw);
       float l, t;
-      if      (!child->computedStyle.left.raw.empty())   l = cb.L + child->computedStyle.left.resolve(cbW);
-      else if (!child->computedStyle.right.raw.empty())  l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - cw;
+      if      (!child->computedStyle.left.raw.empty())   l = cb.L + child->computedStyle.left.resolve(cbW) + child->computedStyle.marginLeft.resolve(cbW);
+      else if (!child->computedStyle.right.raw.empty())  l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - child->computedStyle.marginRight.resolve(cbW) - cw;
       else                                               l = cb.L;
-      if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH);
-      else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - ch;
+      if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH) + child->computedStyle.marginTop.resolve(cbW);
+      else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - child->computedStyle.marginBottom.resolve(cbW) - ch;
       else                                               t = cb.T;
       child->mRect = child->mPaintRECT = _snapRect(l, t, l + cw, t + ch);
       _layoutChild(child, g);
@@ -2618,7 +2812,7 @@
     for (const auto& ch : mChildren)
     {
       _refreshLayoutStyle(ch.get());
-      if (ch->computedStyle.display == "none" || ch->computedStyle.position == "absolute") continue;
+      if (ch->computedStyle.display == "none" || ch->computedStyle.position == "absolute" || _isBorderLegend(*ch)) continue;
       if (ch->computedStyle.display == "inline")
       { layoutInline(g, rect, rW, rH); return; }
     }
@@ -2635,7 +2829,7 @@
     float pendingMB   = 0.f;
     for (auto& child : mChildren)
     {
-      if (child->computedStyle.display == "none") continue;
+      if (child->computedStyle.display == "none" || _isBorderLegend(*child)) continue;
       const bool  isAbs = (child->computedStyle.position == "absolute");
       // Scrollbar children are excluded — _positionScrollbars() owns their rects.
       if (isAbs && (child.get() == mScrollbarV || child.get() == mScrollbarH || child.get() == mScrollCorner)) continue;
@@ -2654,14 +2848,14 @@
         const float h   = _absoluteUsedH(*child, cbH, w);
         // X: left → right → static-position (Chrome flex behaviour)
         float l;
-        if      (!child->computedStyle.left.raw.empty())  l = cb.L + child->computedStyle.left.resolve(cbW);
-        else if (!child->computedStyle.right.raw.empty()) l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - w;
-        else                                       l = _absFlexStaticPos(child.get(), cb, true,  w);
+        if      (!child->computedStyle.left.raw.empty())  l = cb.L + child->computedStyle.left.resolve(cbW) + child->computedStyle.marginLeft.resolve(cbW);
+        else if (!child->computedStyle.right.raw.empty()) l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - child->computedStyle.marginRight.resolve(cbW) - w;
+        else                                       l = _absFlexStaticPos(child.get(), cb, true,  w) + child->computedStyle.marginLeft.resolve(cbW);
         // Y: top → bottom → static-position (Chrome flex behaviour)
         float t;
-        if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH);
-        else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - h;
-        else                                        t = _absFlexStaticPos(child.get(), cb, false, h);
+        if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH) + child->computedStyle.marginTop.resolve(cbW);
+        else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - child->computedStyle.marginBottom.resolve(cbW) - h;
+        else                                        t = _absFlexStaticPos(child.get(), cb, false, h) + child->computedStyle.marginTop.resolve(cbW);
         if (_hasSubpixelIntent(*child, cbW, cbH))
           child->mRect = child->mPaintRECT = glint_rect(l, t, l + w, t + h);
         else
@@ -2915,12 +3109,36 @@
     glint_rect lastProbe;
     bool       haveProbe = false;
 
+    // The root box is the window; a page's body may have another width (width,
+    // min-width). Wider, its content keeps that and scrolls; narrower, it is
+    // at the left, or where auto margins put it.
+    const auto fitBody = [&](glint_rect& r) {
+      if (!scrollX || mParent) return;
+      const auto fixed = [&](const glint_length& l) {
+        const bool set = !l.raw.empty() && std::isdigit(static_cast<unsigned char>(l.raw[0])) && l.raw.back() != '%';
+        return set ? l.resolve(r.W()) : 0.f;
+      };
+      const float width = fixed(computedStyle.width);
+      const float viewW = r.W() + GetPaintRECT().W() - getContent().W();
+      const float free  = viewW - std::max(width, fixed(computedStyle.minWidth));
+      if (free < 0.f) r.R -= free;
+      else if (width > 0.f)
+      {
+        const bool autoL = computedStyle.marginLeft.isAuto(), autoR = computedStyle.marginRight.isAuto();
+        const float w = r.W() - free;
+        r.L += autoL ? (autoR ? free * 0.5f : free) : 0.f;
+        r.R = r.L + std::max(0.f, w);
+      }
+    };
+
     // ── "auto" overflow measurement — iterate to a stable X/Y decision ─────
     if (computedStyle.overflowY == "auto" || computedStyle.overflowX == "auto")
     {
       auto layoutForRect = [&](const glint_rect& r) {
-        if (computedStyle.display == "flex")
+        if (_isFlexDisplay(computedStyle.display))
           layoutFlex(g, r, r.W(), r.H());
+        else if (_isGridDisplay(computedStyle.display))
+          layoutGrid(g, r, r.W(), r.H());
         else if (_isTableDisplay(computedStyle.display))
           layoutTable(g, r, r.W(), r.H());
         else
@@ -2936,6 +3154,8 @@
         if (showSbarY) probe.R -= sbW;
         if (showSbarX) probe.B -= sbW;
         probe.R = std::max(probe.L, probe.R);
+        const float probeViewW = probe.W();
+        fitBody(probe);
         probe.B = std::max(probe.T, probe.B);
 
         _bumpLayoutPass();
@@ -2947,7 +3167,7 @@
         _measureContentExtent(probe, cW, cH);
 
         if (computedStyle.overflowY == "auto") showSbarY = (cH > probe.H());
-        if (computedStyle.overflowX == "auto") showSbarX = (cW > probe.W());
+        if (computedStyle.overflowX == "auto") showSbarX = (cW > probeViewW);
 
         if (showSbarX == prevShowSbarX && showSbarY == prevShowSbarY)
           break;
@@ -2964,6 +3184,7 @@
     if (showSbarY) contentR.R -= sbW;
     if (showSbarX) contentR.B -= sbW;
     contentR.R = std::max(contentR.L, contentR.R);
+    fitBody(contentR);
     contentR.B = std::max(contentR.T, contentR.B);
 
     // ── Main layout pass in the reduced content area ─────────────────────────
@@ -2975,8 +3196,10 @@
     if (!sameAsProbe)
     {
       _bumpLayoutPass();
-      if (computedStyle.display == "flex")
+      if (_isFlexDisplay(computedStyle.display))
         layoutFlex(g, contentR, contentR.W(), contentR.H());
+      else if (_isGridDisplay(computedStyle.display))
+        layoutGrid(g, contentR, contentR.W(), contentR.H());
       else if (_isTableDisplay(computedStyle.display))
         layoutTable(g, contentR, contentR.W(), contentR.H());
       else

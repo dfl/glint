@@ -208,6 +208,14 @@ inline glint_style_info glint_style_serialize(const glint_style& s)
     m["justify-content"]  = s.justifyContent;
     m["align-items"]      = s.alignItems;
     m["gap"]              = s.gap.raw;
+    m["column-gap"]       = s.columnGap.raw;
+    m["align-self"]       = s.alignSelf;
+    m["justify-items"]    = s.justifyItems;
+    m["grid-template-columns"] = s.gridTemplateColumns;
+    m["grid-template-rows"]    = s.gridTemplateRows;
+    m["grid-auto-rows"]   = s.gridAutoRows;
+    m["grid-column"]      = s.gridColumn;
+    m["grid-row"]         = s.gridRow;
     m["flex-grow"]        = ftos(s.flexGrow);
     m["flex-shrink"]      = s.flexShrink < 0.f ? std::string() : ftos(s.flexShrink);
     m["flex-basis"]       = s.flexBasis.raw;

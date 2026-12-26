@@ -110,6 +110,7 @@
 
 #include "glint_css_rule.hpp"
 #include "../glint_style.hpp"
+#include "../render/glint_gradient.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -143,7 +144,25 @@ public:
     if (prop == "color")               { style.color = val.c_str(); return; }
     if (prop == "background-color")    { style.backgroundColor = val.c_str(); return; }
     if (prop == "opacity")             { style.opacity = toFloat(val); return; }
-    if (prop == "background")          { style.background = val.c_str(); return; }
+    if (prop == "background")
+    {
+      const bool layered = glint_gradient::is_gradient_list(val);
+      style.background = layered ? "none" : val.c_str();
+      style.backgroundLayers = layered ? val : "none";
+      if (layered)
+      {
+        const auto layers = glint_gradient::layers(val);
+        if (!layers.back().color.empty()) style.backgroundColor = layers.back().color.c_str();
+      }
+      return;
+    }
+    if (prop == "background-image" && (val == "none" || glint_gradient::is_gradient_list(val)))
+    {
+      style.backgroundImageProp = "none";
+      style.backgroundGradient.clear();
+      style.backgroundLayers = val;
+      return;
+    }
     if (prop == "background-image" ||
         prop == "background-img")    { style.backgroundImageProp = val.c_str(); return; }   // -img: legacy alias
     if (prop == "background-size")     { style.backgroundSize     = val; return; }
@@ -196,6 +215,46 @@ public:
     if (prop == "box-shadow")         { applyBoxShadow(val, style); return; }
 
     // ── TYPOGRAPHY ───────────────────────────────────────────────────────────
+    if (prop == "font")
+    {
+      // [style || weight || variant || stretch] size[/line-height] family
+      if (toLower(val) == "inherit") { style.fontInherit = ~0u & ~unsigned(glint_style::kLetterSpacing); return; }
+      const auto parts = splitCssTokens(val);
+      std::string weight = "normal", slant = "normal";
+      for (size_t i = 0; i < parts.size(); ++i)
+      {
+        const std::string w = toLower(parts[i]);
+        const bool number = std::isdigit(static_cast<unsigned char>(w[0])) || w[0] == '.';
+        if (w == "italic" || w == "oblique") slant = w;
+        else if (w == "bold" || w == "bolder" || w == "lighter" || (number && w.find_first_not_of("0123456789") == std::string::npos)) weight = w;
+        else if (number && i + 1 < parts.size())
+        {
+          size_t family = i + 1;
+          std::string size = w, line = "normal";
+          if (const size_t slash = w.find('/'); slash != std::string::npos) { size = w.substr(0, slash); line = w.substr(slash + 1); }
+          std::string names;
+          for (; family < parts.size(); ++family) names += (names.empty() ? "" : " ") + parts[family];
+          applyOne("font-style", slant, style);
+          applyOne("font-weight", weight, style);
+          applyOne("font-size", size, style);
+          applyOne("line-height", line, style);
+          applyOne("font-family", names, style);
+          return;
+        }
+      }
+      return;
+    }
+    if (const unsigned bit = prop == "font-size" ? glint_style::kFontSize : prop == "font-weight" ? glint_style::kFontWeight
+                           : prop == "font-family" ? glint_style::kFontFamily : prop == "font-style" ? glint_style::kFontStyle
+                           : prop == "line-height" ? glint_style::kLineHeight : prop == "letter-spacing" ? glint_style::kLetterSpacing : 0u)
+    {
+      if (val == "inherit") { style.fontInherit |= bit; return; }
+      style.fontInherit &= ~bit;
+    }
+    if (prop == "letter-spacing") { style.letterSpacing = val == "normal" ? "0px" : val; return; }
+    if (prop == "text-transform") { style.textTransform = toLower(val); return; }
+    if (prop == "text-shadow")    { style.textShadow    = val; return; }
+    if (prop == "text-overflow")  { style.textOverflow  = toLower(val); return; }
     if (prop == "font-size")    { style.fontSize = val.c_str(); return; }
     if (prop == "line-height")
     {
@@ -206,23 +265,15 @@ public:
     }
     if (prop == "font-family")
     {
-      // Strip surrounding quotes and take the first comma-separated family name.
-      // Per CSS spec, elements inherit the resolved first family only.
+      // A list stays whole: skFont() takes the first family there is.
       std::string fam = val;
       // Remove surrounding whitespace
       const size_t fs = fam.find_first_not_of(" \t");
       const size_t fe = fam.find_last_not_of(" \t");
       if (fs == std::string::npos) { style.fontFamily = ""; return; }
       fam = fam.substr(fs, fe - fs + 1);
-      // Take first comma-separated family
-      const size_t comma = fam.find(',');
-      if (comma != std::string::npos) fam = fam.substr(0, comma);
-      // Strip surrounding quotes
-      const size_t qs = fam.find_first_not_of(" \t");
-      const size_t qe = fam.find_last_not_of(" \t");
-      if (qs != std::string::npos) fam = fam.substr(qs, qe - qs + 1);
-      if (fam.size() >= 2 && ((fam.front() == '"' && fam.back() == '"') ||
-                               (fam.front() == '\'' && fam.back() == '\'')))
+      if (fam.find(',') == std::string::npos && fam.size() >= 2
+          && ((fam.front() == '"' && fam.back() == '"') || (fam.front() == '\'' && fam.back() == '\'')))
         fam = fam.substr(1, fam.size() - 2);
       style.fontFamily = fam;
       return;
@@ -287,9 +338,54 @@ public:
     // ── LAYOUT ───────────────────────────────────────────────────────────────
     if (prop == "display")          { style.display        = val; return; }
     if (prop == "flex-direction")   { style.flexDirection  = val; return; }
+    if (prop == "outline")          { style.outline        = val; return; }
+    if (prop == "outline-offset")   { style.outlineOffset  = val; return; }
+    if (prop == "float")            { style.cssFloat       = toLower(val); return; }
+    if (prop == "accent-color")     { style.accentColor    = val; return; }
+    if (prop == "flex-wrap")        { style.flexWrap       = val; return; }
+    if (prop == "flex-flow")
+    {
+      for (const auto& w : splitCssTokens(val)) (w.find("wrap") != std::string::npos ? style.flexWrap : style.flexDirection) = w;
+      return;
+    }
     if (prop == "justify-content")  { style.justifyContent = val; return; }
-    if (prop == "align-items")      { style.alignItems     = val; return; }
-    if (prop == "gap")              { style.gap            = val.c_str(); return; }
+    if (prop == "align-items")      { style.alignItems = glint_style::sCssFlexDefaults && val == "flex-start" ? "start" : val; return; }
+    if (prop == "gap")
+    {
+      const auto two = splitCssTokens(val);   // row, then column
+      style.gap       = two.empty() ? val : two[0];
+      style.columnGap = two.size() > 1 ? two[1] : std::string();
+      return;
+    }
+    if (prop == "row-gap")          { style.gap            = val.c_str(); return; }
+    if (prop == "column-gap")       { style.columnGap      = val.c_str(); return; }
+    if (prop == "align-self")       { style.alignSelf      = val; return; }
+    if (prop == "align-content")    { style.alignContent   = val; return; }
+    if (prop == "justify-items")    { style.justifyItems   = val; return; }
+    if (prop == "place-items")
+    {
+      const auto two = splitCssTokens(val);
+      if (two.empty()) return;
+      style.alignItems   = two[0];
+      style.justifyItems = two.back();
+      return;
+    }
+    if (prop == "grid-template-columns") { style.gridTemplateColumns = val; return; }
+    if (prop == "grid-template-rows")    { style.gridTemplateRows    = val; return; }
+    if (prop == "grid-auto-rows")        { style.gridAutoRows        = val; return; }
+    if (prop == "grid-column")           { style.gridColumn          = val; return; }
+    if (prop == "grid-row")              { style.gridRow             = val; return; }
+    if (prop == "inset")
+    {
+      const auto t = splitCssTokens(val);
+      if (t.empty()) return;
+      style.top    = t[0];
+      style.right  = t.size() > 1 ? t[1] : t[0];
+      style.bottom = t.size() > 2 ? t[2] : t[0];
+      style.left   = t.size() > 3 ? t[3] : style.right.raw;
+      return;
+    }
+    if (prop == "content") return;   // read when ::before and ::after are made
     if (prop == "border-spacing")   { style.borderSpacing  = val.c_str(); return; }
     if (prop == "flex-grow")        { style.flexGrow       = std::max(0.f, toFloat(val)); return; }
     if (prop == "flex-shrink")      { style.flexShrink     = std::max(0.f, toFloat(val)); return; }
@@ -370,7 +466,14 @@ public:
     if (prop == "background-blend-mode") { style.backgroundBlendMode = val; return; }
     if (prop == "isolation")             { style.isolation           = val; return; }
     // ── MASK ──────────────────────────────────────────────────────────────────
-    if (prop == "mask")             { style.mask           = val; return; }
+    if (prop == "mask")             { style.mask = val; return; }
+    if (prop == "-webkit-mask")     { style.mask = val; return; }
+    if (prop == "-webkit-mask-composite")
+    {
+      const std::string low = toLower(val);
+      style.maskComposite = low == "xor" ? "exclude" : low == "source-in" ? "intersect" : low == "source-out" ? "subtract" : low == "source-over" ? "add" : low;
+      return;
+    }
     if (prop == "mask-mode")        { style.maskMode       = val; return; }
     if (prop == "mask-position")    { style.maskPosition   = val; return; }
     if (prop == "mask-size")        { style.maskSize       = val; return; }

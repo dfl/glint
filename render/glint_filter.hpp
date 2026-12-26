@@ -359,7 +359,22 @@ inline void CMHueRotate(SkColorMatrix& m, float degrees)
  *
  * Blur and drop-shadow are chained as separate img filters.
  */
-inline sk_sp<SkImageFilter> Build(const std::string& filterStr)
+/** A blur worked out at a half, a quarter... of the size: it looks the same once
+ *  the radius is large, for a fraction of the work on the CPU. */
+inline sk_sp<SkImageFilter> SmallBlur(float sigma, sk_sp<SkImageFilter> input)
+{
+  float k = 1.f;
+  while (sigma / (k * 2.f) >= 3.f && k < 8.f) k *= 2.f;
+  if (k == 1.f) return SkImageFilters::Blur(sigma, sigma, std::move(input));
+  const SkSamplingOptions linear(SkFilterMode::kLinear);
+  auto small = SkImageFilters::MatrixTransform(SkMatrix::Scale(1.f / k, 1.f / k), linear, std::move(input));
+  auto blurred = SkImageFilters::Blur(sigma / k, sigma / k, std::move(small));
+  return SkImageFilters::MatrixTransform(SkMatrix::Scale(k, k), linear, std::move(blurred));
+}
+
+/** @param backdrop  the filter reads what lies behind an element: large blurs
+ *                   may be worked out at a smaller size. */
+inline sk_sp<SkImageFilter> Build(const std::string& filterStr, bool backdrop = false)
 {
   if (filterStr.empty() || filterStr == "none") return nullptr;
 
@@ -381,7 +396,7 @@ inline sk_sp<SkImageFilter> Build(const std::string& filterStr)
     {
       float sigma = 0.f;
       if (!TryParseNum(arg, &sigma)) continue;
-      composed = SkImageFilters::Blur(sigma, sigma, std::move(composed));
+      composed = backdrop ? SmallBlur(sigma, std::move(composed)) : SkImageFilters::Blur(sigma, sigma, std::move(composed));
     }
     else if (name == "drop-shadow")
     {
@@ -532,7 +547,7 @@ inline void EndLayer(SkCanvas* canvas)
 inline void BeginBackdropLayer(SkCanvas* canvas, const glint_rect& bounds, const glint_style& style, const std::string& filterStr)
 {
   if (!canvas || filterStr.empty() || filterStr == "none") return;
-  auto filter = Build(filterStr);
+  auto filter = Build(filterStr, true);
   if (!filter) return;
   SkRect rect = SkRect::MakeLTRB(bounds.L, bounds.T, bounds.R, bounds.B);
   // Clip first so the layer compositing on restore cannot bleed outside the

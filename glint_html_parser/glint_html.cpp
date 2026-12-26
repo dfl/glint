@@ -5,6 +5,7 @@
 
 #include "../glint_core.hpp"
 #include "../components/glint_form.hpp"
+#include "../components/glint_inline_svg.hpp"
 #include "../components/glint_progress.hpp"
 #include "../components/glint_radio.hpp"
 #include "../components/glint_select.hpp"
@@ -157,7 +158,7 @@ bool isInlineLevelTag(const std::string& t)
     "a", "abbr", "b", "bdi", "bdo", "big", "br", "button", "cite", "code", "data", "del",
     "dfn", "em", "font", "i", "img", "input", "ins", "kbd", "label", "mark", "meter",
     "output", "progress", "q", "s", "samp", "select", "small", "span", "strong", "sub",
-    "sup", "textarea", "time", "tt", "u", "var" };
+    "sup", "svg", "textarea", "time", "tt", "u", "var" };
   for (const char* k : kTags) if (t == k) return true;
   return false;
 }
@@ -287,7 +288,7 @@ struct Translator
       }
       if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
       auto* el = lxb_dom_interface_element(n);
-      if (n->ns != LXB_NS_HTML) continue;   // inline <svg> / <math>: not supported yet
+      if (n->ns != LXB_NS_HTML && !(n->ns == LXB_NS_SVG && localName(el) == "svg")) continue;   // <math>: not supported
       const std::string tag = localName(el);
       if (handleMetaElement(el, tag)) continue;
       if (flattenRowGroups && (tag == "thead" || tag == "tbody" || tag == "tfoot"))
@@ -439,9 +440,11 @@ struct Translator
       if (getAttr(el, "height", h) && !h.empty()) GlintCssApply::applyOne("height", dim(h), node->style);
     }
     if (hasInlineStyle)
+    {
       // url()s in a style attribute are relative to the page.
-      GlintCssApply::apply(GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(inlineStyle, baseUrl)),
-                           node->style);
+      for (const auto& d : GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(inlineStyle, baseUrl)))
+        glint_document::setInlineStyle(node, d.property, d.value);
+    }
   }
 
   bool boolAttr(lxb_dom_element_t* el, const char* name)
@@ -489,6 +492,7 @@ struct Translator
       in->min          = toFloat(attrOr(el, "min"),  in->min);
       in->max          = toFloat(attrOr(el, "max"),  in->max);
       in->step         = toFloat(attrOr(el, "step"), in->step);
+      if (type == "range" && attrOr(el, "step").empty()) in->step = 1.f;
 
       std::string value;
       const bool hasValue = getAttr(el, "value", value);
@@ -538,18 +542,24 @@ struct Translator
       auto* sel = static_cast<glint_select*>(node);
       sel->name     = attrOr(el, "name");
       sel->disabled = boolAttr(el, "disabled");
+      sel->placeholder.clear();   // nothing selected shows nothing
       // <option>s, including those inside <optgroup>, in document order.
+      std::string group;
       std::function<void(lxb_dom_node_t*)> walk = [&](lxb_dom_node_t* p) {
         for (lxb_dom_node_t* n = p->first_child; n; n = n->next)
         {
           if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
           auto* oe = lxb_dom_interface_element(n);
           const std::string t = localName(oe);
-          if (t == "optgroup") { walk(n); continue; }
+          if (t == "optgroup") { group = attrOr(oe, "label"); walk(n); group.clear(); continue; }
           if (t != "option") continue;
           std::string label;
           if (!getAttr(oe, "label", label) || label.empty()) label = collapseWs(textContent(n));
           if (boolAttr(oe, "selected")) sel->selectedIndex = static_cast<int>(sel->options.size());
+          std::string value;
+          if (!getAttr(oe, "value", value)) value = label;
+          sel->optionValues.push_back(std::move(value));
+          sel->optionGroups.push_back(group);
           sel->options.push_back(std::move(label));
         }
       };
@@ -559,6 +569,8 @@ struct Translator
     }
     if (tag == "button")
     {
+      for (lxb_dom_node_t* n = lxb_dom_interface_node(el)->first_child; n; n = n->next)
+        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) return false;   // icons and such: ordinary children
       node->innerText = collapseWs(textContent(lxb_dom_interface_node(el)));
       return true;
     }
@@ -615,9 +627,40 @@ struct Translator
     return n;
   }
 
+  void buildSvg(lxb_dom_element_t* el, glint_element* node, glint_element* parent)
+  {
+    // Names keep their case here (viewBox).
+    for (lxb_dom_attr_t* a = lxb_dom_element_first_attribute(el); a; a = lxb_dom_element_next_attribute(a))
+    {
+      size_t nl = 0, vl = 0;
+      const lxb_char_t* n = lxb_dom_attr_qualified_name(a, &nl);
+      const lxb_char_t* v = lxb_dom_attr_value(a, &vl);
+      const std::string name(reinterpret_cast<const char*>(n), nl), value(v ? reinterpret_cast<const char*>(v) : "", v ? vl : 0);
+      if (name == "id")         node->id = value;
+      else if (name == "class") node->className = value;
+      else                      node->setAttribute(name, value);
+      if (name == "style")
+        for (const auto& d : GlintCssParser::parseInlineStyle(value)) glint_document::setInlineStyle(node, d.property, d.value);
+    }
+    node->setAttribute("data-glint-html", "");
+    node->syncBeforeLayout();
+    node->computedStyle = node->mergedStyleForLayout();
+    parent->addChild(node);
+    for (lxb_dom_node_t* n = lxb_dom_interface_node(el)->first_child; n; n = n->next)
+    {
+      if (n->type == LXB_DOM_NODE_TYPE_TEXT && !isAllWs(characterData(n))) node->innerText = characterData(n);
+      if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
+      auto* child = lxb_dom_interface_element(n);
+      size_t len = 0;
+      const auto* q = lxb_dom_element_qualified_name(child, &len);
+      buildSvg(child, new glint_svg_shape(std::string(reinterpret_cast<const char*>(q), len)), node);
+    }
+  }
+
   void buildElement(lxb_dom_element_t* el, const std::string& tag, glint_element* parent,
                     const std::string& marker = {})
   {
+    if (tag == "svg") { buildSvg(el, new glint_inline_svg(), parent); return; }
     if (tag == "br")
     {
       // Forced line break: a pre-line newline run.
@@ -739,6 +782,16 @@ glint_html_result glint_html_append(glint_element* parent, std::string_view html
   return parseFragmentInto(parent, html, opts);
 }
 
+void glint_html_use_as_page(glint_document& doc)
+{
+  glint_style::sCssFlexDefaults = true;
+  auto& s = doc.mCanvas.style;
+  s.display = "";
+  s.flexDirection = glint_style{}.flexDirection;
+  s.overflowX = s.overflowY = "auto";
+  s.scrollbarWidth = 0.f;   // macOS shows none at rest
+}
+
 glint_html_result glint_html_load_string(glint_document& doc, std::string_view html,
                                          glint_element* target, const std::string& baseUrl,
                                          const glint_html_options& opts)
@@ -777,7 +830,8 @@ glint_html_result glint_html_load_string(glint_document& doc, std::string_view h
       target->className = target->className.empty() ? v : std::string(target->className) + " " + v;
     if (getAttr(bodyEl, "style", v))
     {
-      GlintCssApply::apply(GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(v, baseUrl)), target->style);
+      for (const auto& d : GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(v, baseUrl)))
+        glint_document::setInlineStyle(target, d.property, d.value);
       target->notifyStyleChanged();
     }
     target->setAttribute("data-glint-html-root", "");   // see parseFragmentInto
