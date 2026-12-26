@@ -1133,6 +1133,13 @@ public:
   /** A click's default action, after its listeners: true when this element has
    *  one. glint_document::activate() asks the clicked element, then outwards. */
   virtual bool onActivate();
+  bool isEnabledButton() const
+  {
+    bool off = false;
+    if (std::string_view(tagName()) != "button" || isFormControlDisabled()) return false;
+    getAttribute("disabled", off);
+    return !off;
+  }
   /** Its <label> was clicked. */
   virtual void activateByLabel() {}
   /** A form: submit it, as `submitter` was clicked. */

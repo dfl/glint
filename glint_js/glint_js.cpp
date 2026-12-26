@@ -612,9 +612,7 @@ struct glint_js_runtime::impl
 
   GLINT_JS_FN(focused)
   {
-    auto* el = of(c)->doc.getFocusedNode();
-    if (el && el->mAcceptsFocus && !el->mTabStop && !el->mHasTabIndex) el = nullptr;   // text, to select
-    return JS_NewInt32(c, of(c)->handle(of(c)->visible(el)));
+    return JS_NewInt32(c, of(c)->handle(of(c)->visible(of(c)->doc.activeNode())));
   }
   GLINT_JS_FN(hit)
   {
@@ -757,7 +755,7 @@ struct glint_js_runtime::impl
   GLINT_JS_FN(focus)
   {
     GLINT_JS_NODE(n, a[0]);
-    if (JS_ToBool(c, a[1])) of(c)->doc.SetFocus(n->el); else n->el->Blur();
+    if (JS_ToBool(c, a[1])) of(c)->doc.focusFromScript(n->el); else n->el->Blur();
     return JS_UNDEFINED;
   }
 

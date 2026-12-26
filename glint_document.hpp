@@ -1054,7 +1054,32 @@ public:
   bool isFocusVisible() const
   {
     const auto* n = mFocusedNode;
-    return n && (n->consumesCtrlA() || (mFocusViaKeyboard && (n->mTabStop || n->mHasTabIndex)));
+    return n && (n->consumesCtrlA() || (mFocusViaKeyboard && (n->mTabStop || n->mHasTabIndex || mScriptFocus)));
+  }
+  /** The focused node, unless it only has the focus to have its text selected
+   *  (document.activeElement). */
+  glint_element* activeNode() const
+  {
+    auto* n = mFocusedNode;
+    return n && n->mAcceptsFocus && !n->mTabStop && !n->mHasTabIndex && !mScriptFocus ? nullptr : n;
+  }
+  /** focus() from a script: also buttons take it, which a click and Tab pass
+   *  over, as in WebKit. Enter and Space then press them. */
+  void focusFromScript(glint_element* node)
+  {
+    const bool button = node && std::string_view(node->tagName()) == "button";
+    if (!button || node->isEnabledButton()) SetFocus(node, button);
+  }
+
+  /** A click without a mouse. */
+  void click(glint_element* el)
+  {
+    glint_mouse_event e;
+    e.type = "click";
+    e.bubbles = e.cancelable = true;
+    const auto life = el->lifeToken();
+    el->dispatchDOMEvent(e);
+    if (!life.expired() && !e.defaultPrevented) activate(el);
   }
   /** The next keys are text for the focused field. */
   bool focusTakesText() const { return mFocusedNode && mFocusedNode->consumesCtrlA(); }
@@ -1083,9 +1108,10 @@ public:
    * then onFocusGained() + DOM "focus" (non-bubbling) on the new node.
    * Passing nullptr clears focus entirely.
    */
-  void SetFocus(glint_element* node)
+  void SetFocus(glint_element* node, bool fromScript = false)
   {
     if (mFocusedNode == node) return;
+    mScriptFocus = false;
 
     // A blur listener may destroy the node we're about to focus.
     const std::weak_ptr<void> nodeLife = node ? node->lifeToken() : std::weak_ptr<void>{};
@@ -1116,6 +1142,7 @@ public:
 
     if (node && nodeLife.expired()) node = nullptr;
     mFocusedNode = node;
+    mScriptFocus = fromScript && node;
 
     // Focus new node.
     if (mFocusedNode)
@@ -1239,6 +1266,11 @@ public:
     // A listener that destroyed the focused node (nulled by
     // _onComponentDestroyed) has handled the key.
     if (!mFocusedNode) return true;
+    if (_buttonFocused() && (key.vk == 0x0D || key.vk == ' ') && !key.ctrl && !key.alt)
+    {
+      if (key.vk == 0x0D && !key.repeat && !key.textOnly) click(mFocusedNode);
+      return true;
+    }
     return mFocusedNode->OnKeyDown(key);
   }
 
@@ -1258,6 +1290,7 @@ public:
     mFocusedNode->dispatchDOMEvent(e);
     if (e.defaultPrevented) return true;
     if (!mFocusedNode) return true;
+    if (_buttonFocused() && key.vk == ' ') { click(mFocusedNode); return true; }
     return mFocusedNode->OnKeyUp(key);
   }
   // ── Redraw ─────────────────────────────────────────────────────────────────
@@ -4517,6 +4550,8 @@ private:
   }
   glint_element* mActiveGestureNode = nullptr;
   bool             mFocusViaKeyboard = true;   // the last input was no click (:focus-visible)
+  bool             mScriptFocus = false;       // a button focused by a script
+  bool _buttonFocused() const { return mFocusedNode && (mScriptFocus || mFocusedNode->mHasTabIndex) && mFocusedNode->isEnabledButton(); }
   bool             mWindowFocus = true;
   bool             mPointerInWindow = false;
   float            mPointerX = 0.f;

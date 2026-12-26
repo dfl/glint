@@ -194,6 +194,29 @@ int main()
     expect(p, "or lacks a pixel", "[...document.querySelectorAll('span')].filter((s) => s.scrollWidth > s.clientWidth).length", "0");
   }
   {
+    // A script can focus a button: keys go to it and press it.
+    Page p("<form id=f><button type=button id=no>Cancel</button><button id=yes>Go</button><button id=off disabled>x</button></form>");
+    p.js->eval("var log = ''; const b = document.getElementById('no'), f = document.getElementById('f');"
+               "b.addEventListener('click', () => log += 'no '); f.addEventListener('submit', (e) => { e.preventDefault(); log += 'submit '; });"
+               "f.addEventListener('keydown', (e) => log += e.key + ' '); b.focus();");
+    expect(p, "it has the focus", "document.activeElement.id + b.matches(':focus-visible')", "notrue");
+    const auto press = [&](int vk, const char* text) {
+      glint_key_press k; k.vk = vk; std::strcpy(k.key, text);
+      p.doc.OnKeyDown(k); p.doc.OnKeyUp(k);
+    };
+    press(0x1B, "");
+    press(0x0D, "");
+    press(' ', " ");
+    expect(p, "Enter and Space press it", "log.replace(/Escape|Enter/g, (x) => x[1])", "s n no   no ");
+    p.js->eval("log = ''; document.getElementById('yes').focus();");
+    press(0x0D, "");
+    expect(p, "and submit a form", "log", "Enter submit ");
+    p.js->eval("document.getElementById('off').focus()");
+    expect(p, "a disabled one does not take it", "document.activeElement.id", "yes");
+    p.js->eval("b.focus(); b.blur()");
+    expect(p, "blur", "document.activeElement === document.body", "true");
+  }
+  {
     // Tab
     Page p("<style>.no { display: none; }</style><div class=no><input id=a></div><form hidden><input id=b></form>"
            "<input id=d><input id=e>");
