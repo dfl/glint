@@ -389,10 +389,10 @@
       const glint_rect cb = _containingBlockContent(c);
       const float w = _absoluteUsedW(*c, cb.W()), h = _absoluteUsedH(*c, cb.H(), w);
       const auto& s = c->computedStyle;
-      const float l = !s.left.raw.empty() ? cb.L + s.left.resolve(cb.W())
-                    : !s.right.raw.empty() ? cb.R - s.right.resolve(cb.W()) - w : cb.L;
-      const float t = !s.top.raw.empty() ? cb.T + s.top.resolve(cb.H())
-                    : !s.bottom.raw.empty() ? cb.B - s.bottom.resolve(cb.H()) - h : cb.T;
+      const float l = !s.left.raw.empty() ? cb.L + s.left.resolve(cb.W()) + s.marginLeft.resolve(cb.W())
+                    : !s.right.raw.empty() ? cb.R - s.right.resolve(cb.W()) - s.marginRight.resolve(cb.W()) - w : cb.L;
+      const float t = !s.top.raw.empty() ? cb.T + s.top.resolve(cb.H()) + s.marginTop.resolve(cb.W())
+                    : !s.bottom.raw.empty() ? cb.B - s.bottom.resolve(cb.H()) - s.marginBottom.resolve(cb.W()) - h : cb.T;
       c->mRect = c->mPaintRECT = _snapRect(l, t, l + w, t + h);
       _layoutChild(c, g);
     });

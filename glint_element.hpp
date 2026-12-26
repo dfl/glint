@@ -720,6 +720,7 @@ public:
   }
 
   /** Returns the inner rect after subtracting padding and border from all four sides. */
+  float mLegendExtra = 0.f;   // a fieldset with its legend on the border: see _layoutLegend()
   glint_rect getContent() const
   {
     const glint_rect& base = GetPaintRECT();
@@ -729,7 +730,7 @@ public:
     const float bL = computedStyle.resolvedBorderWidth(3);
     return glint_rect(
       base.L + static_cast<float>(computedStyle.paddingLeft)   + bL,
-      base.T + static_cast<float>(computedStyle.paddingTop)    + bT,
+      base.T + static_cast<float>(computedStyle.paddingTop)    + bT + mLegendExtra,
       base.R - static_cast<float>(computedStyle.paddingRight)  - bR,
       base.B - static_cast<float>(computedStyle.paddingBottom) - bB
     );
@@ -749,7 +750,7 @@ public:
     const float bL = computedStyle.resolvedBorderWidth(3);
     return glint_rect(
       base.L + bL,
-      base.T + bT,
+      base.T + bT + mLegendExtra,
       base.R - bR,
       base.B - bB
     );
@@ -2372,6 +2373,7 @@ public:
       return;
     }
 
+    _layoutLegend(g);
     if (computedStyle.display == "flex")
     {
       const glint_rect c = getContent();
@@ -2670,6 +2672,12 @@ public:
     {
       const float ext = std::fabs(cs.shadowOffsetX) + std::fabs(cs.shadowOffsetY)
                       + 3.f * std::fabs(cs.shadowBlur) + std::fabs(cs.shadowSpread) + 2.f;
+      grow(b.L - ext, b.T - ext, b.R + ext, b.B + ext);
+    }
+    if (!cs.outline.empty())
+    {
+      const auto o = _outlineOf(cs);
+      const float ext = o.width > 0.f ? std::max(0.f, o.width + o.offset) + 1.f : 0.f;
       grow(b.L - ext, b.T - ext, b.R + ext, b.B + ext);
     }
     for (const auto& m : _moreShadows(cs))

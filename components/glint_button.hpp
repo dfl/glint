@@ -426,6 +426,7 @@ protected:
 
     mActiveStyle = nullptr;
     _drawBorderSkia(canvas, active, mRect);
+    _drawOutline(canvas, active, mRect);
 
     if (hasTransform) canvas->restore();
   }

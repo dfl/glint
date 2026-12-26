@@ -618,7 +618,7 @@
     H.l(st.width); H.l(st.height);
     H.l(st.minWidth); H.l(st.maxWidth); H.l(st.minHeight); H.l(st.maxHeight);
     H.i(st.zIndex);
-    H.s(st.display); H.s(st.flexDirection); H.s(st.flexWrap); H.s(st.justifyContent);
+    H.s(st.display); H.s(st.flexDirection); H.s(st.flexWrap); H.s(st.cssFloat); H.s(st.outline); H.s(st.outlineOffset); H.s(st.accentColor); H.s(st.justifyContent);
     H.s(st.alignItems); H.l(st.gap); H.l(st.columnGap); H.s(st.alignSelf); H.s(st.justifyItems);
     H.s(st.gridTemplateColumns); H.s(st.gridTemplateRows); H.s(st.gridAutoRows); H.s(st.gridColumn); H.s(st.gridRow); H.l(st.borderSpacing); H.f(st.flexGrow); H.f(st.flexShrink); H.l(st.flexBasis);
     H.s(st.pointerEvents); H.s(st.cursor); H.s(st.userSelect); H.s(st.whiteSpace);
@@ -648,7 +648,7 @@
       // parent font-size, the em base for relative units).
       const auto& p = mParent->computedStyle;
       H.c(p.color); H.l(p.fontSize); H.f(p.lineHeight); H.f(p.lineHeightPx);
-      H.of(p.fontWeight); H.s(p.fontFamily); H.s(p.fontStyle); H.s(p.letterSpacing); H.s(p.textTransform); H.s(p.textShadow);
+      H.of(p.fontWeight); H.s(p.fontFamily); H.s(p.fontStyle); H.s(p.letterSpacing); H.s(p.textTransform); H.s(p.textShadow); H.s(p.accentColor);
       H.i(static_cast<int>(p.textAlign.value)); H.s(p.whiteSpace); H.s(p.userSelect);
     }
     float rootFontPx = 0.f, viewportW = 0.f, viewportH = 0.f;
@@ -794,7 +794,7 @@
     _IW_L(minWidth);  _IW_L(maxWidth);  _IW_L(minHeight);  _IW_L(maxHeight);
     _IW_F(zIndex);
     // Flex / layout
-    _IW_S(display);  _IW_S(flexDirection);  _IW_S(flexWrap);  _IW_S(justifyContent);
+    _IW_S(display);  _IW_S(flexDirection);  _IW_S(flexWrap);  _IW_S(cssFloat);  _IW_S(outline);  _IW_S(outlineOffset);  _IW_S(accentColor);  _IW_S(justifyContent);
     _IW_S(alignItems);  _IW_L(gap);  _IW_L(columnGap);  _IW_S(alignSelf);  _IW_S(justifyItems);
     _IW_S(gridTemplateColumns);  _IW_S(gridTemplateRows);  _IW_S(gridAutoRows);  _IW_S(gridColumn);  _IW_S(gridRow);  _IW_L(borderSpacing);  _IW_F(flexGrow);  _IW_F(flexShrink);  _IW_L(flexBasis);
     _IW_S(pointerEvents);  _IW_S(cursor);  _IW_S(userSelect);  _IW_S(whiteSpace);
@@ -884,6 +884,7 @@
       if (r.letterSpacing.empty()) r.letterSpacing = p.letterSpacing;
       if (r.textTransform.empty()) r.textTransform = p.textTransform;
       if (r.textShadow.empty())    r.textShadow    = p.textShadow;
+      if (r.accentColor.empty())   r.accentColor   = p.accentColor;
       if (r.fontInherit & glint_style::kFontSize)      r.fontSize = p.fontSize;
       if (r.fontInherit & glint_style::kFontWeight)    r.fontWeight = p.fontWeight;
       if (r.fontInherit & glint_style::kFontFamily)    r.fontFamily = p.fontFamily;
@@ -917,6 +918,9 @@
       if (!hasInlineColor && !hasCssColor)
         r.color = glint_color(255, 255, 255, 255);
     }
+
+    for (glint_length* side : { &r.left, &r.top, &r.right, &r.bottom })
+      if (side->raw == "auto") side->raw.clear();   // as if not set
 
     // display: contents: no box of its own, only its children count.
     if (r.display == "contents")

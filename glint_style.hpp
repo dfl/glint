@@ -2787,7 +2787,7 @@ struct glint_style
     , left(o.left), top(o.top), right(o.right), bottom(o.bottom), width(o.width), height(o.height)
     , minWidth(o.minWidth), maxWidth(o.maxWidth), minHeight(o.minHeight), maxHeight(o.maxHeight)
     , zIndex(o.zIndex)
-    , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection), flexWrap(o.flexWrap)
+    , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection), flexWrap(o.flexWrap), outline(o.outline), outlineOffset(o.outlineOffset), cssFloat(o.cssFloat), accentColor(o.accentColor)
     , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), columnGap(o.columnGap), alignSelf(o.alignSelf), justifyItems(o.justifyItems), gridTemplateColumns(o.gridTemplateColumns), gridTemplateRows(o.gridTemplateRows), gridAutoRows(o.gridAutoRows), gridColumn(o.gridColumn), gridRow(o.gridRow), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
     , overflowX(o.overflowX), overflowY(o.overflowY)
     , overflow(&overflowX, &overflowY)                   // rebind to THIS
@@ -2915,6 +2915,7 @@ struct glint_style
     whiteSpace      = o.whiteSpace;
     flexDirection   = o.flexDirection;
     flexWrap        = o.flexWrap;
+    outline = o.outline; outlineOffset = o.outlineOffset; cssFloat = o.cssFloat; accentColor = o.accentColor;
     justifyContent  = o.justifyContent;
     alignItems      = o.alignItems;
     gap             = o.gap;
@@ -3105,6 +3106,10 @@ struct glint_style
   std::string userSelect      = "";            // "" (auto) | "none" | "text" | "all"
   std::string whiteSpace      = "";            // "" (normal) | "nowrap" | "pre" | "pre-line" | "pre-wrap" | "break-spaces"
   std::string flexDirection   = "row";         // "row" | "column"
+  std::string outline;                         // CSS outline: "2px solid #fff"
+  std::string outlineOffset;                   // in px
+  std::string cssFloat;                        // CSS float: only takes a <legend> off its border
+  std::string accentColor;                     // CSS accent-color of checkboxes, radios and sliders; inherited
   std::string flexWrap;                        // "" / "nowrap" | "wrap" (rows only)
   /** CSS defaults for flex containers in pages: items stretch and shrink
    *  unless told otherwise. Off, unset means flex-start, and items shrink

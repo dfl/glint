@@ -1989,6 +1989,7 @@ private:
     mSlider->min  = min == std::numeric_limits<float>::lowest() ? 0.f : min;
     mSlider->max  = max == std::numeric_limits<float>::max() ? 100.f : max;
     mSlider->step = step;
+    mSlider->accent = computedStyle.accentColor == "auto" ? std::string() : computedStyle.accentColor;
   }
 
   void _buildDelegate()
@@ -2407,6 +2408,16 @@ private:
     if (mSlider)
     {
       _syncSliderRange();
+    }
+    if (const std::string& css = computedStyle.accentColor; mCheckbox || mRadio)
+    {
+      const bool own = !css.empty() && css != "auto";
+      const glint_color fill = own ? sk_color(css.c_str()).value : glint_color(255, 51, 153, 255);
+      // Dark on a light accent.
+      const bool light = fill.R * 299 + fill.G * 587 + fill.B * 114 > 150 * 1000;
+      const glint_color mark = own && light ? glint_color(255, 16, 20, 32) : glint_color(255, 255, 255, 255);
+      if (mCheckbox) { mCheckbox->checkedBg = fill; mCheckbox->checkmarkCol = mark; }
+      if (mRadio)    { mRadio->checkedCol = fill; mRadio->dotCol = mark; }
     }
     if (mCheckbox)
     {

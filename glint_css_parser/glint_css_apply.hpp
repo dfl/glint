@@ -338,6 +338,10 @@ public:
     // ── LAYOUT ───────────────────────────────────────────────────────────────
     if (prop == "display")          { style.display        = val; return; }
     if (prop == "flex-direction")   { style.flexDirection  = val; return; }
+    if (prop == "outline")          { style.outline        = val; return; }
+    if (prop == "outline-offset")   { style.outlineOffset  = val; return; }
+    if (prop == "float")            { style.cssFloat       = toLower(val); return; }
+    if (prop == "accent-color")     { style.accentColor    = val; return; }
     if (prop == "flex-wrap")        { style.flexWrap       = val; return; }
     if (prop == "flex-flow")
     {

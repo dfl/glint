@@ -55,6 +55,7 @@ public:
 
     const char* trackColor = "#444444";
     const char* thumbColor = "#ffffff";
+    std::string accent;         // CSS color of the track up to the thumb, if any
 
     std::function<void(float)> onChange;
 
@@ -176,6 +177,13 @@ private:
             mTrack->style.height          = trackHeight;
             mTrack->style.borderRadius    = trackHeight * 0.5f;
             mTrack->style.backgroundColor = trackColor;
+            if (accent.empty()) mTrack->style.backgroundLayers.clear();
+            else
+            {
+                char at[32];
+                std::snprintf(at, sizeof at, "%.2fpx", w > thumbSize ? t * (w - thumbSize) + thumbSize * 0.5f : 0.f);
+                mTrack->style.backgroundLayers = "linear-gradient(90deg, " + accent + " " + at + ", transparent " + at + ")";
+            }
         }
 
         if (mThumb)

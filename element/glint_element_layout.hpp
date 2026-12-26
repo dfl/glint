@@ -351,6 +351,7 @@
       const glint_element& child = *childPtr;
       const auto& cs = child.computedStyle;
       if (cs.display == "none" || cs.position == "absolute") continue;
+      if (_isBorderLegend(child)) continue;
       const float cw = childPrefW(child, contentRefW, refWDefinite);
       const float mL = cs.marginLeft.resolve(contentRefW);
       const float mR = cs.marginRight.resolve(contentRefW);
@@ -403,6 +404,7 @@
       const glint_element& child = *childPtr;
       const auto& cs = child.computedStyle;
       if (cs.display == "none" || cs.position == "absolute") continue;
+      if (_isBorderLegend(child)) continue;
       const bool isBlockLevel = (cs.display == "block" || cs.display == "flex" || cs.display == "grid") ||
                                 (!_isInlineLevelDisplay(cs.display) && child.innerText.empty() && !child.mChildren.empty());
       if (isBlockLevel)
@@ -504,9 +506,56 @@
   static void _forLayoutChildren(const glint_element& c, Fn&& fn)
   {
     for (const auto& ch : c.mChildren)
-      if (ch->computedStyle.display == "contents") _forLayoutChildren(*ch, fn);
+      if (_isBorderLegend(*ch)) continue;
+      else if (ch->computedStyle.display == "contents") _forLayoutChildren(*ch, fn);
       else fn(ch.get());
   }
+  // ── <legend> ──
+  // A fieldset's first legend sits on its top border, which stops for it, as
+  // in browsers. `float: left` keeps it inside, as a child like any other.
+  static bool _isTag(const glint_element& e, const char* tag) { return std::strcmp(e.tagName(), tag) == 0; }
+  static glint_element* _borderLegend(const glint_element& c)
+  {
+    if (c.mChildren.empty() || !_isTag(c, "fieldset")) return nullptr;
+    for (const auto& ch : c.mChildren)
+    {
+      const auto& s = ch->computedStyle;
+      if (!_isTag(*ch, "legend") || s.display == "none") continue;
+      return !s.cssFloat.empty() && s.cssFloat != "none" || s.position == "absolute" ? nullptr : ch.get();
+    }
+    return nullptr;
+  }
+  static bool _isBorderLegend(const glint_element& e)
+  {
+    return e.mParent && _isTag(e, "legend") && _borderLegend(*e.mParent) == &e;
+  }
+  /** Height the legend adds above the padding, beyond the border's own. */
+  static float _legendExtra(const glint_element& c, float contentW)
+  {
+    const glint_element* l = _borderLegend(c);
+    return l ? std::max(0.f, childPrefH(*l, 0.f, contentW) - c.computedStyle.resolvedBorderWidth(0)) : 0.f;
+  }
+  void _layoutLegend(glint_canvas* g)
+  {
+    mLegendExtra = 0.f;
+    glint_element* l = _borderLegend(*this);
+    if (!l) return;
+    const glint_rect box = GetPaintRECT(), c = getContent();
+    const auto& s = l->computedStyle;
+    const float w = std::min(c.W(), childPrefW(*l, c.W())), h = childPrefH(*l, 0.f, w);
+    mLegendExtra = std::max(0.f, h - computedStyle.resolvedBorderWidth(0));
+    const float x = c.L + s.marginLeft.resolve(c.W());
+    l->mRect = l->mPaintRECT = _snapRect(x, box.T, x + w, box.T + h);
+    _layoutChild(l, g);
+  }
+  /** The box its background and border are drawn in. */
+  glint_rect _decoratedBox() const
+  {
+    glint_rect r = mRect;
+    r.T += std::round(mLegendExtra * 0.5f);
+    return r;
+  }
+
   static const glint_element* _layoutParent(const glint_element& e)
   {
     const glint_element* p = e.mParent;
@@ -632,7 +681,7 @@
     const float brdB = c.computedStyle.resolvedBorderWidth(2);
     const float brdL = c.computedStyle.resolvedBorderWidth(3);
     const float brdR = c.computedStyle.resolvedBorderWidth(1);
-    const float insetT = padT + brdT;
+    const float insetT = padT + brdT + _legendExtra(c, std::max(0.f, refW - padL - padR - brdL - brdR));
     const float insetB = padB + brdB;
     const float insetL = padL + brdL;
     const float insetR = padR + brdR;
@@ -1061,6 +1110,7 @@
         result = std::max(result, mL + cw + mR);
       ++n;
     });
+    if (const auto* l = _borderLegend(c)) result = std::max(result, childPrefW(*l, contentRefW, refWDefinite));
     return insetL + result + insetR;
   }
 
@@ -1386,7 +1436,7 @@
     {
       const float insetL = c.computedStyle.left.resolve(cbW);
       const float insetR = c.computedStyle.right.resolve(cbW);
-      return _clampWidthToStyle(c, std::max(0.f, cbW - insetL - insetR), cbW);
+      return _clampWidthToStyle(c, std::max(0.f, cbW - insetL - insetR - c.computedStyle.marginLeft.resolve(cbW) - c.computedStyle.marginRight.resolve(cbW)), cbW);
     }
     return std::max(0.f, childPrefW(c, cbW));
   }
@@ -1399,7 +1449,7 @@
     {
       const float insetT = c.computedStyle.top.resolve(cbH);
       const float insetB = c.computedStyle.bottom.resolve(cbH);
-      return _clampHeightToStyle(c, std::max(0.f, cbH - insetT - insetB), cbH);
+      return _clampHeightToStyle(c, std::max(0.f, cbH - insetT - insetB - c.computedStyle.marginTop.resolve(usedW) - c.computedStyle.marginBottom.resolve(usedW)), cbH);
     }
     return std::max(0.f, childPrefH(c, cbH, usedW));
   }
@@ -1786,14 +1836,14 @@
       const float h = _absoluteUsedH(*child, cbH, w);
       // X: left → right → static-position (Chrome flex behaviour)
       float l;
-      if      (!child->computedStyle.left.raw.empty())  l = cb.L + child->computedStyle.left.resolve(cbW);
-      else if (!child->computedStyle.right.raw.empty()) l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - w;
-      else                                       l = _absFlexStaticPos(child, cb, true,  w);
+      if      (!child->computedStyle.left.raw.empty())  l = cb.L + child->computedStyle.left.resolve(cbW) + child->computedStyle.marginLeft.resolve(cbW);
+      else if (!child->computedStyle.right.raw.empty()) l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - child->computedStyle.marginRight.resolve(cbW) - w;
+      else                                       l = _absFlexStaticPos(child, cb, true,  w) + child->computedStyle.marginLeft.resolve(cbW);
       // Y: top → bottom → static-position (Chrome flex behaviour)
       float t;
-      if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH);
-      else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - h;
-      else                                        t = _absFlexStaticPos(child, cb, false, h);
+      if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH) + child->computedStyle.marginTop.resolve(cbW);
+      else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - child->computedStyle.marginBottom.resolve(cbW) - h;
+      else                                        t = _absFlexStaticPos(child, cb, false, h) + child->computedStyle.marginTop.resolve(cbW);
       if (_hasSubpixelIntent(*child, cbW, cbH))
         child->mRect = child->mPaintRECT = glint_rect(l, t, l + w, t + h);
       else
@@ -2209,7 +2259,7 @@
       _refreshLayoutStyle(child);
       textStyle = &child->computedStyle;
       const std::string childText = glint_text_style::shown(child->innerText, child->computedStyle);
-      if (child->computedStyle.display == "none") continue;
+      if (child->computedStyle.display == "none" || _isBorderLegend(*child)) continue;
       if (child->computedStyle.position == "absolute") continue;
 
       const auto& disp = child->computedStyle.display;
@@ -2594,11 +2644,11 @@
       const float cw = _absoluteUsedW(*child, cbW);
       const float ch = _absoluteUsedH(*child, cbH, cw);
       float l, t;
-      if      (!child->computedStyle.left.raw.empty())   l = cb.L + child->computedStyle.left.resolve(cbW);
-      else if (!child->computedStyle.right.raw.empty())  l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - cw;
+      if      (!child->computedStyle.left.raw.empty())   l = cb.L + child->computedStyle.left.resolve(cbW) + child->computedStyle.marginLeft.resolve(cbW);
+      else if (!child->computedStyle.right.raw.empty())  l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - child->computedStyle.marginRight.resolve(cbW) - cw;
       else                                        l = cb.L;
-      if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH);
-      else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - ch;
+      if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH) + child->computedStyle.marginTop.resolve(cbW);
+      else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - child->computedStyle.marginBottom.resolve(cbW) - ch;
       else                                        t = cb.T;
       child->mRect = child->mPaintRECT =
         _snapRect(l, t, l + cw, t + ch);
@@ -2725,11 +2775,11 @@
       const float cw = _absoluteUsedW(*child, cbW);
       const float ch = _absoluteUsedH(*child, cbH, cw);
       float l, t;
-      if      (!child->computedStyle.left.raw.empty())   l = cb.L + child->computedStyle.left.resolve(cbW);
-      else if (!child->computedStyle.right.raw.empty())  l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - cw;
+      if      (!child->computedStyle.left.raw.empty())   l = cb.L + child->computedStyle.left.resolve(cbW) + child->computedStyle.marginLeft.resolve(cbW);
+      else if (!child->computedStyle.right.raw.empty())  l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - child->computedStyle.marginRight.resolve(cbW) - cw;
       else                                               l = cb.L;
-      if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH);
-      else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - ch;
+      if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH) + child->computedStyle.marginTop.resolve(cbW);
+      else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - child->computedStyle.marginBottom.resolve(cbW) - ch;
       else                                               t = cb.T;
       child->mRect = child->mPaintRECT = _snapRect(l, t, l + cw, t + ch);
       _layoutChild(child, g);
@@ -2750,7 +2800,7 @@
     for (const auto& ch : mChildren)
     {
       _refreshLayoutStyle(ch.get());
-      if (ch->computedStyle.display == "none" || ch->computedStyle.position == "absolute") continue;
+      if (ch->computedStyle.display == "none" || ch->computedStyle.position == "absolute" || _isBorderLegend(*ch)) continue;
       if (ch->computedStyle.display == "inline")
       { layoutInline(g, rect, rW, rH); return; }
     }
@@ -2767,7 +2817,7 @@
     float pendingMB   = 0.f;
     for (auto& child : mChildren)
     {
-      if (child->computedStyle.display == "none") continue;
+      if (child->computedStyle.display == "none" || _isBorderLegend(*child)) continue;
       const bool  isAbs = (child->computedStyle.position == "absolute");
       // Scrollbar children are excluded — _positionScrollbars() owns their rects.
       if (isAbs && (child.get() == mScrollbarV || child.get() == mScrollbarH || child.get() == mScrollCorner)) continue;
@@ -2786,14 +2836,14 @@
         const float h   = _absoluteUsedH(*child, cbH, w);
         // X: left → right → static-position (Chrome flex behaviour)
         float l;
-        if      (!child->computedStyle.left.raw.empty())  l = cb.L + child->computedStyle.left.resolve(cbW);
-        else if (!child->computedStyle.right.raw.empty()) l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - w;
-        else                                       l = _absFlexStaticPos(child.get(), cb, true,  w);
+        if      (!child->computedStyle.left.raw.empty())  l = cb.L + child->computedStyle.left.resolve(cbW) + child->computedStyle.marginLeft.resolve(cbW);
+        else if (!child->computedStyle.right.raw.empty()) l = cb.L + cbW - child->computedStyle.right.resolve(cbW) - child->computedStyle.marginRight.resolve(cbW) - w;
+        else                                       l = _absFlexStaticPos(child.get(), cb, true,  w) + child->computedStyle.marginLeft.resolve(cbW);
         // Y: top → bottom → static-position (Chrome flex behaviour)
         float t;
-        if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH);
-        else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - h;
-        else                                        t = _absFlexStaticPos(child.get(), cb, false, h);
+        if      (!child->computedStyle.top.raw.empty())    t = cb.T + child->computedStyle.top.resolve(cbH) + child->computedStyle.marginTop.resolve(cbW);
+        else if (!child->computedStyle.bottom.raw.empty()) t = cb.T + cbH - child->computedStyle.bottom.resolve(cbH) - child->computedStyle.marginBottom.resolve(cbW) - h;
+        else                                        t = _absFlexStaticPos(child.get(), cb, false, h) + child->computedStyle.marginTop.resolve(cbW);
         if (_hasSubpixelIntent(*child, cbW, cbH))
           child->mRect = child->mPaintRECT = glint_rect(l, t, l + w, t + h);
         else
