@@ -33,6 +33,12 @@ struct glint_key_press
   bool shift    = false;
   bool ctrl     = false;
   bool alt      = false;
+  bool repeat   = false;  // the key is held down
+  // Hosts that send a key and its text as two presses (macOS: the text comes
+  // back from the input method) name the character in the first, so that
+  // scripts get one event with both, and mark the second.
+  char key[33]  = {};     // what the key types, when utf8 follows in another press
+  bool textOnly = false;  // that other press: text for the focused field
 };
 
 // ── glint_point ──────────────────────────────────────────────────────────────

@@ -446,6 +446,33 @@ void windowChecks()
     check(shown(c) && !shown(b), "focus-visible: Tab shows it");
   }
 
+  // macOS sends a key, then its text: a listener that prevents the first keeps the text out.
+  {
+    Doc d;
+    glint_html_load_string(d.doc, "<div id=a></div>");
+    auto* a = d.doc.mCanvas.mChildren.at(0).get();
+    a->mAcceptsFocus = true;
+    d.doc.SetFocus(a);
+    bool stop = false, repeat = false;
+    std::string typed;
+    a->addEventListener("keydown", [&](glint_event& e) {
+      const auto& k = static_cast<glint_keyboard_event&>(e);
+      repeat = k.repeat;
+      typed  = k.key.key;
+      if (stop) e.preventDefault();
+    });
+    glint_key_press k;
+    k.vk = 'F'; k.key[0] = 'f'; k.repeat = true;
+    d.doc.OnKeyDown(k);
+    check(!d.doc.mKeyPrevented && repeat && typed == "f", "keydown: a listener sees the character and the repeat");
+    stop = true;
+    d.doc.OnKeyDown(k);
+    check(d.doc.mKeyPrevented, "keydown: prevented, the host leaves the text out");
+    stop = false;
+    d.doc.OnKeyDown(k);
+    check(!d.doc.mKeyPrevented, "keydown: the next key starts afresh");
+  }
+
   // text-align moves a line of text and inline elements together.
   {
     Doc d;

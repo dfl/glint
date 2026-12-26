@@ -65,7 +65,7 @@ public:
                       float deltaX = 0.f, float deltaY = 0.f,
                       float magnification = 0.f, float rotation = 0.f,
                       bool isInertial = false, bool hasPreciseDeltas = false);
-  void _handleKeyDown(const glint_key_press& kp);
+  bool _handleKeyDown(const glint_key_press& kp);   // false: a listener prevented it
   void _handleKeyUp(const glint_key_press& kp);
   void _handleAnimationTimer();
   void _viewDidMoveToWindow(void* nsWindowRef);
