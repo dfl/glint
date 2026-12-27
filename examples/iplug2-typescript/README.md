@@ -54,9 +54,12 @@ stylesheet changes. `npm run build` checks the types and bundles the page into `
 - `ui/src/host.ts`: the plugin as the page sees it, typed. Start here.
 - `ui/src/index.ts`, `knob.ts`, `scope.ts`: the page.
 - `ui/src/mock.ts`: the plugin's part in `npm run dev`; not in the plugin's build.
-- `patches/`: a fix for iPlug2's Linux WebView, which could crash the host when its window
-  closes. Only `EXAMPLE_UI=WEBVIEW` needs it. `setup.sh` applies it.
+- `patches/`, applied by `setup.sh`: on Windows the editor's window at the display's scale
+  in the app, VST3 and CLAP, and OLE started before audio (for dropped files); a fix for
+  iPlug2's Linux WebView, which could crash the host when its window closes (only
+  `EXAMPLE_UI=WEBVIEW` needs that one).
 - `../../adapters/iplug2`: iPlug2's `IWebView` on glint, for any iPlug2 plugin with a web UI.
+  Its `AGENTS.md` has the rules for such a plugin: CMake, the page, Windows, CI.
 
 ## For a plugin of your own
 

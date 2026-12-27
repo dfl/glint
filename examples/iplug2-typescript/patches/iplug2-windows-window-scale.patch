@@ -1,0 +1,144 @@
+--- a/IPlug/APP/IPlugAPP_dialog.cpp
++++ b/IPlug/APP/IPlugAPP_dialog.cpp
+@@ -1242,7 +1242,15 @@
+       return FALSE;
+   }
+   return TRUE;
++}
++
++#if defined OS_WIN && defined NO_IGRAPHICS
++// The page draws a fixed-size editor at the display's scale
++static float AppWindowScale(HWND hWnd, IPlugAPP* pPlug)
++{
++  return pPlug->GetHostResizeEnabled() ? 1.f : GetScaleForHWND(hWnd);
+ }
++#endif
+ 
+ static void ClientResize(HWND hWnd, int width, int height)
+ {
+@@ -1297,7 +1305,12 @@
+         DBGMSG("couldn't attach gui\n");
+       }
+ 
++#if defined OS_WIN && defined NO_IGRAPHICS
++      const float windowScale = AppWindowScale(hwndDlg, pPlug);
++      ClientResize(hwndDlg, static_cast<int>(pPlug->GetEditorWidth() * windowScale + 0.5f), static_cast<int>(pPlug->GetEditorHeight() * windowScale + 0.5f));
++#else
+       ClientResize(hwndDlg, pPlug->GetEditorWidth(), pPlug->GetEditorHeight());
++#endif
+       sPlugWindowOpen = true;
+ 
+       ShowWindow(hwndDlg, SW_SHOW);
+@@ -1606,6 +1619,17 @@
+       mmi->ptMinTrackSize.y = static_cast<LONG>(static_cast<float>(mmi->ptMinTrackSize.y) * scale);
+       mmi->ptMaxTrackSize.x = static_cast<LONG>(static_cast<float>(mmi->ptMaxTrackSize.x) * scale);
+       mmi->ptMaxTrackSize.y = static_cast<LONG>(static_cast<float>(mmi->ptMaxTrackSize.y) * scale);
++
++      // The limits are for the editor; the window has a frame and a menu too
++      RECT client, window;
++      GetClientRect(hwndDlg, &client);
++      GetWindowRect(hwndDlg, &window);
++      const LONG frameW = (window.right - window.left) - client.right;
++      const LONG frameH = (window.bottom - window.top) - client.bottom;
++      mmi->ptMinTrackSize.x += frameW;
++      mmi->ptMinTrackSize.y += frameH;
++      mmi->ptMaxTrackSize.x += frameW;
++      mmi->ptMaxTrackSize.y += frameH;
+ #endif
+       
+       return 0;
+@@ -1645,6 +1669,11 @@
+ 
+       int w = pPlug->GetEditorWidth(); 
+       int h = pPlug->GetEditorHeight();
++#ifdef NO_IGRAPHICS
++      const float windowScale = AppWindowScale(hwndDlg, pAppHost->GetPlug());
++      w = static_cast<int>(w * windowScale + 0.5f);
++      h = static_cast<int>(h * windowScale + 0.5f);
++#endif
+ 
+       SetWindowPos(hwndDlg, 0, rect->left, rect->top, w + ptDiff.x, h + ptDiff.y, 0);
+ 
+--- a/IPlug/APP/IPlugAPP_main.cpp
++++ b/IPlug/APP/IPlugAPP_main.cpp
+@@ -151,6 +151,8 @@
+ #endif
+     gHINSTANCE = hInstance;
+     
++    // Dropping files needs OLE in a single-threaded apartment; first, before audio starts COM
++    OleInitialize(nullptr);
+     InitCommonControls();
+     gScrollMessage = RegisterWindowMessage("MSWHEEL_ROLLMSG");
+ 
+--- a/IPlug/CLAP/IPlugCLAP.cpp
++++ b/IPlug/CLAP/IPlugCLAP.cpp
+@@ -1068,8 +1068,9 @@
+   
+   if (HasUI())
+   {
+-    *pWidth = GetEditorWidth();
+-    *pHeight = GetEditorHeight();
++    const float scale = GetHostResizeEnabled() ? 1.f : GetWindowScale();
++    *pWidth = static_cast<uint32_t>(GetEditorWidth() * scale + 0.5f);
++    *pHeight = static_cast<uint32_t>(GetEditorHeight() * scale + 0.5f);
+     
+     return true;
+   }
+--- a/IPlug/Extras/WebView/IPlugWebViewEditorDelegate.h
++++ b/IPlug/Extras/WebView/IPlugWebViewEditorDelegate.h
+@@ -56,6 +56,21 @@
+   
+   //IEditorDelegate
+   void* OpenWindow(void* pParent) override;
++
++#ifdef OS_WIN
++  // The page draws at the display's scale, so the window has to be that much larger
++  void SetScreenScale(float scale) override { mHostScale = scale; }
++
++  float GetWindowScale() const override
++  {
++    if (mHostScale > 0.f)
++      return mHostScale;
++
++    using GetDpiForSystemFunc = UINT(WINAPI*)();
++    static const auto getDpi = reinterpret_cast<GetDpiForSystemFunc>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForSystem"));
++    return getDpi ? static_cast<float>(getDpi()) / USER_DEFAULT_SCREEN_DPI : 1.f;
++  }
++#endif
+   
+   void CloseWindow() override
+   {
+@@ -241,6 +256,9 @@
+   int mMaxJSStringLength = kDefaultMaxJSStringLength;
+   std::function<void()> mEditorInitFunc = nullptr;
+   void* mView = nullptr;
++#ifdef OS_WIN
++  float mHostScale = 0.f; // 0: the host has not said
++#endif
+   
+ private:
+   IKeyPress ConvertToIKeyPress(uint32_t keyCode, const char* utf8, bool shift, bool ctrl, bool alt)
+--- a/IPlug/IPlugEditorDelegate.h
++++ b/IPlug/IPlugEditorDelegate.h
+@@ -347,6 +347,9 @@
+    * @param scale The new screen scale*/
+   virtual void SetScreenScale(float scale) {}
+ 
++  /** @return Window pixels per editor unit, for hosts that ask for a fixed-size editor's window size in pixels */
++  virtual float GetWindowScale() const { return 1.f; }
++
+   friend class IPlugAPP;
+   friend class IPlugAAX;
+   friend class IPlugVST2;
+--- a/IPlug/VST3/IPlugVST3_View.h
++++ b/IPlug/VST3/IPlugVST3_View.h
+@@ -97,7 +97,8 @@
+     
+     if (mOwner.HasUI())
+     {
+-      *pSize = Steinberg::ViewRect(0, 0, mOwner.GetEditorWidth(), mOwner.GetEditorHeight());
++      const float scale = mOwner.GetHostResizeEnabled() ? 1.f : mOwner.GetWindowScale();
++      *pSize = Steinberg::ViewRect(0, 0, static_cast<int>(mOwner.GetEditorWidth() * scale + 0.5f), static_cast<int>(mOwner.GetEditorHeight() * scale + 0.5f));
+       
+       return Steinberg::kResultTrue;
+     }
