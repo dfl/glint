@@ -999,6 +999,38 @@ int main()
     expect(p, "nor once disconnected", "log.length", "2");
   }
   {
+    // A stretched item's cross size is definite (Flexbox 9.8): % sizes inside resolve against it.
+    // A canvas whose % height can't resolve yet takes its bitmap's aspect ratio (CSS 2.1 10.6.2),
+    // so a page that sizes the bitmap from the box never grows the box.
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, "<style>body { margin: 0; } canvas { display: block; width: 100%; height: 100%; }</style>"
+           "<div style='display:flex;height:120px;width:300px'><div style='width:50px'><canvas id=c width=50 height=300></canvas></div>"
+           "<div style='flex:1'><div id=d style='height:100%'></div></div></div>"
+           "<div style='display:flex;flex-direction:column;width:200px;height:100px'><div><div id=e style='width:50%;height:10px'></div></div></div>"
+           "<div style='display:flex;width:400px'><div style='width:100px;height:80px'></div><div style='flex:1 1 200px'><canvas id=k width=600 height=100></canvas></div></div>"
+           "<div style='display:flex;flex-wrap:wrap;align-items:stretch;width:400px'><div style='width:100px;height:80px'></div>"
+           "<div style='flex:1 1 200px;min-height:64px'><canvas id=m width=600 height=100></canvas></div></div>"
+           "<div style='display:grid;height:48px;width:200px'><div><canvas id=n width=600 height=100></canvas></div></div>");
+    p.js = std::make_unique<glint_js_runtime>(p.doc);   // reads the canvases' width and height
+    p.doc.updateStyleAndLayout();
+    p.js->eval("var size = (i) => { var r = document.getElementById(i).getBoundingClientRect(); return r.width + 'x' + r.height; }");
+    expect(p, "a fixed-height row: the canvas in a stretched item is the row's height", "size('c')", "50x120");
+    expect(p, "and a div with height 100%", "document.getElementById('d').getBoundingClientRect().height", "120");
+    expect(p, "a column: width 50% of the stretched item", "document.getElementById('e').getBoundingClientRect().width", "100");
+    expect(p, "an auto-height row: the canvas is the line's height", "size('k')", "300x80");
+    expect(p, "a wrapping row", "size('m')", "300x80");
+    expect(p, "a grid row", "size('n')", "200x48");
+    p.js->eval("var ro = new ResizeObserver((es) => es.forEach((e) => { var c = e.target, r = c.getBoundingClientRect();"
+               " c.width = r.width * 2; c.height = r.height * 2; }));"
+               "['c', 'k', 'm', 'n'].forEach((i) => ro.observe(document.getElementById(i)));");
+    for (int i = 0; i < 5; ++i) { p.js->pump(); p.doc.updateStyleAndLayout(); }
+    expect(p, "sized from their boxes, the canvases keep their boxes", "['c', 'k', 'm', 'n'].map(size).join(' ')", "50x120 300x80 300x80 200x48");
+    expect(p, "and their bitmaps follow", "['c', 'k', 'm', 'n'].map((i) => document.getElementById(i).width + 'x' + document.getElementById(i).height).join(' ')",
+           "100x240 600x160 600x160 400x96");
+    glint_style::sCssFlexDefaults = false;
+  }
+  {
     // MutationObserver: attribute changes made through the DOM, delivered after the script.
     Page p("<button id=a aria-pressed=false></button><div id=w><span id=c></span></div>");
     p.js->eval("var log = []; var a = document.getElementById('a');"
