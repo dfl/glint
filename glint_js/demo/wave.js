@@ -20,7 +20,7 @@ const viz = { slice: -1, step: -1 };
 const FLASH_MS = 180;
 let hitAt = 0;
 
-// From web/jungle/main.ts, less its types and page state.
+// A plugin's spectrogram, less its types and page state.
 let spectrumCache = null;
 const SPECTRUM_PALETTE = [[13, 19, 54], [24, 90, 140], [63, 214, 232], [220, 240, 255], [255, 140, 80]];
 

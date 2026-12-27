@@ -42,9 +42,14 @@ static void press(glint_page& page, char kind)   // u: arrow up, t: Tab, s: Spac
 {
   const unichar ch = kind == 'u' ? NSUpArrowFunctionKey : kind == 't' ? '\t' : ' ';
   NSString* key = [NSString stringWithFormat:@"%C", ch];
-  [(__bridge NSView*) page.nativeView() keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
-    modifierFlags:kind == 'u' ? NSEventModifierFlagFunction : 0 timestamp:0 windowNumber:gWindow.windowNumber context:nil
-    characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:kind == 'u' ? 126 : kind == 't' ? 48 : 49]];
+  const auto event = [&](NSEventType type) {
+    return [NSEvent keyEventWithType:type location:NSZeroPoint
+      modifierFlags:kind == 'u' ? NSEventModifierFlagFunction : 0 timestamp:0 windowNumber:gWindow.windowNumber context:nil
+      characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:kind == 'u' ? 126 : kind == 't' ? 48 : 49];
+  };
+  NSView* view = (__bridge NSView*) page.nativeView();
+  [view keyDown:event(NSEventTypeKeyDown)];
+  [view keyUp:event(NSEventTypeKeyUp)];
 }
 
 // As VoiceOver sees it: "role value", "" when there is none of that name
@@ -120,7 +125,8 @@ static void mouse(glint_page& page, char kind, int x, int y)
 }
 static void press(glint_page& page, char kind)   // u: arrow up, t: Tab, s: Space
 {
-  ::SendMessageW(static_cast<HWND>(page.nativeView()), WM_KEYDOWN, kind == 'u' ? VK_UP : kind == 't' ? VK_TAB : VK_SPACE, 0);
+  for (const UINT message : { WM_KEYDOWN, WM_KEYUP })
+    ::SendMessageW(static_cast<HWND>(page.nativeView()), message, kind == 'u' ? VK_UP : kind == 't' ? VK_TAB : VK_SPACE, 0);
 }
 #endif
 
