@@ -62,6 +62,8 @@ for it.
   `%` and `vh` together with `px`), `::before`, `::after` and `display: grid`
   work. Limits: no `var()` in `@keyframes`, no named grid lines or areas, no
   `grid-auto-flow: column`, only `srgb` in `color-mix()`.
+- A character the font has no glyph for (emoji, arrows, symbols) is drawn with
+  a system font that has one.
 - `style.setProperty('--x', v)` restyles only the elements that read variables.
   Set it on the smallest element that needs it, not on `:root`.
 - Without `sCssFlexDefaults` (see Porting a web page), `align-items: flex-start`
