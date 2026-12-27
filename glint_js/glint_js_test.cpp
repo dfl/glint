@@ -327,6 +327,30 @@ int main()
     check(p, "a script changes it", at(10, 10) == "ffffff" && at(90, 90) == "ff0000");
   }
   {
+    // A transform on a box with a drop-shadow applies once.
+    Page p(R"(<style>body { margin: 0; } body > * { position: absolute; top: 0; width: 20px; height: 40px; background: #f00;
+        filter: drop-shadow(1px 2px 1px rgba(0, 0, 0, 0.5)); transform-origin: 50% 100%; }
+      #f { left: 0; transform: perspective(40px) rotateX(180deg); }
+      #t { left: 50px; transform: translateY(30px); }
+      #s { left: 100px; transform: scaleY(-1); }
+      #n { left: 150px; })</style>
+      <div id=f></div><div id=t></div><div id=s></div><div id=n></div>)");
+    const auto at = [&](int x, int y) {
+      SkBitmap b;
+      b.allocN32Pixels(200, 120);
+      SkCanvas c(b);
+      c.clear(SK_ColorWHITE);
+      p.doc.DrawToCanvas(c);
+      char hex[8];
+      std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
+      return std::string(hex);
+    };
+    check(p, "rotateX(180deg) flips it under its origin", at(10, 60) == "ff0000" && at(10, 20) == "ffffff");
+    check(p, "translate moves it", at(60, 65) == "ff0000" && at(60, 10) == "ffffff");
+    check(p, "scaleY(-1) flips it", at(110, 75) == "ff0000" && at(110, 20) == "ffffff");
+    check(p, "with the shadow, in an rgba() colour", at(121, 50) == at(171, 20) && at(171, 20) != "ffffff" && at(171, 20) != "ff0000");
+  }
+  {
     // Forms: a page that answers submit itself.
     Page p("<style>form { position: absolute; left: 0; top: 0; } button { width: 50px; height: 20px; } input { width: 100px; height: 20px; }</style>"
            "<form id=f style='display:flex'><input id=n><button type=submit id=y>Yes</button><button type=button id=no>No</button></form>");

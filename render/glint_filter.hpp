@@ -222,7 +222,7 @@ inline bool SplitFn(const std::string& token, std::string& name, std::string& ar
   name = token.substr(0, p);
   while (!name.empty() && std::isspace((unsigned char)name.back())) name.pop_back();
   for (char& c : name) c = static_cast<char>(std::tolower((unsigned char)c));
-  auto q = token.find(')', p);
+  auto q = token.rfind(')');
   arg = (q != std::string::npos) ? token.substr(p + 1, q - p - 1)
                                   : token.substr(p + 1);
   return true;
