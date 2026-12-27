@@ -2842,7 +2842,7 @@ struct glint_style
     , left(o.left), top(o.top), right(o.right), bottom(o.bottom), width(o.width), height(o.height)
     , minWidth(o.minWidth), maxWidth(o.maxWidth), minHeight(o.minHeight), maxHeight(o.maxHeight)
     , zIndex(o.zIndex)
-    , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection), flexWrap(o.flexWrap), outline(o.outline), outlineOffset(o.outlineOffset), cssFloat(o.cssFloat), accentColor(o.accentColor), justifySelf(o.justifySelf), transformOrigin(o.transformOrigin), clipPath(o.clipPath), appearance(o.appearance), svgPaint(o.svgPaint)
+    , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection), flexWrap(o.flexWrap), outline(o.outline), outlineOffset(o.outlineOffset), cssFloat(o.cssFloat), accentColor(o.accentColor), justifySelf(o.justifySelf), transformOrigin(o.transformOrigin), clipPath(o.clipPath), containerType(o.containerType), appearance(o.appearance), svgPaint(o.svgPaint)
     , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), columnGap(o.columnGap), alignSelf(o.alignSelf), alignContent(o.alignContent), justifyItems(o.justifyItems), gridTemplateColumns(o.gridTemplateColumns), gridTemplateRows(o.gridTemplateRows), gridAutoRows(o.gridAutoRows), gridColumn(o.gridColumn), gridRow(o.gridRow), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
     , overflowX(o.overflowX), overflowY(o.overflowY)
     , overflow(&overflowX, &overflowY)                   // rebind to THIS
@@ -2971,7 +2971,7 @@ struct glint_style
     flexDirection   = o.flexDirection;
     flexWrap        = o.flexWrap;
     outline = o.outline; outlineOffset = o.outlineOffset; cssFloat = o.cssFloat; accentColor = o.accentColor;
-    justifySelf = o.justifySelf; transformOrigin = o.transformOrigin; clipPath = o.clipPath; appearance = o.appearance; svgPaint = o.svgPaint;
+    justifySelf = o.justifySelf; transformOrigin = o.transformOrigin; clipPath = o.clipPath; containerType = o.containerType; appearance = o.appearance; svgPaint = o.svgPaint;
     justifyContent  = o.justifyContent;
     alignItems      = o.alignItems;
     gap             = o.gap;
@@ -3167,6 +3167,9 @@ struct glint_style
   std::string outlineOffset;                   // in px
   std::string transformOrigin;                 // "" is the centre
   std::string clipPath;                        // "" | "none" | "inset(...)"
+  std::string containerType;                   // "" | "normal" | "inline-size" | "size": a base for cq* units
+  // Set once any container-type makes a container: elements then look for one.
+  static inline bool sContainerQueries = false;
   std::string appearance;                      // "none": a <select> has no arrow of its own
   std::string svgPaint;                        // what CSS says of an <svg> or its shapes: "fill:none;stroke:red;"
   std::string justifySelf;                     // grid items
@@ -3476,9 +3479,13 @@ namespace glint_style_detail
 {
   // Rewrite relative units in `raw`; returns true when anything changed.
   // `percentIsEm` treats % as a fraction of emPx (for font-size itself).
+  // `cqwPx` / `cqhPx`: 1cqw / 1cqh (below 0: the viewport's).
   inline bool rewriteRelativeUnits(std::string& raw, float emPx, float remPx,
-                                   float vwPx, float vhPx, bool percentIsEm = false)
+                                   float vwPx, float vhPx, bool percentIsEm = false,
+                                   float cqwPx = -1.f, float cqhPx = -1.f)
   {
+    if (cqwPx < 0.f) cqwPx = vwPx;
+    if (cqhPx < 0.f) cqhPx = vhPx;
     // Fast path: px, plain numbers and keywords contain none of these.
     if (raw.find_first_of(percentIsEm ? "ercvERCV%" : "ercvERCV") == std::string::npos)
       return false;
@@ -3525,6 +3532,10 @@ namespace glint_style_detail
       else if (unit == "vh")                 scale = vhPx;
       else if (unit == "vmin")               scale = std::min(vwPx, vhPx);
       else if (unit == "vmax")               scale = std::max(vwPx, vhPx);
+      else if (unit == "cqw" || unit == "cqi") scale = cqwPx;   // horizontal writing
+      else if (unit == "cqh" || unit == "cqb") scale = cqhPx;
+      else if (unit == "cqmin")              scale = std::min(cqwPx, cqhPx);
+      else if (unit == "cqmax")              scale = std::max(cqwPx, cqhPx);
       else if (unit == "%" && percentIsEm)   scale = emPx / 100.f;
 
       if (scale < 0.f) { out.append(raw, i, k - i); i = k; continue; }   // px, %, deg...
@@ -3542,13 +3553,20 @@ namespace glint_style_detail
 
 /** Convert relative length units in `s` to px.  font-size first (em and %
  *  against the parent's font-size), then every other length against the
- *  element's own font-size.  Viewport sizes are in CSS px. */
+ *  element's own font-size.  Viewport sizes are in CSS px; the container's
+ *  (content box of the nearest container, for cq* units) too, below 0 when
+ *  there is none for that axis. */
 inline void glint_style_resolve_relative_units(glint_style& s, float parentFontPx, float rootFontPx,
-                                               float viewportW, float viewportH)
+                                               float viewportW, float viewportH,
+                                               float containerW = -1.f, float containerH = -1.f)
 {
-  using glint_style_detail::rewriteRelativeUnits;
   const float vw = viewportW / 100.f;
   const float vh = viewportH / 100.f;
+  const float cqw = containerW < 0.f ? vw : containerW / 100.f;
+  const float cqh = containerH < 0.f ? vh : containerH / 100.f;
+  const auto rewriteRelativeUnits = [&](std::string& raw, float emPx, float remPx, float vwPx, float vhPx, bool percentIsEm = false) {
+    return glint_style_detail::rewriteRelativeUnits(raw, emPx, remPx, vwPx, vhPx, percentIsEm, cqw, cqh);
+  };
 
   rewriteRelativeUnits(s.fontSize.raw, parentFontPx, rootFontPx, vw, vh, /*percentIsEm=*/true);
   const float ownFont = s.fontSize.toFloat();

@@ -1118,6 +1118,24 @@ int main()
     }
   }
   {
+    // Container query units, against the nearest container's content box, else the viewport.
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, "<style>body { margin: 0 } p { margin: 0 }</style>"
+      "<div style='container-type: inline-size; width: 400px'><p id=a style='font-size: min(2.1rem, 6cqi)'>X</p>"
+      "<div id=b style='width: 50cqw; height: 10cqh'></div></div>"
+      "<div style='width: 500px'><div style='container-type: inline-size; padding: 0 50px'>"
+      "<p id=c style='font-size: max(10px, 5cqi)'>X</p><div id=d style='width: calc(50cqi + 10px)'></div></div></div>"
+      "<div style='container-type: size; width: 200px; height: 100px'><div id=e style='width: 10cqmax; height: 10cqmin'></div></div>"
+      "<div id=f style='width: 10cqw'></div>");
+    p.doc.updateStyleAndLayout();
+    const char* size = "['b', 'd', 'e', 'f'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return r.width + 'x' + r.height }).join()";
+    const float fa = p.el("a")->computedStyle.fontSize.toFloat(), fc = p.el("c")->computedStyle.fontSize.toFloat();
+    check(p, ("cqi in a font size, in min() and max() with rem and px: " + std::to_string(fa) + " " + std::to_string(fc)).c_str(),
+          fa == 24.f && fc == 20.f);
+    expect(p, "cqw, cqh (inline-size: the viewport's height), calc(), size containers, no container", size, "200x60,210x0,20x10,80x0");
+  }
+  {
     // Background images: the longhands, the shorthand with a place and a size,
     // and a picture under a gradient, with a root-relative URL.
     const auto dir = std::filesystem::temp_directory_path() / "glint_js_test_bg";

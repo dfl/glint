@@ -65,6 +65,9 @@ for it.
 - `background: url(a.png) -20px 0 / 80px auto`, also as a layer under gradients,
   draws the picture. A root-relative `url(/a.png)` in a page loaded from disk is
   `a.png` in the page's folder. `clip-path` takes `inset()` only, not `polygon()`.
+- `container-type: inline-size` or `size` and the units `cqi`, `cqw`, `cqb`, `cqh`,
+  `cqmin`, `cqmax` work, also inside `min()`, `calc()`... Without a container they
+  are the viewport's. No `@container` rules yet.
 - A character the font has no glyph for (emoji, arrows, symbols) is drawn with
   a system font that has one.
 - `style.setProperty('--x', v)` restyles only the elements that read variables.

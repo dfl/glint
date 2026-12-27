@@ -1721,6 +1721,20 @@ public:
       mCanvas.mHasLaidOut         = true;
       mCanvas.mSubtreeLayoutDirty = false;
       mLayoutDirty = false;
+      // A container laid out to a new size: cq* units inside it change.
+      // Their elements merge again and lay out once more.
+      if (glint_style::sContainerQueries)
+      {
+        if (++glint_element::sStyleFrame == 0) glint_element::sStyleFrame = 1;
+        mCanvas.tickTransitionsAll();
+        if (mCanvas.mSubtreeLayoutDirty)
+        {
+          ++perf.layoutPasses;
+          glint_element::_bumpLayoutPass();
+          mCanvas.Layout(g);
+          mCanvas.mSubtreeLayoutDirty = false;
+        }
+      }
     }
     else if (!mPendingLocalLayouts.empty())
     {

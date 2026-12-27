@@ -521,6 +521,14 @@ public:
     if (prop == "transform")        { style.transform       = val; return; }
     if (prop == "transform-origin") { style.transformOrigin = val; return; }
     if (prop == "clip-path" || prop == "-webkit-clip-path")   { style.clipPath   = val; return; }
+    if (prop == "container-type" || prop == "container")
+    {
+      // container: [name /] type
+      const size_t slash = val.find('/');
+      style.containerType = prop == "container" ? (slash == std::string::npos ? std::string("normal") : glint_gradient::trim(val.substr(slash + 1))) : val;
+      if (style.containerType == "inline-size" || style.containerType == "size") glint_style::sContainerQueries = true;
+      return;
+    }
     if (prop == "appearance" || prop == "-webkit-appearance") { style.appearance = val; return; }
     if (prop == "filter")           { style.filter          = val; return; }
     if (prop == "backdrop-filter")  { style.backdropFilter  = val; return; }
