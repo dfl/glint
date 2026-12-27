@@ -288,7 +288,7 @@ int main()
     check(p, "the page's own focus ring, and no other", at(610, 6) == "ff0000" && at(601, 10) == "ffffff");
   }
   {
-    // clip-path shapes: polygon(), circle(), ellipse().
+    // clip-path shapes: polygon(), circle(), ellipse(), path().
     Page p(R"(<style>body { margin: 0; } body > * { position: absolute; top: 0; width: 100px; height: 100px; background: #f00; }
       #tri { left: 0; clip-path: polygon(0 0, 100% 0, 0 100%); }
       #px { left: 100px; clip-path: polygon(50px 0, 100px 100px, 0 100px); }
@@ -299,11 +299,14 @@ int main()
       #eo { left: 300px; clip-path: polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, 25% 25%, 75% 25%, 75% 75%, 25% 75%, 25% 25%); }
       #nz { left: 400px; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, 25% 25%, 75% 25%, 75% 75%, 25% 75%, 25% 25%); }
       #c { left: 500px; clip-path: circle(30px at 50% 50%); }
-      #e { left: 600px; clip-path: ellipse(50% 20px); }</style>
-      <div id=tri></div><div id=px></div><div id=pe></div><div id=eo></div><div id=nz></div><div id=c></div><div id=e></div>)");
+      #e { left: 600px; clip-path: ellipse(50% 20px); }
+      #pa { left: 700px; clip-path: path('M 0 0 L 100 0 L 0 100 Z'); }
+      #pq { left: 800px; clip-path: path(evenodd, "M0 0H100V100H0Z M25 25H75V75H25Z"); }</style>
+      <div id=tri></div><div id=px></div><div id=pe></div><div id=eo></div><div id=nz></div><div id=c></div><div id=e></div>
+      <div id=pa></div><div id=pq></div>)");
     const auto at = [&](int x, int y) {
       SkBitmap b;
-      b.allocN32Pixels(800, 120);
+      b.allocN32Pixels(1000, 120);
       SkCanvas c(b);
       c.clear(SK_ColorWHITE);
       p.doc.DrawToCanvas(c);
@@ -319,6 +322,8 @@ int main()
     check(p, "nonzero fills it", at(450, 50) == "ff0000");
     check(p, "circle()", at(550, 50) == "ff0000" && at(575, 50) == "ff0000" && at(505, 5) == "ffffff" && at(585, 50) == "ffffff");
     check(p, "ellipse()", at(605, 50) == "ff0000" && at(650, 65) == "ff0000" && at(650, 25) == "ffffff");
+    check(p, "path() in px from the box's corner", at(710, 10) == "ff0000" && at(790, 90) == "ffffff");
+    check(p, "path() with evenodd", at(805, 5) == "ff0000" && at(850, 50) == "ffffff");
     p.js->eval("document.getElementById('tri').style.clipPath = 'polygon(100% 0, 100% 100%, 0 100%)'");
     check(p, "a script changes it", at(10, 10) == "ffffff" && at(90, 90) == "ff0000");
   }
