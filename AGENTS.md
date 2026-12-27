@@ -58,7 +58,8 @@ for it.
 
 ## Styles
 
-- `var()`, `color-mix(in srgb, ...)`, `::before`, `::after` and `display: grid`
+- `var()`, `color-mix(in srgb, ...)`, `calc()`, `min()`, `max()`, `clamp()` (also over
+  `%` and `vh` together with `px`), `::before`, `::after` and `display: grid`
   work. Limits: no `var()` in `@keyframes`, no named grid lines or areas, no
   `grid-auto-flow: column`, only `srgb` in `color-mix()`.
 - `style.setProperty('--x', v)` restyles only the elements that read variables.

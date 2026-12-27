@@ -1042,6 +1042,19 @@ int main()
     expect(p, "close(value), once", "d.returnValue + ' ' + log.at(-1)", "done close done");
   }
   {
+    // min(), max() and clamp() in lengths, also over units only layout knows (%, vh).
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, "<style>div { height: 10px; }</style>"
+      "<div id=a style='max-height: max(320px, calc(100vh - 360px)); height: 900px'></div>"
+      "<div id=b style='max-height: max(100px, calc(100vh - 100px)); height: 900px'></div>"
+      "<div id=c style='width: min(50%, 100px)'></div><div id=d style='width: clamp(10px, 50%, 300px)'></div>"
+      "<div id=e style='width: min(10px, 2vh)'></div>");
+    p.doc.updateStyleAndLayout();
+    expect(p, "max() over vh and px", "['a', 'b'].map((id) => document.getElementById(id).getBoundingClientRect().height).join()", "320,500");
+    expect(p, "min() and clamp() over %", "['c', 'd', 'e'].map((id) => document.getElementById(id).getBoundingClientRect().width).join()", "100,300,10");
+  }
+  {
     Page p;
     expect(p, "a script runs in a built document", "document.readyState", "complete");
     expect(p, "navigator: who, and no device features", "typeof navigator + ' ' + navigator.userAgent.includes('glint') + ' ' + navigator.language"

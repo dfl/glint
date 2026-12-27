@@ -266,6 +266,33 @@ private:
       return value;
     }
 
+    // min(), max() and clamp() whose terms are all lengths or all numbers
+    for (const char* f : { "min", "max", "clamp" })
+    {
+      const size_t at = mPos;
+      if (!consumeWordInsensitive(f)) continue;
+      if (!consume('(')) { mPos = at; continue; }
+      std::vector<calc_value> args;
+      do
+      {
+        args.push_back(parseSum());
+        if (!args.back().valid || args.back().dimension != args[0].dimension)
+          return calc_value::invalid();
+      } while (consume(','));
+      if (!consume(')'))
+        return calc_value::invalid();
+      auto value = args[0];
+      if (f[1] == 'l')   // clamp(lowest, preferred, highest)
+      {
+        if (args.size() != 3) return calc_value::invalid();
+        value.value = std::max(args[0].value, std::min(args[1].value, args[2].value));
+        return value;
+      }
+      for (const auto& a : args)
+        value.value = f[1] == 'i' ? std::min(value.value, a.value) : std::max(value.value, a.value);
+      return value;
+    }
+
     return parseNumberToken();
   }
 
