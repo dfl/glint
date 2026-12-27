@@ -2045,6 +2045,7 @@ private:
     mSlider->max  = max == std::numeric_limits<float>::max() ? 100.f : max;
     mSlider->step = step;
     mSlider->accent = computedStyle.accentColor == "auto" ? std::string() : computedStyle.accentColor;
+    mSlider->custom = computedStyle.appearance == "none";
   }
 
   void _buildDelegate()

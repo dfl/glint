@@ -374,6 +374,31 @@ int main()
     check(p, "the shorthand after a longhand resets it", at(250, 30) == "ff0000");
   }
   {
+    // A slider's thumb and track from ::-webkit-slider-thumb and ::-webkit-slider-runnable-track.
+    Page p(R"(<style>body { margin: 0; } input { position: absolute; left: 0; width: 200px; height: 8px; margin: 0; padding: 0; border: 0;
+        appearance: none; background: #00f; }
+      input::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 18px; background: #f00; border-radius: 4px; }
+      #a { top: 20px; } #t { top: 60px; } #n { top: 100px; appearance: auto; }
+      #t::-webkit-slider-runnable-track { height: 4px; background: #0f0; } div:has(.nothing) { color: red; })</style>
+      <div><input id=a type=range min=0 max=100 value=0><input id=t type=range min=0 max=100 value=100><input id=n type=range min=0 max=100 value=0></div>)");
+    p.doc.updateStyleAndLayout();
+    const auto at = [&](int x, int y) {
+      SkBitmap b;
+      b.allocN32Pixels(220, 130);
+      SkCanvas c(b);
+      c.clear(SK_ColorWHITE);
+      p.doc.DrawToCanvas(c);
+      char hex[8];
+      std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
+      return std::string(hex);
+    };
+    check(p, "the page's thumb, its size", at(11, 24) == "ff0000" && at(11, 17) == "ff0000" && at(20, 31) == "ff0000" && at(24, 24) == "0000ff");
+    check(p, "its corners", at(0, 15) != "ff0000");
+    check(p, "the box is the track", at(100, 24) == "0000ff" && at(100, 19) == "ffffff");
+    check(p, "a track of the page's", at(100, 64) == "00ff00" && at(100, 61) == "0000ff" && at(190, 64) == "ff0000");
+    check(p, "without appearance: none, the thumb is glint's", at(8, 104) != "ff0000");
+  }
+  {
     // Forms: a page that answers submit itself.
     Page p("<style>form { position: absolute; left: 0; top: 0; } button { width: 50px; height: 20px; } input { width: 100px; height: 20px; }</style>"
            "<form id=f style='display:flex'><input id=n><button type=submit id=y>Yes</button><button type=button id=no>No</button></form>");
