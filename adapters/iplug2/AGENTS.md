@@ -59,9 +59,6 @@ are in the top `AGENTS.md`.
   page text. Text drawn on a canvas with `fillText` uses one font only.
 - Web fonts as WOFF2 work when Skia is built with Brotli (`init_skia.mjs --source`
   on Linux; the prebuilt package for Linux has no WOFF2).
-- A canvas sized from its box with a `ResizeObserver` should be
-  `position: absolute` over a `position: relative` box. In a stretched flex item
-  its percentage height is not definite yet, and it grows each time it is resized.
 - Script errors and `console` go to `NSLog` on macOS, `OutputDebugString` on
   Windows and stderr on Linux, unless `glint_page::open` is given a log function.
   An empty window is almost always a script that stopped early: read that log.
