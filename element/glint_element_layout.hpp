@@ -792,9 +792,18 @@
       if (w > 0.f && (c.computedStyle.flexWrap == "wrap" || (glint_style::sCssFlexDefaults && flowW > 0.f)))
       {
         const auto lines = _flexLines(c, w, contentRefH, false);
-        float total = 0.f;
-        for (const auto& l : lines) total += l.cross;
+        float total = 0.f, widest = 0.f;
+        for (const auto& l : lines)
+        {
+          total += l.cross;
+          float used = l.outer;
+          for (const auto& ci : l.items) used += ci.main + ci.extra;
+          widest = std::max(widest, used);
+        }
         if (!lines.empty()) total += c.computedStyle.gapBetween(false) * static_cast<float>(lines.size() - 1);
+        // A horizontal scrollbar takes its height from the content area.
+        const auto& ox = c.computedStyle.overflowX;
+        if (ox == "scroll" || (ox == "auto" && widest > w + 0.5f)) total += c.computedStyle.scrollbarWidth;
         return insetT + total + insetB;
       }
     }

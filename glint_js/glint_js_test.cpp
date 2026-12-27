@@ -1118,6 +1118,23 @@ int main()
     }
   }
   {
+    // A flex item's automatic minimum is its min-content width: nowrap text
+    // and the span beside it don't shrink (CSS Flexbox 4.5).
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    std::string items;
+    for (const char* tag : { "button", "div" })
+      for (const char* name : { "Salt &amp; Pepper", "Bread &amp; Butter", "Rock &amp; Roll" })
+        items += std::string("<") + tag + ">" + name + "<span class=n>(300)</span></" + tag + ">";
+    glint_html_load_string(p.doc, "<style>body { margin: 0 } .t { display: flex; gap: 6px; overflow-x: auto; width: 200px }"
+      ".t > * { font-size: 13px; padding: 7px 12px; border: none; white-space: nowrap } .n { font-size: 11px; margin-left: 4px }"
+      "#wide { width: 2000px }</style><div class=t id=narrow>" + items + "</div><div class=t id=wide>" + items + "</div>");
+    p.doc.updateStyleAndLayout();
+    expect(p, "nowrap flex items keep their size in a narrow scroller",
+           "const ws = (id) => [...document.getElementById(id).children].map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height) }).join();"
+           "ws('narrow') === ws('wide') ? 'same' : ws('narrow') + ' vs ' + ws('wide')", "same");
+  }
+  {
     // Margins of inline boxes push the runs beside them apart, in blocks and buttons.
     Page p("");
     glint_html_use_as_page(p.doc);
