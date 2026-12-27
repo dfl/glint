@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -994,6 +995,8 @@ int main()
       "W7+VLtHk+/+nCnI+NIRC4qlg1P+WiX7ZS2igO3fA7yA80bEXIAAHicY2BiwA+YwVgFAAC4AC0=";
     for (const auto& [format, file] : { std::pair{ "woff2", woff2 }, { "woff", woff } })
     {
+      // Skia on Linux needs skia_use_freetype_woff2, which the prebuilt one was made without
+      if (format == std::string("woff2") && std::getenv("GLINT_TEST_NO_WOFF2")) { std::printf("skipped  a woff2 font\n"); continue; }
       Page p("");
       glint_html_use_as_page(p.doc);
       glint_html_load_string(p.doc, (std::string("<style>span { font: 20px ") + format + ", sans-serif; }</style><span id=a>AA</span>").c_str());

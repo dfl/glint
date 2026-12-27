@@ -75,6 +75,8 @@ jobs:
       - name: Run the tests
         if: ${{ !cancelled() }}
         run: |
+          # The prebuilt Skia for Linux reads no WOFF2 fonts; one built by init_skia.mjs does
+          if [ "$RUNNER_OS" = Linux ]; then export GLINT_TEST_NO_WOFF2=1; fi
           rc=0
           if [ "$RUNNER_OS" = Linux ]; then SHOW=(xvfb-run -a -s "-screen 0 1024x768x24"); else SHOW=(); fi
           for t in $TESTS; do
