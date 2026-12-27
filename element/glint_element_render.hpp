@@ -771,7 +771,7 @@ public:
     };
     if (!s.backgroundLayers.empty() && s.backgroundLayers != "none")
     {
-      const auto layers = glint_gradient::cached_layers(s.backgroundLayers);
+      const auto layers = glint_gradient::cached_layers(s.backgroundLayers, s.backgroundLayerSize, s.backgroundLayerPosition, s.backgroundLayerRepeat);
       for (auto l = layers->rbegin(); l != layers->rend(); ++l)
       {
         if (l->image.empty()) continue;

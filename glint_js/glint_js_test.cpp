@@ -351,6 +351,29 @@ int main()
     check(p, "with the shadow, in an rgba() colour", at(121, 50) == at(171, 20) && at(171, 20) != "ffffff" && at(171, 20) != "ff0000");
   }
   {
+    // background-size, -position and -repeat as longhands, one per layer.
+    Page p(R"(<style>body { margin: 0; } body > * { position: absolute; top: 0; width: 80px; height: 40px; background-color: #000; }
+      #l { left: 0; background-image: linear-gradient(#ff0, #ff0), linear-gradient(90deg, #0f0 1px, transparent 1px);
+        background-size: 2px 100%, 25% 100%; background-position: center, 0 0; background-repeat: no-repeat, repeat; }
+      #s { left: 100px; background: linear-gradient(#f00, #f00) no-repeat #000; background-size: 10px 10px; }
+      #o { left: 200px; background-size: 10px 10px; background: linear-gradient(#f00, #f00) no-repeat #000; })</style>
+      <div id=l></div><div id=s></div><div id=o></div>)");
+    const auto at = [&](int x, int y) {
+      SkBitmap b;
+      b.allocN32Pixels(300, 50);
+      SkCanvas c(b);
+      c.clear(SK_ColorWHITE);
+      p.doc.DrawToCanvas(c);
+      char hex[8];
+      std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
+      return std::string(hex);
+    };
+    check(p, "a line in the middle", at(40, 20) == "ffff00" && at(30, 20) == "000000" && at(10, 20) == "000000");
+    check(p, "a grid that repeats", at(0, 20) == "00ff00" && at(20, 20) == "00ff00" && at(60, 20) == "00ff00");
+    check(p, "a longhand after the shorthand sizes its layer", at(105, 5) == "ff0000" && at(115, 5) == "000000" && at(105, 15) == "000000");
+    check(p, "the shorthand after a longhand resets it", at(250, 30) == "ff0000");
+  }
+  {
     // Forms: a page that answers submit itself.
     Page p("<style>form { position: absolute; left: 0; top: 0; } button { width: 50px; height: 20px; } input { width: 100px; height: 20px; }</style>"
            "<form id=f style='display:flex'><input id=n><button type=submit id=y>Yes</button><button type=button id=no>No</button></form>");

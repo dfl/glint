@@ -1971,6 +1971,9 @@ struct glint_style
   // "none" takes away those of a weaker rule.
   std::string backgroundLayers;
   std::string backgroundRepeat   = "no-repeat"; // "repeat" | "no-repeat" | "repeat-x" | "repeat-y"
+  // background-size, -position and -repeat as written, for backgroundLayers
+  // ("" = as in the layers; the `background` shorthand resets them).
+  std::string backgroundLayerSize, backgroundLayerPosition, backgroundLayerRepeat;
 
   // ── background shorthand proxy ──────────────────────────────────────────────
   // Parses the CSS `background` shorthand and writes into the owning glint_style's
@@ -2818,6 +2821,8 @@ struct glint_style
     , backgroundPosition(o.backgroundPosition)
     , backgroundLayers(o.backgroundLayers)
     , backgroundRepeat(o.backgroundRepeat)
+    , backgroundLayerSize(o.backgroundLayerSize), backgroundLayerPosition(o.backgroundLayerPosition)
+    , backgroundLayerRepeat(o.backgroundLayerRepeat)
     , borderColor(o.borderColor), borderWidth(o.borderWidth)
     , borderRadius(o.borderRadius), borderStyle(o.borderStyle), strokeDashoffset(o.strokeDashoffset)
     , fill(o.fill)
@@ -2915,6 +2920,9 @@ struct glint_style
     backgroundSize           = o.backgroundSize;
     backgroundPosition       = o.backgroundPosition;
     backgroundRepeat         = o.backgroundRepeat;
+    backgroundLayerSize      = o.backgroundLayerSize;
+    backgroundLayerPosition  = o.backgroundLayerPosition;
+    backgroundLayerRepeat    = o.backgroundLayerRepeat;
     backgroundLayers         = o.backgroundLayers;
     borderColor     = o.borderColor;
     borderWidth     = o.borderWidth;

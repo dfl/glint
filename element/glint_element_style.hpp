@@ -590,6 +590,7 @@
     H.s(st.backgroundGradientDirection);
     H.f(st.backgroundGradientCX); H.f(st.backgroundGradientCY); H.f(st.backgroundGradientRadius);
     H.s(st.backgroundImage); H.s(st.backgroundSize); H.s(st.backgroundPosition); H.s(st.backgroundRepeat); H.s(st.backgroundLayers);
+    H.s(st.backgroundLayerSize); H.s(st.backgroundLayerPosition); H.s(st.backgroundLayerRepeat);
     H.f(st.borderWidth._val);
     H.l(st.borderTopWidth); H.l(st.borderRightWidth); H.l(st.borderBottomWidth); H.l(st.borderLeftWidth);
     H.c(st.borderColor.value);
@@ -743,6 +744,7 @@
     _IW_F(backgroundGradientCX);     _IW_F(backgroundGradientCY);   _IW_F(backgroundGradientRadius);
     _IW_S(backgroundImage);  _IW_S(backgroundSize);
     _IW_S(backgroundPosition);  _IW_S(backgroundRepeat);
+    _IW_S(backgroundLayerSize);  _IW_S(backgroundLayerPosition);  _IW_S(backgroundLayerRepeat);
     // Border width
     if (style.borderWidth._val != sD.borderWidth._val) r.borderWidth = style.borderWidth._val;
     _IW_L(borderTopWidth);  _IW_L(borderRightWidth);

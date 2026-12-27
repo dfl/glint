@@ -162,6 +162,7 @@ public:
       }
       style.background = layered ? "none" : val.c_str();
       style.backgroundLayers = layered ? val : "none";
+      style.backgroundLayerSize.clear(); style.backgroundLayerPosition.clear(); style.backgroundLayerRepeat.clear();
       if (layered)
       {
         const auto layers = glint_gradient::layers(val);
@@ -178,9 +179,9 @@ public:
     }
     if (prop == "background-image" ||
         prop == "background-img")    { style.backgroundImageProp = val.c_str(); return; }   // -img: legacy alias
-    if (prop == "background-size")     { style.backgroundSize     = val; return; }
-    if (prop == "background-position") { style.backgroundPosition = val; return; }
-    if (prop == "background-repeat")   { style.backgroundRepeat   = val; return; }
+    if (prop == "background-size")     { style.backgroundSize     = style.backgroundLayerSize     = val; return; }
+    if (prop == "background-position") { style.backgroundPosition = style.backgroundLayerPosition = val; return; }
+    if (prop == "background-repeat")   { style.backgroundRepeat   = style.backgroundLayerRepeat   = val; return; }
 
     // ── BORDER shorthands ────────────────────────────────────────────────────
     if (prop == "border")        { style.border        = val.c_str(); return; }
