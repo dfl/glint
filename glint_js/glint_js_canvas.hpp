@@ -87,7 +87,14 @@ public:
   const char* typeName() const override { return "canvas"; }
   const char* tagName() const override { return "canvas"; }
   float preferredW() const override { return static_cast<float>(bitmap->width()); }
-  float preferredH(float = 0.f) const override { return static_cast<float>(bitmap->height()); }
+  /** With a CSS width (availW is then its content width), the bitmap's aspect ratio gives the height. */
+  float preferredH(float availW = 0.f) const override
+  {
+    const auto& w = computedStyle.width.raw;
+    if (availW > 0.f && bitmap->width() > 0 && !w.empty() && w != "auto" && w != "fit-content")
+      return availW * static_cast<float>(bitmap->height()) / static_cast<float>(bitmap->width());
+    return static_cast<float>(bitmap->height());
+  }
 
 protected:
   void DrawContentToCanvas(SkCanvas* canvas) override;
