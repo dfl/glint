@@ -125,6 +125,12 @@ for it.
   view. `glint_view_test` checks this in an unseen window.
 - Boxes sit on whole pixels, so a column of fractional heights can end a few pixels
   higher or lower than in a browser.
+- Scripts get `ResizeObserver` (border box, checked after each pump, event and
+  resize), `MutationObserver` (attributes set through the DOM only; no `childList`),
+  `<dialog>` (`show`, `showModal`, `close`, `method="dialog"` forms, Escape; no top
+  layer or `::backdrop`) and a `navigator` without device features. A script runs
+  after the document is built (`document.readyState` is `'complete'`) and
+  `DOMContentLoaded` never fires: start at once unless `readyState` is `'loading'`.
 - Not there yet: `unicodeRange` of a FontFace, the arrows of number fields,
   selects as wide as their options, `getBoundingClientRect` of most svg shapes.
 - Tab stops at elements with `tabindex="0"`, in the order of the tree. Plain buttons
