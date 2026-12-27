@@ -6,6 +6,24 @@
 #include <vector>
 
 inline constexpr const char* glint_default_style_css = R"css(
+dialog {
+  display: none;
+}
+
+dialog[open] {
+  display: block;
+}
+
+dialog[glint-modal] {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  margin: auto;
+  z-index: 2147483647;
+}
+
 button {
   text-align: center;
   display: inline-block;

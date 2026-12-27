@@ -1008,6 +1008,78 @@ int main()
       glint_style::sCssFlexDefaults = false;
     }
   }
+  {
+    // ResizeObserver: the first look, then each new size, after the page's layout.
+    Page p("<div id=a style='width:50px;height:20px'></div><div id=b style='width:10px;height:10px'></div>");
+    p.js->eval("var log = []; var ro = new ResizeObserver((es, o) => log.push(es.map((e) => e.target.id + ' ' + e.contentRect.width + 'x' + e.contentRect.height"
+               " + ' ' + e.borderBoxSize[0].inlineSize).join(';') + (o === ro ? '' : ' wrong observer')));"
+               "ro.observe(document.getElementById('a')); ro.observe(document.getElementById('b'));");
+    p.js->pump();
+    expect(p, "ResizeObserver: what it first sees", "log.join('|')", "a 50x20 50;b 10x10 10");
+    p.js->pump();
+    expect(p, "nothing more while nothing changes", "log.length", "1");
+    p.js->eval("document.getElementById('a').style.width = '80px'");
+    p.doc.updateStyleAndLayout();
+    p.js->pump();
+    expect(p, "a new size", "log.join('|')", "a 50x20 50;b 10x10 10|a 80x20 80");
+    p.js->eval("ro.unobserve(document.getElementById('a')); document.getElementById('a').style.width = '90px'");
+    p.doc.updateStyleAndLayout();
+    p.js->pump();
+    expect(p, "not once unobserved", "log.length", "2");
+    p.js->eval("ro.disconnect(); document.getElementById('b').style.width = '30px'");
+    p.doc.updateStyleAndLayout();
+    p.js->pump();
+    expect(p, "nor once disconnected", "log.length", "2");
+  }
+  {
+    // MutationObserver: attribute changes made through the DOM, delivered after the script.
+    Page p("<button id=a aria-pressed=false></button><div id=w><span id=c></span></div>");
+    p.js->eval("var log = []; var a = document.getElementById('a');"
+               "var mo = new MutationObserver((rs, o) => log.push(rs.map((r) => r.type + ' ' + r.target.id + ' ' + r.attributeName + ' ' + r.oldValue).join(';')"
+               " + (o === mo ? '' : ' wrong observer')));"
+               "mo.observe(a, { attributes: true, attributeFilter: ['aria-pressed', 'class'], attributeOldValue: true });"
+               "a.setAttribute('aria-pressed', 'true'); a.setAttribute('title', 'x'); a.classList.add('on'); log.push('sync')");
+    expect(p, "MutationObserver: after the script, together", "log.join('|')", "sync|attributes a aria-pressed false;attributes a class null");
+    p.js->eval("a.removeAttribute('aria-pressed')");
+    expect(p, "a removed attribute", "log.at(-1)", "attributes a aria-pressed true");
+    p.js->eval("var deep = []; new MutationObserver((rs) => deep.push(rs.map((r) => r.target.id + ' ' + r.oldValue).join())).observe(document.getElementById('w'), { attributes: true, subtree: true });"
+               "document.getElementById('c').dataset.x = '1'; document.getElementById('w').toggleAttribute('hidden')");
+    expect(p, "subtree, without old values", "deep.join('|')", "c null,w null");
+    p.js->eval("a.setAttribute('aria-pressed', 'false'); var taken = mo.takeRecords().length; mo.disconnect(); a.setAttribute('aria-pressed', 'true')");
+    expect(p, "takeRecords, then disconnected", "taken + ' ' + log.length", "1 3");
+  }
+  {
+    // <dialog>: hidden until open; a dialog form's buttons close it with their value.
+    Page p("<dialog id=d><form method=dialog><input id=i required><button id=c value=cancel formnovalidate>C</button>"
+           "<button id=s value=save>S</button><button id=n type=button>N</button></form></dialog><p id=after>x</p>");
+    p.js->eval("var log = []; var d = document.getElementById('d'); d.addEventListener('close', () => log.push('close ' + d.returnValue));"
+               "d.addEventListener('cancel', () => log.push('cancel'))");
+    expect(p, "dialog: closed at first, and not drawn", "d.open + ' ' + getComputedStyle(d).display", "false none");
+    p.js->eval("d.showModal()");
+    p.doc.updateStyleAndLayout();
+    expect(p, "showModal opens it", "d.open + ' ' + d.hasAttribute('open') + ' ' + getComputedStyle(d).display", "true true block");
+    p.js->eval("document.getElementById('n').click(); document.getElementById('s').click()");
+    expect(p, "a plain button, or a required field empty: it stays open", "d.open + ' ' + log.join()", "true ");
+    p.js->eval("document.getElementById('i').value = 'x'; document.getElementById('s').click()");
+    expect(p, "filled in, the button closes it with its value", "d.open + ' ' + log.join()", "false close save");
+    p.js->eval("d.show(); d.returnValue = ''");
+    p.doc.updateStyleAndLayout();
+    const auto r = p.js->evalToString("var r = document.getElementById('c').getBoundingClientRect(); (r.left + r.width / 2) + ' ' + (r.top + r.height / 2)");
+    float x = 0, y = 0;
+    std::sscanf(r.c_str(), "%f %f", &x, &y);
+    p.click(x, y);
+    expect(p, "clicking a button that skips the checks", "d.open + ' ' + log.join()", "false close save,close cancel");
+    p.js->eval("d.showModal(); d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+    expect(p, "Escape cancels a modal one", "d.open + ' ' + log.join()", "false close save,close cancel,cancel,close cancel");
+    p.js->eval("d.show(); d.close('done'); d.close('again')");
+    expect(p, "close(value), once", "d.returnValue + ' ' + log.at(-1)", "done close done");
+  }
+  {
+    Page p;
+    expect(p, "a script runs in a built document", "document.readyState", "complete");
+    expect(p, "navigator: who, and no device features", "typeof navigator + ' ' + navigator.userAgent.includes('glint') + ' ' + navigator.language"
+           " + ' ' + ('vibrate' in navigator) + ' ' + ('requestMIDIAccess' in navigator) + ' ' + ('mediaDevices' in navigator)", "object true en-US false false false");
+  }
   std::printf("%d/%d checks passed\n", gChecks - gFailures, gChecks);
   return gFailures ? 1 : 0;
 }
