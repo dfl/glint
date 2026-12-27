@@ -38,6 +38,7 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkBlendMode.h"
 #include "include/core/SkPath.h"
+#include "include/utils/SkParsePath.h"
 #include "include/core/SkPathEffect.h"
 
 namespace glint_font_registry {

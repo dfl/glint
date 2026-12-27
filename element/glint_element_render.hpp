@@ -898,7 +898,8 @@ public:
   }
 
   /** clip-path of the border box: inset(top right bottom left [round radius]),
-   *  polygon([nonzero|evenodd,] x y, ...), circle(r [at x y]), ellipse(rx ry [at x y]). */
+   *  polygon([nonzero|evenodd,] x y, ...), circle(r [at x y]), ellipse(rx ry [at x y]),
+   *  path([nonzero|evenodd,] "svg path"), in px from the box's top left corner. */
   bool _clipShape(SkPath& out) const
   {
     const std::string& css = computedStyle.clipPath;
@@ -927,6 +928,26 @@ public:
       }
       if (v.empty()) return false;
       out = SkPath::Polygon(v.data(), static_cast<int>(v.size()), true, fill);
+      return true;
+    }
+    if (fn == "path")
+    {
+      std::string d = args;
+      SkPathFillType fill = SkPathFillType::kWinding;
+      if (const size_t comma = d.find(','); comma != std::string::npos && d.find_first_of("'\"") > comma)
+      {
+        std::string rule = d.substr(0, comma);
+        rule.erase(0, rule.find_first_not_of(" \t"));
+        rule.erase(rule.find_last_not_of(" \t") + 1);
+        if (rule == "evenodd") fill = SkPathFillType::kEvenOdd;
+        else if (rule != "nonzero") return false;
+        d.erase(0, comma + 1);
+      }
+      const size_t q0 = d.find_first_of("'\""), q1 = d.find_last_of("'\"");
+      if (q0 == std::string::npos || q1 <= q0) return false;
+      if (!SkParsePath::FromSVGString(d.substr(q0 + 1, q1 - q0 - 1).c_str(), &out)) return false;
+      out.setFillType(fill);
+      out.offset(r.L, r.T);
       return true;
     }
     if (fn == "circle" || fn == "ellipse")
