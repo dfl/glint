@@ -1118,6 +1118,23 @@ int main()
     }
   }
   {
+    // Margins of inline boxes push the runs beside them apart, in blocks and buttons.
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, "<style>body { margin: 0 } div { width: 300px }</style>"
+      "<div>AB<span id=r>CD</span><span id=r2>EF</span></div>"
+      "<div>AB<span id=m style='margin-left: 10px; margin-right: 7px'>CD</span><span id=m2>EF</span></div>"
+      "<div>AB<span id=p style='margin-left: 10px; padding-left: 5px; background: #9cf'>CD</span></div>"
+      "<div style='white-space: nowrap'>AB<span id=n style='margin-left: 10px'>CD</span></div>"
+      "<div><button id=b1 style='text-align: left'>AB<span id=br>CD</span></button></div>"
+      "<div><button id=b2 style='text-align: left'>AB<span id=bm style='margin-left: 10px'>CD</span></button></div>");
+    p.doc.updateStyleAndLayout();
+    expect(p, "margin-left and margin-right of a span, with padding, nowrap, in a button",
+           "const x = (id) => document.getElementById(id).getBoundingClientRect().left;"
+           "const w = (id) => document.getElementById(id).getBoundingClientRect().width;"
+           "[x('m') - x('r'), x('m2') - x('r2'), x('p') - x('r'), x('n') - x('r'), x('bm') - x('br'), w('b2') - w('b1')].join()", "10,17,10,10,10,10");
+  }
+  {
     // Container query units, against the nearest container's content box, else the viewport.
     Page p("");
     glint_html_use_as_page(p.doc);
