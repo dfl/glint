@@ -1088,6 +1088,35 @@ int main()
     expect(p, "min() and clamp() over %", "['c', 'd', 'e'].map((id) => document.getElementById(id).getBoundingClientRect().width).join()", "100,300,10");
   }
   {
+    // Characters the font has no glyph for come from a system font that has one.
+    const auto mgr = glint_font_registry::systemFontMgr();
+    const auto emoji = mgr ? sk_sp<SkTypeface>(mgr->matchFamilyStyleCharacter(nullptr, SkFontStyle(), nullptr, 0, 0x1F4BE)) : nullptr;
+    if (!emoji) std::printf("skipped  fallback fonts: no font has an emoji here\n");
+    else
+    {
+      Page p("<style>body { margin: 0 } span { position: absolute; top: 0; font: 40px sans-serif; color: #000 }</style>"
+             "<span id=e style='left: 0'>\xF0\x9F\x92\xBE</span><span id=a style='left: 100px'>A\xE2\x86\x94</span><span id=b style='left: 300px'>A</span>");
+      const auto w = [&](const char* id) { return std::stof(p.js->evalToString((std::string("document.getElementById('") + id + "').getBoundingClientRect().width").c_str())); };
+      SkBitmap b;
+      b.allocN32Pixels(400, 60);
+      SkCanvas c(b);
+      c.clear(SK_ColorWHITE);
+      p.doc.DrawToCanvas(c);
+      bool colored = false;
+      for (int y = 0; y < 60 && !colored; ++y)
+        for (int x = 0; x < 60 && !colored; ++x)
+        {
+          const SkColor k = b.getColor(x, y);
+          colored = std::abs(int(SkColorGetR(k)) - int(SkColorGetB(k))) > 60 || std::abs(int(SkColorGetG(k)) - int(SkColorGetB(k))) > 60;
+        }
+      check(p, "an emoji is drawn in colour, from the emoji font", colored);
+      SkFont ef(emoji, 40.f);
+      const float want = ef.measureText("\xF0\x9F\x92\xBE", 4, SkTextEncoding::kUTF8);
+      check(p, ("and measured with it: " + std::to_string(w("e")) + " for " + std::to_string(want)).c_str(), std::abs(w("e") - want) < 1.f);
+      check(p, ("an arrow after a letter adds its own width: " + std::to_string(w("a")) + " vs " + std::to_string(w("b"))).c_str(), w("a") > w("b") + 10.f);
+    }
+  }
+  {
     Page p;
     expect(p, "a script runs in a built document", "document.readyState", "complete");
     expect(p, "navigator: who, and no device features", "typeof navigator + ' ' + navigator.userAgent.includes('glint') + ' ' + navigator.language"
