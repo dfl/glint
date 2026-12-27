@@ -988,6 +988,31 @@ int main()
     expect(p, "the page can correct it", "log.join() + ' ' + document.getElementById('n').value", "change 5 20");
   }
   {
+    // A number field's arrows step it within min and max.
+    Page p(R"(<style>body { margin: 0; } input { position: absolute; left: 0; width: 100px; height: 24px; padding: 0; border: 0; font-size: 12px; }
+      #n { top: 0; } #f { top: 40px; appearance: textfield; })</style>
+      <input id=n type=number min=0 max=8 step=2 value=4><input id=f type=number value=1>)");
+    p.js->eval(R"(var log = []; for (const type of ['input', 'change'])
+      document.getElementById('n').addEventListener(type, (e) => log.push(type + ' ' + e.target.value));)");
+    p.click(95, 5);
+    expect(p, "the up arrow", "log.join()", "input 6,change 6");
+    p.click(95, 5); p.click(95, 5);
+    expect(p, "not over max", "document.getElementById('n').value", "8");
+    p.click(95, 20);
+    expect(p, "the down arrow", "document.getElementById('n').value", "6");
+    p.click(95, 45);
+    expect(p, "appearance: textfield has none", "document.getElementById('f').value", "1");
+    SkBitmap b;
+    b.allocN32Pixels(100, 70);
+    SkCanvas c(b);
+    c.clear(SK_ColorWHITE);
+    p.doc.DrawToCanvas(c);
+    bool drawn = false, plain = true;
+    for (int y = 2; y < 22; ++y) for (int x = 86; x < 96; ++x) drawn |= b.getColor(x, y) != b.getColor(50, 10);
+    for (int y = 42; y < 62; ++y) for (int x = 86; x < 96; ++x) plain &= b.getColor(x, y) == b.getColor(50, 50);
+    check(p, "they are drawn", drawn && plain);
+  }
+  {
     // Text straight in a grid or flex box is an item of it.
     Page p(R"(<style>body { margin: 0; } div { width: 300px; height: 100px; line-height: 20px; }
       #g { display: grid; place-items: center; } #f { display: flex; align-items: center; justify-content: center; }</style>

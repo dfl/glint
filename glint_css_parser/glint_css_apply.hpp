@@ -530,7 +530,7 @@ public:
       if (style.containerType == "inline-size" || style.containerType == "size") glint_style::sContainerQueries = true;
       return;
     }
-    if (prop == "appearance" || prop == "-webkit-appearance") { style.appearance = val; return; }
+    if (prop == "appearance" || prop == "-webkit-appearance" || prop == "-moz-appearance") { style.appearance = val; return; }
     if (prop == "filter")           { style.filter          = val; return; }
     if (prop == "backdrop-filter")  { style.backdropFilter  = val; return; }
     // ── BLEND MODES / ISOLATION ──────────────────────────────────────────

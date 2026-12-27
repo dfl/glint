@@ -142,8 +142,10 @@ for it.
   layer or `::backdrop`) and a `navigator` without device features. A script runs
   after the document is built (`document.readyState` is `'complete'`) and
   `DOMContentLoaded` never fires: start at once unless `readyState` is `'loading'`.
-- Not there yet: `unicodeRange` of a FontFace, the arrows of number fields,
-  selects as wide as their options, `getBoundingClientRect` of most svg shapes.
+- Not there yet: `unicodeRange` of a FontFace, selects as wide as their options,
+  `getBoundingClientRect` of most svg shapes.
+- A number field has up and down arrows at its end; they step by `step` within
+  `min` and `max` and say `input` and `change`. `appearance: textfield` hides them.
 - Tab stops at elements with `tabindex="0"`, in the order of the tree. Plain buttons
   need it too; then Enter and Space click them.
 - Screen readers get the page's controls in an embedded view, on macOS and Windows: role,
