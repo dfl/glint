@@ -442,6 +442,7 @@
         bool needGap = pendingSpace || leadingWS;
         const float gapAdv = pendingSpace ? pendingSpaceAdv : spaceAdv;
         bool inRun = false, hasWord = false;
+        float marginL = cs.marginLeft.resolve(availW);   // before the first word
         size_t i = 0;
         while (i < t.size())
         {
@@ -458,19 +459,21 @@
           if (inRun) gap = spaceAdv;
           else if (needGap && cursorX > 0.f) gap = gapAdv;
           needGap = false;
-          if (cursorX > 0.f && cursorX + gap + w > availW) { flush(); gap = 0.f; }
-          cursorX += gap + w;
+          if (cursorX > 0.f && cursorX + gap + marginL + w > availW) { flush(); gap = 0.f; }
+          cursorX += gap + marginL + w;
+          marginL = 0.f;
           lineH = std::max(lineH, lh);
           inRun = hasWord = true;
           i = j;
         }
+        if (hasWord) cursorX += cs.marginRight.resolve(availW);
         const bool pend = hasWord ? trailingWS : (pendingSpace || leadingWS);
         if (pend && (hasWord || !pendingSpace)) pendingSpaceAdv = spaceAdv;
         pendingSpace = pend;
         continue;
       }
 
-      const float cw = std::max(0.f, childPrefW(child, availW));
+      const float cw = std::max(0.f, childPrefW(child, availW)) + cs.marginLeft.resolve(availW) + cs.marginRight.resolve(availW);
       const float ch = std::max(0.f, childPrefH(child, contentRefH, availW, false));
       const float gap = (pendingSpace && cursorX > 0.f) ? pendingSpaceAdv : 0.f;
       pendingSpace = false;
@@ -789,9 +792,18 @@
       if (w > 0.f && (c.computedStyle.flexWrap == "wrap" || (glint_style::sCssFlexDefaults && flowW > 0.f)))
       {
         const auto lines = _flexLines(c, w, contentRefH, false);
-        float total = 0.f;
-        for (const auto& l : lines) total += l.cross;
+        float total = 0.f, widest = 0.f;
+        for (const auto& l : lines)
+        {
+          total += l.cross;
+          float used = l.outer;
+          for (const auto& ci : l.items) used += ci.main + ci.extra;
+          widest = std::max(widest, used);
+        }
         if (!lines.empty()) total += c.computedStyle.gapBetween(false) * static_cast<float>(lines.size() - 1);
+        // A horizontal scrollbar takes its height from the content area.
+        const auto& ox = c.computedStyle.overflowX;
+        if (ox == "scroll" || (ox == "auto" && widest > w + 0.5f)) total += c.computedStyle.scrollbarWidth;
         return insetT + total + insetB;
       }
     }
@@ -2332,6 +2344,7 @@
 
         SkFont childFont = resolveChildFont(child, sz);
         const auto fm = resolveFontMetrics(child->computedStyle, &_parentStyleForStrut);
+        float marginL = child->computedStyle.marginLeft.resolve(rW);   // before the first word
         const auto childWSMode = child->_whiteSpaceMode();
         const bool collapseWS = (childWSMode == _WhiteSpaceMode::Normal || childWSMode == _WhiteSpaceMode::NoWrap || childWSMode == _WhiteSpaceMode::PreLine);
         const bool preserveNL = (childWSMode == _WhiteSpaceMode::Pre || childWSMode == _WhiteSpaceMode::PreLine || childWSMode == _WhiteSpaceMode::PreWrap || childWSMode == _WhiteSpaceMode::BreakSpaces);
@@ -2505,6 +2518,7 @@
               else flushLine();
             }
           }
+          if (tok.isWord && marginL != 0.f) { cursorX += marginL; marginL = 0.f; }
 
           if (line.empty() && cursorX > 0.f && probeW > (rW - cursorX))
             flushLine();
@@ -2537,6 +2551,7 @@
         }
 
         emitFragment();
+        if (hasWord) cursorX += child->computedStyle.marginRight.resolve(rW);
         if (collapseWS)
         {
           // Whitespace-only run: carries (or starts) the pending space.
@@ -2552,11 +2567,14 @@
       const float cw = std::max(0.f, childPrefW(*child, rW));
       float usedH = std::max(0.f, childPrefH(*child, rH, rW));
       const float leadGap = (pendingSpace && cursorX > 0.f) ? pendingSpaceAdv : 0.f;
+      const float marginL = child->computedStyle.marginLeft.resolve(rW);
+      const float marginR = child->computedStyle.marginRight.resolve(rW);
       pendingSpace = false;
-      if (!childNowrap && cursorX + leadGap + cw > rW && cursorX > 0.f)
+      if (!childNowrap && cursorX + leadGap + marginL + cw > rW && cursorX > 0.f)
         flushLine();
       else
         cursorX += leadGap;
+      cursorX += marginL;
 
       float baselineFromTop = usedH;
       float drawBaselineFromTop = baselineFromTop;
@@ -2626,7 +2644,7 @@
         lineItems.back().inlinePadT = itemInlinePadT;
         lineItems.back().inlinePadB = itemInlinePadB;
       }
-      cursorX += cw;
+      cursorX += cw + marginR;
       lineMaxH = std::max(lineMaxH, usedH);
     }
 

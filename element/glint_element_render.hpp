@@ -690,12 +690,99 @@ public:
       fp.setBlendMode(_bgBlend);
       canvas->drawRRect(_makeSkRRect(rect, s), fp);
     }
+    // A bitmap background (not SVG) of `size` at `position` in `box`, clipped to `shape`.
+    const auto drawBitmap = [&](const std::string& src, const std::string& size, const std::string& position,
+                                const std::string& repeat, const glint_rect& box, const SkRRect& shape) {
+      // The img level for the size it is drawn at in device pixels (one tile
+      // for repeated ones): a photo filling a small card decodes and uploads
+      // at a fraction of its size. Sizing uses the intrinsic size.
+      glint_mask_layer bgLayer;
+      bgLayer.type     = glint_mask_layer::URL_IMAGE;
+      bgLayer.size     = size;
+      bgLayer.position = position;
+      bgLayer.repeat   = repeat;
+      // Not decoded yet: it decodes in the background and the element is
+      // drawn without it (or with another level of it, e.g. while a window
+      // grows) until then, instead of stalling this frame.
+      const SkISize bgIntrinsic = glint_img_intrinsic_size(src, _getOnRequest(), this, _getNetworkLog());
+      float scaleX = 1.f, scaleY = 1.f;
+      glint_mask_image_scale(bgIntrinsic, box, bgLayer, scaleX, scaleY);
+      const float ds = glint_device_scale(canvas);
+      const sk_sp<SkImage> bgImg = glint_load_image_for_size(src, _getOnRequest(), this, _getNetworkLog(), bgIntrinsic,
+                                                             bgIntrinsic.width() * scaleX * ds, bgIntrinsic.height() * scaleY * ds,
+                                                             _repaintWhenImageReady());
+
+      if (bgImg)
+      {
+        // Reuse the previously built SkShader when nothing relevant changed.
+        // Stable shader instances let Skia's GPU program cache hit on
+        // subsequent frames; this is the same fix that resolved the masks
+        // page first-switch stall and is critical for img-heavy pages
+        // (the demo's Images and BlendModes pages each have 16+ cards
+        // sharing one source img).
+        const bool _bgShCacheHit =
+              mBgImgCacheValid
+          && mBgImgCacheImg.get()  == bgImg.get()
+          && mBgImgCachePath       == src
+          && mBgImgCacheSize       == size
+          && mBgImgCachePosition   == position
+          && mBgImgCacheRepeat     == repeat
+          && mBgImgCacheRectL      == box.L
+          && mBgImgCacheRectT      == box.T
+          && mBgImgCacheRectR      == box.R
+          && mBgImgCacheRectB      == box.B;
+
+        sk_sp<SkShader> shader;
+        if (_bgShCacheHit)
+        {
+          shader = mBgImgCacheShader;
+        }
+        else
+        {
+          shader = glint_mask_image_shader(bgImg, box, bgLayer, bgIntrinsic);
+
+          mBgImgCacheImg       = bgImg;
+          mBgImgCacheShader    = shader;
+          mBgImgCachePath      = src;
+          mBgImgCacheSize      = size;
+          mBgImgCachePosition  = position;
+          mBgImgCacheRepeat    = repeat;
+          mBgImgCacheRectL     = box.L;
+          mBgImgCacheRectT     = box.T;
+          mBgImgCacheRectR     = box.R;
+          mBgImgCacheRectB     = box.B;
+          mBgImgCacheValid     = true;
+        }
+
+        if (shader)
+        {
+          SkPaint imgPaint;
+          imgPaint.setAntiAlias(true);
+          imgPaint.setShader(shader);
+          imgPaint.setAlphaf(s.opacity);
+          imgPaint.setBlendMode(_bgBlend);  // background-blend-mode (CSS Compositing §14.2)
+          // Clip to the element's rounded shape (border-radius).
+          canvas->save();
+          canvas->clipRRect(shape, SkClipOp::kIntersect, true);
+          canvas->drawRect(shape.getBounds(), imgPaint);
+          canvas->restore();
+        }
+      }
+    };
     if (!s.backgroundLayers.empty() && s.backgroundLayers != "none")
     {
       const auto layers = glint_gradient::cached_layers(s.backgroundLayers);
       for (auto l = layers->rbegin(); l != layers->rend(); ++l)
       {
         if (l->image.empty()) continue;
+        if (l->picture())
+        {
+          const std::string path = l->picture_path();
+          if (path.size() < 4 || glint_gradient::lower(path.substr(path.size() - 4)) != ".svg")
+            drawBitmap(path, l->size.empty() ? "auto" : l->size, l->place, l->repeat, _maskBoxRect(l->origin),
+                       l->clip == "border-box" ? _makeSkRRect(rect, s) : _makeMaskBoxRRect(_maskBoxRect(l->clip), l->clip));
+          continue;
+        }
         const SkRect box = skRect(_maskBoxRect(l->origin)), tile = l->sized ? l->tile(box) : box;
         auto shader = glint_gradient::cached(l->image, tile);
         if (!shader) continue;
@@ -736,7 +823,6 @@ public:
     // ── Background img (background-img: url("path") or `background` shorthand) ──────
     if (!s.backgroundImage.empty())
     {
-      sk_sp<SkImage> bgImg;
       const std::string& bgSrc = s.backgroundImage;
       const bool isSVG = bgSrc.size() > 4 &&
                          (bgSrc.substr(bgSrc.size() - 4) == ".svg" ||
@@ -803,85 +889,7 @@ public:
           canvas->restore();
         }
       }
-      // The img level for the size it is drawn at in device pixels (one tile
-      // for repeated ones): a photo filling a small card decodes and uploads
-      // at a fraction of its size. Sizing uses the intrinsic size.
-      glint_mask_layer bgLayer;
-      bgLayer.type     = glint_mask_layer::URL_IMAGE;
-      bgLayer.size     = s.backgroundSize;
-      bgLayer.position = s.backgroundPosition;
-      bgLayer.repeat   = s.backgroundRepeat;
-      // Not decoded yet: it decodes in the background and the element is
-      // drawn without it (or with another level of it, e.g. while a window
-      // grows) until then, instead of stalling this frame.
-      SkISize bgIntrinsic = SkISize::MakeEmpty();
-      if (!isSVG)
-      {
-        bgIntrinsic = glint_img_intrinsic_size(bgSrc, _getOnRequest(), this, _getNetworkLog());
-        float scaleX = 1.f, scaleY = 1.f;
-        glint_mask_image_scale(bgIntrinsic, rect, bgLayer, scaleX, scaleY);
-        const float ds = glint_device_scale(canvas);
-        bgImg = glint_load_image_for_size(bgSrc, _getOnRequest(), this, _getNetworkLog(), bgIntrinsic,
-                                          bgIntrinsic.width() * scaleX * ds, bgIntrinsic.height() * scaleY * ds,
-                                          _repaintWhenImageReady());
-      }
-
-      if (bgImg)
-      {
-        // Reuse the previously built SkShader when nothing relevant changed.
-        // Stable shader instances let Skia's GPU program cache hit on
-        // subsequent frames; this is the same fix that resolved the masks
-        // page first-switch stall and is critical for img-heavy pages
-        // (the demo's Images and BlendModes pages each have 16+ cards
-        // sharing one source img).
-        const bool _bgShCacheHit =
-              mBgImgCacheValid
-          && mBgImgCacheImg.get()  == bgImg.get()
-          && mBgImgCachePath       == bgSrc
-          && mBgImgCacheSize       == s.backgroundSize
-          && mBgImgCachePosition   == s.backgroundPosition
-          && mBgImgCacheRepeat     == s.backgroundRepeat
-          && mBgImgCacheRectL      == rect.L
-          && mBgImgCacheRectT      == rect.T
-          && mBgImgCacheRectR      == rect.R
-          && mBgImgCacheRectB      == rect.B;
-
-        sk_sp<SkShader> shader;
-        if (_bgShCacheHit)
-        {
-          shader = mBgImgCacheShader;
-        }
-        else
-        {
-          shader = glint_mask_image_shader(bgImg, rect, bgLayer, bgIntrinsic);
-
-          mBgImgCacheImg       = bgImg;
-          mBgImgCacheShader    = shader;
-          mBgImgCachePath      = bgSrc;
-          mBgImgCacheSize      = s.backgroundSize;
-          mBgImgCachePosition  = s.backgroundPosition;
-          mBgImgCacheRepeat    = s.backgroundRepeat;
-          mBgImgCacheRectL     = rect.L;
-          mBgImgCacheRectT     = rect.T;
-          mBgImgCacheRectR     = rect.R;
-          mBgImgCacheRectB     = rect.B;
-          mBgImgCacheValid     = true;
-        }
-
-        if (shader)
-        {
-          SkPaint imgPaint;
-          imgPaint.setAntiAlias(true);
-          imgPaint.setShader(shader);
-          imgPaint.setAlphaf(s.opacity);
-          imgPaint.setBlendMode(_bgBlend);  // background-blend-mode (CSS Compositing §14.2)
-          // Clip to the element's rounded shape (border-radius).
-          canvas->save();
-          canvas->clipRRect(_makeSkRRect(rect, s), SkClipOp::kIntersect, true);
-          canvas->drawRect(SkRect::MakeLTRB(rect.L, rect.T, rect.R, rect.B), imgPaint);
-          canvas->restore();
-        }
-      }
+      if (!isSVG) drawBitmap(s.backgroundImage, s.backgroundSize, s.backgroundPosition, s.backgroundRepeat, rect, _makeSkRRect(rect, s));
     }
 
     // Close the isolation group opened for background-blend-mode (if any).

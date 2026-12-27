@@ -280,15 +280,20 @@
                       + s.resolvedBorderWidth(1) + s.resolvedBorderWidth(3);
     const bool row = _isFlexDisplay(s.display) && s.flexDirection != "column" && s.flexDirection != "column-reverse";
     if (_isGridDisplay(s.display)) return full;
+    // Inline runs that may not wrap (nowrap, pre) stay on one line: as wide as their max-content.
+    const auto ws = c._whiteSpaceMode();
+    bool oneLine = !_isFlexDisplay(s.display) && (ws == _WhiteSpaceMode::NoWrap || ws == _WhiteSpaceMode::Pre);
     float w = 0.f;
     int n = 0;
     _forLayoutChildren(c, [&](const glint_element* ch)
     {
       const auto& cs = ch->computedStyle;
       if (cs.display == "none" || cs.position == "absolute") return;
+      oneLine = oneLine && _isInlineLevelDisplay(cs.display);
       const float one = _gridMinW(*ch) + cs.marginLeft.resolve(0.f) + cs.marginRight.resolve(0.f);
       w = row && s.flexWrap != "wrap" ? w + one + (n++ ? s.gapBetween(true) : 0.f) : std::max(w, one);
     });
+    if (oneLine) return full;
     return std::min(full, w + inset);
   }
 

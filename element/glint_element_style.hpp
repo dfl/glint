@@ -618,7 +618,7 @@
     H.l(st.width); H.l(st.height);
     H.l(st.minWidth); H.l(st.maxWidth); H.l(st.minHeight); H.l(st.maxHeight);
     H.i(st.zIndex);
-    H.s(st.display); H.s(st.flexDirection); H.s(st.flexWrap); H.s(st.cssFloat); H.s(st.outline); H.s(st.outlineOffset); H.s(st.accentColor); H.s(st.justifySelf); H.s(st.transformOrigin); H.s(st.clipPath); H.s(st.appearance); H.s(st.svgPaint); H.s(st.justifyContent);
+    H.s(st.display); H.s(st.flexDirection); H.s(st.flexWrap); H.s(st.cssFloat); H.s(st.outline); H.s(st.outlineOffset); H.s(st.accentColor); H.s(st.justifySelf); H.s(st.transformOrigin); H.s(st.clipPath); H.s(st.containerType); H.s(st.appearance); H.s(st.svgPaint); H.s(st.justifyContent);
     H.s(st.alignItems); H.l(st.gap); H.l(st.columnGap); H.s(st.alignSelf); H.s(st.alignContent); H.s(st.justifyItems);
     H.s(st.gridTemplateColumns); H.s(st.gridTemplateRows); H.s(st.gridAutoRows); H.s(st.gridColumn); H.s(st.gridRow); H.l(st.borderSpacing); H.f(st.flexGrow); H.f(st.flexShrink); H.l(st.flexBasis);
     H.s(st.pointerEvents); H.s(st.cursor); H.s(st.userSelect); H.s(st.whiteSpace);
@@ -655,6 +655,12 @@
     float rootFontPx = 0.f, viewportW = 0.f, viewportH = 0.f;
     _relativeUnitBases(rootFontPx, viewportW, viewportH);
     H.f(rootFontPx); H.f(viewportW); H.f(viewportH);
+    if (glint_style::sContainerQueries)
+    {
+      float cw = -1.f, ch = -1.f;
+      _containerBases(cw, ch);
+      H.f(cw); H.f(ch);
+    }
     return H.h | 1ull;   // never 0 (0 = unknown)
   }
 
@@ -803,7 +809,7 @@
     _IW_L(minWidth);  _IW_L(maxWidth);  _IW_L(minHeight);  _IW_L(maxHeight);
     _IW_F(zIndex);
     // Flex / layout
-    _IW_S(display);  _IW_S(flexDirection);  _IW_S(flexWrap);  _IW_S(cssFloat);  _IW_S(outline);  _IW_S(outlineOffset);  _IW_S(accentColor);  _IW_S(justifySelf);  _IW_S(transformOrigin);  _IW_S(clipPath);  _IW_S(appearance);  _IW_S(svgPaint);  _IW_S(justifyContent);
+    _IW_S(display);  _IW_S(flexDirection);  _IW_S(flexWrap);  _IW_S(cssFloat);  _IW_S(outline);  _IW_S(outlineOffset);  _IW_S(accentColor);  _IW_S(justifySelf);  _IW_S(transformOrigin);  _IW_S(clipPath);  _IW_S(containerType);  _IW_S(appearance);  _IW_S(svgPaint);  _IW_S(justifyContent);
     _IW_S(alignItems);  _IW_L(gap);  _IW_L(columnGap);  _IW_S(alignSelf);  _IW_S(alignContent);  _IW_S(justifyItems);
     _IW_S(gridTemplateColumns);  _IW_S(gridTemplateRows);  _IW_S(gridAutoRows);  _IW_S(gridColumn);  _IW_S(gridRow);  _IW_L(borderSpacing);  _IW_F(flexGrow);  _IW_F(flexShrink);  _IW_L(flexBasis);
     _IW_S(pointerEvents);  _IW_S(cursor);  _IW_S(userSelect);  _IW_S(whiteSpace);
@@ -947,8 +953,10 @@
       float rootFontPx = 0.f, viewportW = 0.f, viewportH = 0.f;
       _relativeUnitBases(rootFontPx, viewportW, viewportH);
       const float parentFontPx = mParent ? mParent->computedStyle.fontSize.toFloat() : 0.f;
+      float containerW = -1.f, containerH = -1.f;
+      if (glint_style::sContainerQueries) _containerBases(containerW, containerH);
       glint_style_resolve_relative_units(r, parentFontPx > 0.f ? parentFontPx : rootFontPx,
-                                         rootFontPx, viewportW, viewportH);
+                                         rootFontPx, viewportW, viewportH, containerW, containerH);
     }
 
     return r;
@@ -957,3 +965,21 @@
   /** Bases for rem / vw / vh: the document root's font-size and the
    *  viewport size.  Defined in glint_document.hpp (needs the document). */
   void _relativeUnitBases(float& rootFontPx, float& viewportW, float& viewportH) const;
+
+  /** Bases for cq* units: the content box of the nearest ancestor container
+   *  for each axis (`inline-size`: width, `size`: both), as last laid out;
+   *  -1 where there is none. A container laid out to a new size restyles
+   *  what is inside it (glint_document::_tickAndLayout). */
+  void _containerBases(float& width, float& height) const
+  {
+    width = height = -1.f;
+    for (const glint_element* a = mParent; a && (width < 0.f || height < 0.f); a = a->mParent)
+    {
+      const std::string& type = a->computedStyle.containerType;
+      const bool both = type == "size";
+      if (!both && type != "inline-size") continue;
+      const glint_rect box = a->getContent();
+      if (width < 0.f) width = std::max(0.f, box.W());
+      if (both && height < 0.f) height = std::max(0.f, box.H());
+    }
+  }

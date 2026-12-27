@@ -259,6 +259,10 @@ public:
   /** Set once glint::html has appended its element defaults to the UA sheet. */
   bool htmlUserAgentSheetApplied = false;
 
+  /** The folder of a page loaded from disk: root-relative url()s ("/a.png")
+   *  in its CSS are files in it. Set by glint_html_load_string. */
+  std::string pageFolder;
+
   /** Append rules to the user-agent sheet: they lose to every author rule.
    *  Used for opt-in defaults such as the HTML element styles. */
   void appendUserAgentStylesheetText(const std::string& cssText)
@@ -1732,6 +1736,20 @@ public:
       mCanvas.mHasLaidOut         = true;
       mCanvas.mSubtreeLayoutDirty = false;
       mLayoutDirty = false;
+      // A container laid out to a new size: cq* units inside it change.
+      // Their elements merge again and lay out once more.
+      if (glint_style::sContainerQueries)
+      {
+        if (++glint_element::sStyleFrame == 0) glint_element::sStyleFrame = 1;
+        mCanvas.tickTransitionsAll();
+        if (mCanvas.mSubtreeLayoutDirty)
+        {
+          ++perf.layoutPasses;
+          glint_element::_bumpLayoutPass();
+          mCanvas.Layout(g);
+          mCanvas.mSubtreeLayoutDirty = false;
+        }
+      }
     }
     else if (!mPendingLocalLayouts.empty())
     {
@@ -4253,8 +4271,15 @@ private:
   // A url() in a stylesheet is relative to the stylesheet (CSS Values §4.5):
   // "../fonts/a.ttf" in "styles/x.css" is "fonts/a.ttf". Absolute paths,
   // URLs with a scheme, and sheets without a URL are returned unchanged.
-  static std::string _resolveAgainstSheet(const std::string& url, const std::string& sheetUrl)
+  // A root-relative "/a.png" is looked for in `root` (the page's folder) first.
+  static std::string _resolveAgainstSheet(const std::string& url, const std::string& sheetUrl, const std::string& root = {})
   {
+    if (!root.empty() && url.size() > 1 && url[0] == '/' && url[1] != '/')
+    {
+      std::error_code ec;
+      const auto inRoot = (std::filesystem::path(root) / url.substr(1)).lexically_normal();
+      if (std::filesystem::exists(inRoot, ec)) return inRoot.generic_string();
+    }
     if (url.empty() || sheetUrl.empty() || url.front() == '/' || url.front() == '\\') return url;
     if (url.find(':') != std::string::npos) return url;   // http:, data:, C:...
     const size_t slash = sheetUrl.find_last_of("/\\");
@@ -4268,8 +4293,9 @@ public:
   /** Rewrite the relative url()s in a CSS value against `baseUrl` (the URL of
    *  the stylesheet, or of the page for a style attribute), as CSS resolves
    *  them: "url(../img/a.png)" in "styles/x.css" becomes url("img/a.png").
-   *  Absolute paths and URLs with a scheme are left alone. */
-  static std::string resolveCssUrls(const std::string& value, const std::string& baseUrl)
+   *  Absolute paths and URLs with a scheme are left alone, but a root-relative
+   *  one that is a file in `root` (the page's folder) is that file. */
+  static std::string resolveCssUrls(const std::string& value, const std::string& baseUrl, const std::string& root = {})
   {
     if (baseUrl.empty() || value.find("url(") == std::string::npos) return value;
     std::string out;
@@ -4284,7 +4310,7 @@ public:
       const size_t b = inner.find_last_not_of(" \t\"'");
       inner = (a == std::string::npos) ? std::string() : inner.substr(a, b - a + 1);
       out.append(value, i, u - i);
-      out += "url(\"" + _resolveAgainstSheet(inner, baseUrl) + "\")";
+      out += "url(\"" + _resolveAgainstSheet(inner, baseUrl, root) + "\")";
       i = close + 1;
     }
     return out;
@@ -4293,14 +4319,14 @@ public:
 private:
   // Resolve url()s in the sheet's style rules (top level and inside @media,
   // @supports...). @font-face resolves its src itself (_processFontFaces).
-  static void _resolveSheetUrls(GlintCssStylesheet& sheet)
+  void _resolveSheetUrls(GlintCssStylesheet& sheet) const
   {
     if (sheet.sourceUrl.empty()) return;
     auto fix = [&](GlintCssQualifiedRule* q) {
       if (!q) return;
       for (auto& d : q->declarations)
         if (d.value.find("url(") != std::string::npos)
-          d.value = resolveCssUrls(d.value, sheet.sourceUrl);
+          d.value = resolveCssUrls(d.value, sheet.sourceUrl, pageFolder);
     };
     for (auto& r : sheet.rules)
     {
@@ -4440,7 +4466,7 @@ private:
         }
 
         glint_resource_request fontReq;
-        fontReq.url    = _resolveAgainstSheet(fontUrl, sheet.sourceUrl);
+        fontReq.url    = _resolveAgainstSheet(fontUrl, sheet.sourceUrl, pageFolder);
         fontReq.type   = glint_resource_request::Type::Unknown;
         fontReq.source = nullptr;
         fontReq.parseUrl();

@@ -4,6 +4,8 @@
 #include "glint/glint_js/glint_js.hpp"
 #include "glint/components/glint_select.hpp"
 #include "include/core/SkBitmap.h"
+#include "include/core/SkStream.h"
+#include "include/encode/SkPngEncoder.h"
 
 #include <atomic>
 #include <chrono>
@@ -1147,6 +1149,103 @@ int main()
       check(p, ("and measured with it: " + std::to_string(w("e")) + " for " + std::to_string(want)).c_str(), std::abs(w("e") - want) < 1.f);
       check(p, ("an arrow after a letter adds its own width: " + std::to_string(w("a")) + " vs " + std::to_string(w("b"))).c_str(), w("a") > w("b") + 10.f);
     }
+  }
+  {
+    // A flex item's automatic minimum is its min-content width: nowrap text
+    // and the span beside it don't shrink (CSS Flexbox 4.5).
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    std::string items;
+    for (const char* tag : { "button", "div" })
+      for (const char* name : { "Salt &amp; Pepper", "Bread &amp; Butter", "Rock &amp; Roll" })
+        items += std::string("<") + tag + ">" + name + "<span class=n>(300)</span></" + tag + ">";
+    glint_html_load_string(p.doc, "<style>body { margin: 0 } .t { display: flex; gap: 6px; overflow-x: auto; width: 200px }"
+      ".t > * { font-size: 13px; padding: 7px 12px; border: none; white-space: nowrap } .n { font-size: 11px; margin-left: 4px }"
+      "#wide { width: 2000px }</style><div class=t id=narrow>" + items + "</div><div class=t id=wide>" + items + "</div>");
+    p.doc.updateStyleAndLayout();
+    expect(p, "nowrap flex items keep their size in a narrow scroller",
+           "const ws = (id) => [...document.getElementById(id).children].map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height) }).join();"
+           "ws('narrow') === ws('wide') ? 'same' : ws('narrow') + ' vs ' + ws('wide')", "same");
+  }
+  {
+    // Margins of inline boxes push the runs beside them apart, in blocks and buttons.
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, "<style>body { margin: 0 } div { width: 300px }</style>"
+      "<div>AB<span id=r>CD</span><span id=r2>EF</span></div>"
+      "<div>AB<span id=m style='margin-left: 10px; margin-right: 7px'>CD</span><span id=m2>EF</span></div>"
+      "<div>AB<span id=p style='margin-left: 10px; padding-left: 5px; background: #9cf'>CD</span></div>"
+      "<div style='white-space: nowrap'>AB<span id=n style='margin-left: 10px'>CD</span></div>"
+      "<div><button id=b1 style='text-align: left'>AB<span id=br>CD</span></button></div>"
+      "<div><button id=b2 style='text-align: left'>AB<span id=bm style='margin-left: 10px'>CD</span></button></div>");
+    p.doc.updateStyleAndLayout();
+    expect(p, "margin-left and margin-right of a span, with padding, nowrap, in a button",
+           "const x = (id) => document.getElementById(id).getBoundingClientRect().left;"
+           "const w = (id) => document.getElementById(id).getBoundingClientRect().width;"
+           "[x('m') - x('r'), x('m2') - x('r2'), x('p') - x('r'), x('n') - x('r'), x('bm') - x('br'), w('b2') - w('b1')].join()", "10,17,10,10,10,10");
+  }
+  {
+    // Container query units, against the nearest container's content box, else the viewport.
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, "<style>body { margin: 0 } p { margin: 0 }</style>"
+      "<div style='container-type: inline-size; width: 400px'><p id=a style='font-size: min(2.1rem, 6cqi)'>X</p>"
+      "<div id=b style='width: 50cqw; height: 10cqh'></div></div>"
+      "<div style='width: 500px'><div style='container-type: inline-size; padding: 0 50px'>"
+      "<p id=c style='font-size: max(10px, 5cqi)'>X</p><div id=d style='width: calc(50cqi + 10px)'></div></div></div>"
+      "<div style='container-type: size; width: 200px; height: 100px'><div id=e style='width: 10cqmax; height: 10cqmin'></div></div>"
+      "<div id=f style='width: 10cqw'></div>");
+    p.doc.updateStyleAndLayout();
+    const char* size = "['b', 'd', 'e', 'f'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return r.width + 'x' + r.height }).join()";
+    const float fa = p.el("a")->computedStyle.fontSize.toFloat(), fc = p.el("c")->computedStyle.fontSize.toFloat();
+    check(p, ("cqi in a font size, in min() and max() with rem and px: " + std::to_string(fa) + " " + std::to_string(fc)).c_str(),
+          fa == 24.f && fc == 20.f);
+    expect(p, "cqw, cqh (inline-size: the viewport's height), calc(), size containers, no container", size, "200x60,210x0,20x10,80x0");
+  }
+  {
+    // Background images: the longhands, the shorthand with a place and a size,
+    // and a picture under a gradient, with a root-relative URL.
+    const auto dir = std::filesystem::temp_directory_path() / "glint_js_test_bg";
+    std::filesystem::create_directories(dir);
+    {
+      SkBitmap img;   // 40x20: red left half, blue right half
+      img.allocN32Pixels(40, 20);
+      img.eraseColor(SK_ColorBLUE);
+      img.erase(SK_ColorRED, SkIRect::MakeWH(20, 20));
+      SkFILEWStream out((dir / "img.png").string().c_str());
+      SkPngEncoder::Encode(&out, img.pixmap(), {});
+    }
+    const bool wasAsync = gGlintAsyncImageDecode;
+    gGlintAsyncImageDecode = false;
+    Page p;
+    glint_html_load_string(p.doc, R"(<style>body { margin: 0 } div { position: absolute; left: 0; width: 100px; height: 60px; }
+      #a { top: 0; background-image: url(img.png); background-position: 0 0; }
+      #b { top: 70px; background: url(img.png) -20px 0 / 80px auto no-repeat; }
+      #c { top: 140px; background-image: url(img.png); background-size: 80px auto; background-position: -20px 0; }
+      #d { top: 210px; background: linear-gradient(transparent, transparent), url('/img.png') -20px 0 / 80px auto no-repeat #0f0; }</style>
+      <div id=a></div><div id=b></div><div id=c></div><div id=d></div>)", nullptr, (dir / "page.html").string());
+    p.doc.updateStyleAndLayout();
+    SkBitmap b;
+    b.allocN32Pixels(200, 280);
+    SkCanvas c(b);
+    c.clear(SK_ColorWHITE);
+    p.doc.DrawToCanvas(c);
+    const auto at = [&](int x, int y) {
+      char hex[8];
+      std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
+      return std::string(hex);
+    };
+    check(p, ("background-image: url() draws: " + at(10, 10) + " " + at(30, 10) + " " + at(60, 10)).c_str(),
+          at(10, 10) == "ff0000" && at(30, 10) == "0000ff" && at(60, 10) == "ffffff");
+    for (const int top : { 70, 140, 210 })
+    {
+      const std::string after = top == 210 ? "00ff00" : "ffffff";
+      const std::string got = at(10, top + 10) + " " + at(40, top + 30) + " " + at(70, top + 10) + " " + at(40, top + 50);
+      check(p, ("placed at -20px 0, 80px wide, its own height (" + std::to_string(top) + "): " + got).c_str(),
+            got == "ff0000 0000ff " + after + " " + after);
+    }
+    gGlintAsyncImageDecode = wasAsync;
+    std::filesystem::remove_all(dir);
   }
   {
     Page p;

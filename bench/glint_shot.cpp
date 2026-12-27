@@ -38,12 +38,13 @@ int main(int argc, char** argv)
   const std::regex link(R"re(<link[^>]*href="([^"]+\.css)"[^>]*>)re");
   while (!ownScripts && std::regex_search(html, m, link))
     html = m.prefix().str() + "<style>" + read(dir + m[1].str()) + "</style>" + m.suffix().str();
+  gGlintAsyncImageDecode = false;   // every img in the one frame drawn
   glint_document doc{ glint_rect(0, 0, static_cast<float>(w), static_cast<float>(h)), nullptr, [] {} };
   doc.mCanvas.style.display = "flex";   // as glint's windows start
   doc.mCanvas.style.flexDirection = "column";
   glint_html_use_as_page(doc);
   doc.prefersDarkColorScheme = std::find(argv, argv + argc, std::string("@dark")) != argv + argc;
-  const auto loaded = glint_html_load_string(doc, html, nullptr, ownScripts ? page : std::string());
+  const auto loaded = glint_html_load_string(doc, html, nullptr, page);
 #ifdef GLINT_SHOT_JS
   doc.devicePixelRatio = scale;
   glint_js_runtime js(doc);
