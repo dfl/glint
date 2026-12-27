@@ -146,7 +146,20 @@ public:
     if (prop == "opacity")             { style.opacity = toFloat(val); return; }
     if (prop == "background")
     {
-      const bool layered = glint_gradient::is_gradient_list(val);
+      const bool layered = glint_gradient::is_gradient_list(val) || glint_gradient::is_picture_list(val);
+      if (!layered && glint_gradient::lower(val).find("url(") != std::string::npos)
+      {
+        // One picture: the shorthand sets the longhands, unset ones to their initial values.
+        const auto l = glint_gradient::layers(val).front();
+        style.background          = "none";
+        style.backgroundLayers    = "none";
+        style.backgroundImageProp = l.image.c_str();
+        style.backgroundPosition  = l.place.empty() ? "0% 0%" : l.place;
+        style.backgroundSize      = l.size.empty() ? "auto" : l.size;
+        style.backgroundRepeat    = l.repeat;
+        if (!l.color.empty()) style.backgroundColor = l.color.c_str();
+        return;
+      }
       style.background = layered ? "none" : val.c_str();
       style.backgroundLayers = layered ? val : "none";
       if (layered)

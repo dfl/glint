@@ -164,6 +164,13 @@ inline bool is_gradient_list(const std::string& s)
   return l.find("-gradient(") != std::string::npos && l.find("url(") == std::string::npos;
 }
 
+/** More than one layer, or a gradient, with a picture among them. */
+inline bool is_picture_list(const std::string& s)
+{
+  const std::string l = lower(s);
+  return l.find("url(") != std::string::npos && (l.find("-gradient(") != std::string::npos || split_at(s, ',').size() > 1);
+}
+
 /** `at 20% 0%`, `at top right`, `at center`: tokens from `i`. */
 inline void read_position(const std::vector<std::string>& t, size_t i, gradient& g)
 {
@@ -429,6 +436,16 @@ struct layer
   // whether it repeats.
   amount x, y, w{ 1.f, 0.f }, h{ 1.f, 0.f };
   bool sized = false, repeatX = true, repeatY = true;
+  // A picture's (`url(...)`) place, size and repeat as written.
+  std::string place, size, repeat = "repeat";
+
+  bool picture() const { return lower(image.substr(0, 4)) == "url("; }
+  /** The path in `url(...)`, without quotes. */
+  std::string picture_path() const
+  {
+    const std::string in = trim(image.substr(4, image.size() > 5 ? image.size() - 5 : 0));
+    return in.size() >= 2 && (in.front() == '"' || in.front() == '\'') ? in.substr(1, in.size() - 2) : in;
+  }
 
   SkRect tile(const SkRect& box) const
   {
@@ -476,14 +493,22 @@ inline std::vector<layer> layers(const std::string& css)
     {
       const std::string w = lower(word);
       amount a;
-      if (is_gradient(word)) l.image = word;
+      if (is_gradient(word) || w.compare(0, 4, "url(") == 0) l.image = word;
       else if (w == "border-box" || w == "padding-box" || w == "content-box") { if (boxes++ == 0) l.origin = l.clip = w; else l.clip = w; l.boxes = true; }
       else if (w == "/") sizes = true;
-      else if (w == "center" || w == "left" || w == "right" || w == "top" || w == "bottom" || amount_reader::read(w, a)) (sizes ? size : place).push_back(w);
-      else if (w == "auto" || w == "cover" || w == "contain") size.push_back("100%");   // a gradient fills the box
-      else if (w == "no-repeat") l.repeatX = l.repeatY = false;
-      else if (w == "repeat-x")  l.repeatY = false;
-      else if (w == "repeat-y")  l.repeatX = false;
+      else if (w == "center" || w == "left" || w == "right" || w == "top" || w == "bottom" || amount_reader::read(w, a))
+      {
+        (sizes ? size : place).push_back(w);
+        (sizes ? l.size : l.place) += (sizes ? l.size : l.place).empty() ? w : " " + w;
+      }
+      else if (w == "auto" || w == "cover" || w == "contain")
+      {
+        size.push_back("100%");   // a gradient fills the box
+        l.size += l.size.empty() ? w : " " + w;
+      }
+      else if (w == "no-repeat") { l.repeatX = l.repeatY = false; l.repeat = w; }
+      else if (w == "repeat-x")  { l.repeatY = false; l.repeat = w; }
+      else if (w == "repeat-y")  { l.repeatX = false; l.repeat = w; }
       else if (w == "none" || w == "fixed" || w == "scroll" || w == "local" || w == "repeat" || w == "space" || w == "round") continue;
       else l.color = word;
     }

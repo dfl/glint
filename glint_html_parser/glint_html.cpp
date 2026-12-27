@@ -23,6 +23,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -456,7 +457,7 @@ struct Translator
     {
       node->setAttribute("style", inlineStyle);   // scripts can read it back
       // url()s in a style attribute are relative to the page.
-      for (const auto& d : GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(inlineStyle, baseUrl)))
+      for (const auto& d : GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(inlineStyle, baseUrl, doc ? doc->pageFolder : std::string())))
         glint_document::setInlineStyle(node, d.property, d.value);
     }
   }
@@ -825,6 +826,8 @@ glint_html_result glint_html_load_string(glint_document& doc, std::string_view h
     return res;
   }
 
+  if (!baseUrl.empty() && baseUrl.find("://") == std::string::npos)
+    doc.pageFolder = std::filesystem::path(baseUrl).parent_path().string();
   Translator t;
   t.doc     = &doc;
   t.baseUrl = baseUrl;
@@ -847,7 +850,7 @@ glint_html_result glint_html_load_string(glint_document& doc, std::string_view h
       target->className = target->className.empty() ? v : std::string(target->className) + " " + v;
     if (getAttr(bodyEl, "style", v))
     {
-      for (const auto& d : GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(v, baseUrl)))
+      for (const auto& d : GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(v, baseUrl, doc.pageFolder)))
         glint_document::setInlineStyle(target, d.property, d.value);
       target->notifyStyleChanged();
     }

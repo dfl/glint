@@ -4,6 +4,8 @@
 #include "glint/glint_js/glint_js.hpp"
 #include "glint/components/glint_select.hpp"
 #include "include/core/SkBitmap.h"
+#include "include/core/SkStream.h"
+#include "include/encode/SkPngEncoder.h"
 
 #include <atomic>
 #include <chrono>
@@ -1114,6 +1116,51 @@ int main()
       check(p, ("and measured with it: " + std::to_string(w("e")) + " for " + std::to_string(want)).c_str(), std::abs(w("e") - want) < 1.f);
       check(p, ("an arrow after a letter adds its own width: " + std::to_string(w("a")) + " vs " + std::to_string(w("b"))).c_str(), w("a") > w("b") + 10.f);
     }
+  }
+  {
+    // Background images: the longhands, the shorthand with a place and a size,
+    // and a picture under a gradient, with a root-relative URL.
+    const auto dir = std::filesystem::temp_directory_path() / "glint_js_test_bg";
+    std::filesystem::create_directories(dir);
+    {
+      SkBitmap img;   // 40x20: red left half, blue right half
+      img.allocN32Pixels(40, 20);
+      img.eraseColor(SK_ColorBLUE);
+      img.erase(SK_ColorRED, SkIRect::MakeWH(20, 20));
+      SkFILEWStream out((dir / "img.png").string().c_str());
+      SkPngEncoder::Encode(&out, img.pixmap(), {});
+    }
+    const bool wasAsync = gGlintAsyncImageDecode;
+    gGlintAsyncImageDecode = false;
+    Page p;
+    glint_html_load_string(p.doc, R"(<style>body { margin: 0 } div { position: absolute; left: 0; width: 100px; height: 60px; }
+      #a { top: 0; background-image: url(img.png); background-position: 0 0; }
+      #b { top: 70px; background: url(img.png) -20px 0 / 80px auto no-repeat; }
+      #c { top: 140px; background-image: url(img.png); background-size: 80px auto; background-position: -20px 0; }
+      #d { top: 210px; background: linear-gradient(transparent, transparent), url('/img.png') -20px 0 / 80px auto no-repeat #0f0; }</style>
+      <div id=a></div><div id=b></div><div id=c></div><div id=d></div>)", nullptr, (dir / "page.html").string());
+    p.doc.updateStyleAndLayout();
+    SkBitmap b;
+    b.allocN32Pixels(200, 280);
+    SkCanvas c(b);
+    c.clear(SK_ColorWHITE);
+    p.doc.DrawToCanvas(c);
+    const auto at = [&](int x, int y) {
+      char hex[8];
+      std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
+      return std::string(hex);
+    };
+    check(p, ("background-image: url() draws: " + at(10, 10) + " " + at(30, 10) + " " + at(60, 10)).c_str(),
+          at(10, 10) == "ff0000" && at(30, 10) == "0000ff" && at(60, 10) == "ffffff");
+    for (const int top : { 70, 140, 210 })
+    {
+      const std::string after = top == 210 ? "00ff00" : "ffffff";
+      const std::string got = at(10, top + 10) + " " + at(40, top + 30) + " " + at(70, top + 10) + " " + at(40, top + 50);
+      check(p, ("placed at -20px 0, 80px wide, its own height (" + std::to_string(top) + "): " + got).c_str(),
+            got == "ff0000 0000ff " + after + " " + after);
+    }
+    gGlintAsyncImageDecode = wasAsync;
+    std::filesystem::remove_all(dir);
   }
   {
     Page p;

@@ -485,30 +485,35 @@ inline bool glint_mask_image_scale(SkISize intrinsic,
     scaleX = scaleY = 1.f;
   }
   else {
-    // "W H" explicit sizes — parse as px or %
+    // "W H" explicit sizes in px or %; an `auto` (or a missing H) keeps the
+    // img's aspect ratio.
     std::istringstream ss(sz);
-    std::string sw, sh;
+    std::string sw, sh = "auto";
     if (ss >> sw) {
-      float fW = bW, fH = bH;
-      try {
-        if (!sw.empty() && sw.back() == '%')
-          fW = std::stof(sw) * bW / 100.f;
-        else
-          fW = std::stof(sw);
-      } catch (...) {}
-      if (ss >> sh) {
-        try {
-          if (!sh.empty() && sh.back() == '%')
-            fH = std::stof(sh) * bH / 100.f;
-          else
-            fH = std::stof(sh);
-        } catch (...) {}
-      }
-      scaleX = (iW > 0.f) ? fW / iW : 1.f;
-      scaleY = (iH > 0.f) ? fH / iH : 1.f;
+      ss >> sh;
+      const auto len = [](const std::string& t, float whole, float& out) {
+        if (t.empty() || t == "auto") return false;
+        try { out = t.back() == '%' ? std::stof(t) * whole / 100.f : std::stof(t); } catch (...) { return false; }
+        return true;
+      };
+      float fW = iW, fH = iH;
+      const bool hasW = len(sw, bW, fW), hasH = len(sh, bH, fH);
+      if (hasW && !hasH) fH = iH * fW / iW;
+      if (hasH && !hasW) fW = iW * fH / iH;
+      scaleX = fW / iW;
+      scaleY = fH / iH;
     }
   }
   return true;
+}
+
+/** Top-left corner of an img of `w` x `h` placed in `bounds` by a CSS
+ *  background-position / mask-position (keywords, %, px, edge offsets). */
+inline SkPoint glint_mask_image_origin(const std::string& position, const glint_rect& bounds, float w, float h)
+{
+  glint_gradient::layer at;
+  glint_gradient::read_place(glint_gradient::split(glint_gradient::lower(position), false), at);
+  return { bounds.L + at.x.of(bounds.W() - w), bounds.T + at.y.of(bounds.H() - h) };
 }
 
 /**
@@ -537,10 +542,8 @@ inline sk_sp<SkShader> glint_mask_image_shader(sk_sp<SkImage> img,
   const float scaledH = iH * scaleY;
 
   // ── mask-position ─────────────────────────────────────────────────────────
-  float fx = 0.f, fy = 0.f;
-  glint_mask_resolve_position(layer.position, fx, fy);
-  const float tx = bounds.L + fx * (bW - scaledW);
-  const float ty = bounds.T + fy * (bH - scaledH);
+  const SkPoint origin = glint_mask_image_origin(layer.position, bounds, scaledW, scaledH);
+  const float tx = origin.x(), ty = origin.y();
 
   // ── mask-repeat → tile modes ───────────────────────────────────────────────
   SkTileMode tmX = SkTileMode::kDecal;
@@ -641,11 +644,8 @@ inline SkRect glint_mask_image_dst_rect(SkISize intrinsic,
   const float bW = bounds.W(), bH = bounds.H();
   const float scaledW = static_cast<float>(intrinsic.width()) * scaleX;
   const float scaledH = static_cast<float>(intrinsic.height()) * scaleY;
-  float fx = 0.f, fy = 0.f;
-  glint_mask_resolve_position(layer.position, fx, fy);
-  const float tx = bounds.L + fx * (bW - scaledW);
-  const float ty = bounds.T + fy * (bH - scaledH);
-  return SkRect::MakeLTRB(tx, ty, tx + scaledW, ty + scaledH);
+  const SkPoint origin = glint_mask_image_origin(layer.position, bounds, scaledW, scaledH);
+  return SkRect::MakeXYWH(origin.x(), origin.y(), scaledW, scaledH);
 }
 
 // ── SVG DOM cache ─────────────────────────────────────────────────────────────

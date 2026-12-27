@@ -62,6 +62,9 @@ for it.
   `%` and `vh` together with `px`), `::before`, `::after` and `display: grid`
   work. Limits: no `var()` in `@keyframes`, no named grid lines or areas, no
   `grid-auto-flow: column`, only `srgb` in `color-mix()`.
+- `background: url(a.png) -20px 0 / 80px auto`, also as a layer under gradients,
+  draws the picture. A root-relative `url(/a.png)` in a page loaded from disk is
+  `a.png` in the page's folder. `clip-path` takes `inset()` only, not `polygon()`.
 - A character the font has no glyph for (emoji, arrows, symbols) is drawn with
   a system font that has one.
 - `style.setProperty('--x', v)` restyles only the elements that read variables.
