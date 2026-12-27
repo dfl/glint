@@ -10,14 +10,14 @@ no browser engine runs in the host.
 |---|---|---|
 | macOS | glint | VST3, CLAP, AU, app |
 | Windows | glint | VST3, CLAP, app |
-| Linux | iPlug2's WebView (WebKitGTK): glint has no embedded view there yet | VST3, CLAP, app |
+| Linux | glint (X11) | VST3, CLAP, app |
 
-The page is the same everywhere. `-DEXAMPLE_UI=WEBVIEW` shows it in a WebView on macOS
-too, to compare.
+The page is the same everywhere. `-DEXAMPLE_UI=WEBVIEW` shows it in iPlug2's WebView
+on macOS and Linux, to compare.
 
 ## Build
 
-You need CMake 3.24, Node 20 or later and a C++20 compiler. glint's folder must be called
+You need CMake 3.24, Node 20 or later and a C++20 compiler (on Linux clang, as Skia is). glint's folder must be called
 `glint`.
 
 1. Get Skia (once): `node scripts/init_skia.mjs --prebuilt` in glint's folder. It goes to
@@ -35,7 +35,7 @@ You need CMake 3.24, Node 20 or later and a C++20 compiler. glint's folder must 
 
 The plugins are in `build/out`. Nothing is installed; `-DIPLUG_DEPLOY_PLUGINS=ON` does.
 `ctest --test-dir build` drives the page in a hidden window with real mouse and key events
-(macOS and Windows).
+(on Linux it needs a display: `xvfb-run ctest --test-dir build`).
 
 ## Work on the page
 
@@ -55,7 +55,7 @@ stylesheet changes. `npm run build` checks the types and bundles the page into `
 - `ui/src/index.ts`, `knob.ts`, `scope.ts`: the page.
 - `ui/src/mock.ts`: the plugin's part in `npm run dev`; not in the plugin's build.
 - `patches/`: a fix for iPlug2's Linux WebView, which could crash the host when its window
-  closes. `setup.sh` applies it.
+  closes. Only `EXAMPLE_UI=WEBVIEW` needs it. `setup.sh` applies it.
 - `../../adapters/iplug2`: iPlug2's `IWebView` on glint, for any iPlug2 plugin with a web UI.
 
 ## For a plugin of your own
@@ -68,5 +68,5 @@ stylesheet changes. `npm run build` checks the types and bundles the page into `
 ## Accessibility
 
 Every control works with the keyboard and has a role, a name and a readable value, which
-glint passes to VoiceOver on macOS and to Narrator, NVDA and JAWS on Windows. The window
+glint passes to VoiceOver on macOS and to Narrator, NVDA and JAWS on Windows (not on Linux yet). The window
 test checks it with the system's own accessibility interface.
