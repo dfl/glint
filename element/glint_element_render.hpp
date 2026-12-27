@@ -897,26 +897,80 @@ public:
       canvas->restore();
   }
 
-  /** clip-path: inset(top right bottom left [round radius]) of the border box. */
-  bool _clipShape(SkRRect& out) const
+  /** clip-path of the border box: inset(top right bottom left [round radius]),
+   *  polygon([nonzero|evenodd,] x y, ...), circle(r [at x y]), ellipse(rx ry [at x y]). */
+  bool _clipShape(SkPath& out) const
   {
     const std::string& css = computedStyle.clipPath;
-    if (css.compare(0, 6, "inset(") != 0 || css.back() != ')') return false;
-    const auto t = glint_gradient::split(css.substr(6, css.size() - 7), false);
+    const size_t open = css.find('(');
+    if (open == std::string::npos || css.back() != ')') return false;
+    const std::string fn = css.substr(0, open), args = css.substr(open + 1, css.size() - open - 2);
     const glint_rect r = GetPaintRECT();
-    glint_gradient::amount a[4], radius;
+    using glint_gradient::amount;
+    using glint_gradient::amount_reader;
+    if (fn == "polygon")
+    {
+      auto pts = glint_gradient::split(args, true);
+      SkPathFillType fill = SkPathFillType::kWinding;
+      if (!pts.empty() && (pts[0] == "evenodd" || pts[0] == "nonzero"))
+      {
+        if (pts[0] == "evenodd") fill = SkPathFillType::kEvenOdd;
+        pts.erase(pts.begin());
+      }
+      std::vector<SkPoint> v;
+      for (const auto& pt : pts)
+      {
+        const auto xy = glint_gradient::split(pt, false);
+        amount x, y;
+        if (xy.size() != 2 || !amount_reader::read(xy[0], x) || !amount_reader::read(xy[1], y)) return false;
+        v.push_back({ r.L + x.of(r.W()), r.T + y.of(r.H()) });
+      }
+      if (v.empty()) return false;
+      out = SkPath::Polygon(v.data(), static_cast<int>(v.size()), true, fill);
+      return true;
+    }
+    if (fn == "circle" || fn == "ellipse")
+    {
+      const auto t = glint_gradient::split(args, false);
+      size_t n = 0;
+      std::string radius[2];
+      for (; n < t.size() && t[n] != "at"; ++n) if (n < 2) radius[n] = t[n];
+      glint_gradient::gradient g;
+      if (n < t.size()) glint_gradient::read_position(t, n + 1, g);
+      const float cx = r.L + g.cx.of(r.W()), cy = r.T + g.cy.of(r.H());
+      const float side[4] = { cx - r.L, r.R - cx, cy - r.T, r.B - cy };
+      // A radius: a length, closest-side (the default) or farthest-side; of the width (x), the height (y)
+      // or for a circle the box's diagonal over root 2.
+      auto rad = [&](const std::string& s, int axis) {
+        const float lo = axis == 0 ? std::min(side[0], side[1]) : axis == 1 ? std::min(side[2], side[3]) : std::min(std::min(side[0], side[1]), std::min(side[2], side[3]));
+        const float hi = axis == 0 ? std::max(side[0], side[1]) : axis == 1 ? std::max(side[2], side[3]) : std::max(std::max(side[0], side[1]), std::max(side[2], side[3]));
+        if (s.empty() || s == "closest-side") return lo;
+        if (s == "farthest-side") return hi;
+        amount a;
+        if (!amount_reader::read(s, a)) return -1.f;
+        return a.of(axis == 0 ? r.W() : axis == 1 ? r.H() : std::sqrt((r.W() * r.W() + r.H() * r.H()) / 2.f));
+      };
+      const bool circle = fn == "circle";
+      const float rx = rad(radius[0], circle ? 2 : 0), ry = circle ? rx : rad(radius[1], 1);
+      if (rx < 0.f || ry < 0.f) return false;
+      out = SkPath::Oval(SkRect::MakeLTRB(cx - rx, cy - ry, cx + rx, cy + ry));
+      return true;
+    }
+    if (fn != "inset") return false;
+    const auto t = glint_gradient::split(args, false);
+    amount a[4], radius;
     size_t n = 0;
     for (; n < t.size() && n < 4 && t[n] != "round"; ++n)
-      if (!glint_gradient::amount_reader::read(t[n], a[n])) return false;
+      if (!amount_reader::read(t[n], a[n])) return false;
     if (n == 0) return false;
-    if (n < t.size() && t[n] == "round" && n + 1 < t.size()) glint_gradient::amount_reader::read(t[n + 1], radius);
+    if (n < t.size() && t[n] == "round" && n + 1 < t.size()) amount_reader::read(t[n + 1], radius);
     if (n < 2) a[1] = a[0];
     if (n < 3) a[2] = a[0];
     if (n < 4) a[3] = a[1];
     const float l = r.L + a[3].of(r.W()), top = r.T + a[0].of(r.H());
     const float right = std::max(l, r.R - a[1].of(r.W())), b = std::max(top, r.B - a[2].of(r.H()));
     const float k = radius.of(std::min(r.W(), r.H()));
-    out = SkRRect::MakeRectXY(SkRect::MakeLTRB(l, top, right, b), k, k);
+    out = SkPath::RRect(SkRRect::MakeRectXY(SkRect::MakeLTRB(l, top, right, b), k, k));
     return true;
   }
 
@@ -1736,7 +1790,7 @@ public:
 
     // clip-path: in the element's own space, inside any transform and opacity.
     const SkAutoCanvasRestore _clipRestore(canvas, !computedStyle.clipPath.empty());
-    if (SkRRect _clip; _clipShape(_clip)) canvas->clipRRect(_clip, true);
+    if (SkPath _clip; _clipShape(_clip)) canvas->clipPath(_clip, true);
 
     const bool _hasMask = !computedStyle.mask.empty() && computedStyle.mask != "none";
 

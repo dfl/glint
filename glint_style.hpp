@@ -3166,7 +3166,7 @@ struct glint_style
   std::string outline;                         // CSS outline: "2px solid #fff"
   std::string outlineOffset;                   // in px
   std::string transformOrigin;                 // "" is the centre
-  std::string clipPath;                        // "" | "none" | "inset(...)"
+  std::string clipPath;                        // "" | "none" | "inset(...)" | "polygon(...)" | "circle(...)" | "ellipse(...)"
   std::string containerType;                   // "" | "normal" | "inline-size" | "size": a base for cq* units
   // Set once any container-type makes a container: elements then look for one.
   static inline bool sContainerQueries = false;
