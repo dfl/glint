@@ -64,7 +64,9 @@ for it.
   `grid-auto-flow: column`, only `srgb` in `color-mix()`.
 - `background: url(a.png) -20px 0 / 80px auto`, also as a layer under gradients,
   draws the picture. A root-relative `url(/a.png)` in a page loaded from disk is
-  `a.png` in the page's folder. `clip-path` takes `inset()` only, not `polygon()`.
+  `a.png` in the page's folder. `clip-path` takes `inset()`, `polygon()` (with
+  `evenodd`), `circle()` and `ellipse()` of the border box; it clips painting only, not
+  hit testing.
 - `container-type: inline-size` or `size` and the units `cqi`, `cqw`, `cqb`, `cqh`,
   `cqmin`, `cqmax` work, also inside `min()`, `calc()`... Without a container they
   are the viewport's. No `@container` rules yet.

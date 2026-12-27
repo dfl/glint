@@ -288,6 +288,41 @@ int main()
     check(p, "the page's own focus ring, and no other", at(610, 6) == "ff0000" && at(601, 10) == "ffffff");
   }
   {
+    // clip-path shapes: polygon(), circle(), ellipse().
+    Page p(R"(<style>body { margin: 0; } body > * { position: absolute; top: 0; width: 100px; height: 100px; background: #f00; }
+      #tri { left: 0; clip-path: polygon(0 0, 100% 0, 0 100%); }
+      #px { left: 100px; clip-path: polygon(50px 0, 100px 100px, 0 100px); }
+      #pe { left: 200px; background: none; }
+      #pe::before, #pe::after { content: ''; position: absolute; inset: 0; }
+      #pe::before { clip-path: polygon(0 0, 100% 0, 100% 100%); background: radial-gradient(circle at 100% 0, #00f 20px, transparent 20px), linear-gradient(#f00, #f00); }
+      #pe::after { clip-path: polygon(50% 0, 100% 0, 100% 50%); background: #0f0; mix-blend-mode: screen; }
+      #eo { left: 300px; clip-path: polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, 25% 25%, 75% 25%, 75% 75%, 25% 75%, 25% 25%); }
+      #nz { left: 400px; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, 25% 25%, 75% 25%, 75% 75%, 25% 75%, 25% 25%); }
+      #c { left: 500px; clip-path: circle(30px at 50% 50%); }
+      #e { left: 600px; clip-path: ellipse(50% 20px); }</style>
+      <div id=tri></div><div id=px></div><div id=pe></div><div id=eo></div><div id=nz></div><div id=c></div><div id=e></div>)");
+    const auto at = [&](int x, int y) {
+      SkBitmap b;
+      b.allocN32Pixels(800, 120);
+      SkCanvas c(b);
+      c.clear(SK_ColorWHITE);
+      p.doc.DrawToCanvas(c);
+      char hex[8];
+      std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
+      return std::string(hex);
+    };
+    check(p, "polygon() in percentages", at(10, 10) == "ff0000" && at(90, 90) == "ffffff");
+    check(p, "polygon() in px", at(150, 80) == "ff0000" && at(105, 5) == "ffffff" && at(195, 5) == "ffffff");
+    check(p, "on a ::before, over every background layer", at(295, 5) == "00ffff" && at(260, 30) == "ff0000" && at(220, 80) == "ffffff");
+    check(p, "and a blended ::after", at(290, 30) == "ffff00" && at(230, 10) == "ff0000");
+    check(p, "evenodd leaves a hole", at(350, 50) == "ffffff" && at(305, 50) == "ff0000");
+    check(p, "nonzero fills it", at(450, 50) == "ff0000");
+    check(p, "circle()", at(550, 50) == "ff0000" && at(575, 50) == "ff0000" && at(505, 5) == "ffffff" && at(585, 50) == "ffffff");
+    check(p, "ellipse()", at(605, 50) == "ff0000" && at(650, 65) == "ff0000" && at(650, 25) == "ffffff");
+    p.js->eval("document.getElementById('tri').style.clipPath = 'polygon(100% 0, 100% 100%, 0 100%)'");
+    check(p, "a script changes it", at(10, 10) == "ffffff" && at(90, 90) == "ff0000");
+  }
+  {
     // Forms: a page that answers submit itself.
     Page p("<style>form { position: absolute; left: 0; top: 0; } button { width: 50px; height: 20px; } input { width: 100px; height: 20px; }</style>"
            "<form id=f style='display:flex'><input id=n><button type=submit id=y>Yes</button><button type=button id=no>No</button></form>");
