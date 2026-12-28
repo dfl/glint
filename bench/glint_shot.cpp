@@ -154,6 +154,26 @@ int main(int argc, char** argv)
       float x = 0, y = 0;
       if (std::sscanf(argv[i], "@click=%f,%f", &x, &y) == 2) run("click", 0.f, x, y);
     }
+    // What the frames painted, against the last one drawn whole and afresh.
+    painter.record(pw, ph, scale, SK_ColorWHITE, [&](SkCanvas& c) { doc.DrawToCanvas(c); });
+    { SkCanvas c(buffer); painter.paint(0, c); }
+    glint_element::sPaintCache = false;
+    glint_partial_painter fresh;
+    fresh.record(pw, ph, scale, SK_ColorWHITE, [&](SkCanvas& c) { doc.DrawToCanvas(c); });
+    glint_element::sPaintCache = true;
+    SkBitmap whole;
+    whole.allocPixels(buffer.info());
+    { SkCanvas c(whole); fresh.paint(0, c); }
+    int differ = 0, most = 0;
+    for (int y = 0; y < ph; ++y)
+      for (int x = 0; x < pw; ++x)
+      {
+        const uint32_t a = *buffer.getAddr32(x, y), b = *whole.getAddr32(x, y);
+        if (a == b) continue;
+        ++differ;
+        for (int k = 0; k < 32; k += 8) most = std::max(most, std::abs(int(a >> k & 255) - int(b >> k & 255)));
+      }
+    std::printf("frames against a whole paint: %d pixels differ, by up to %d\n", differ, most);
   }
 #endif
   SkBitmap shot;

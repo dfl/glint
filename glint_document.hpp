@@ -1189,6 +1189,7 @@ public:
 
   bool OnKeyDown(const glint_key_press& key)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     mKeyPrevented = false;
     // As in WebKit, any key shows where the focus is after a click hid that.
     if (!key.textOnly && !key.ctrl && !key.alt && key.vk != 0x10) _setFocusViaKeyboard(true);
@@ -1302,6 +1303,7 @@ public:
 
   bool OnKeyUp(const glint_key_press& key)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     if (onGlobalKeyUp && onGlobalKeyUp(key)) return true;
     glint_keyboard_event e;
     e.type      = "keyup";
@@ -1818,7 +1820,10 @@ public:
     _tickAndLayout(nullptr);
     {
       glint_perf_timer t(glint_perf().paintMs);
+      glint_element::sPaintCacheFrame = mStyleWritesTracked && glint_element::sPaintCache;
+      if (glint_element::sPaintCacheFrame) mCanvas._updatePaintSerials();
       mCanvas.DrawToCanvas(&canvas);
+      glint_element::sPaintCacheFrame = false;
     }
     _finishFrameStats();
 
@@ -2123,6 +2128,7 @@ public:
 
   void OnMouseDown(float x, float y, const glint_mouse_mod& mod)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     _layoutBeforeHitTest();
     mPointerInWindow = true;
     mPointerX = x;
@@ -2221,6 +2227,7 @@ public:
 
   void OnMouseUp(float x, float y, const glint_mouse_mod& mod)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     _layoutBeforeHitTest();
     mPointerInWindow = true;
     mPointerX = x;
@@ -2329,6 +2336,7 @@ public:
 
   void OnMouseDrag(float x, float y, float dX, float dY, const glint_mouse_mod& mod)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     _layoutBeforeHitTest();
     mPointerInWindow = true;
     mPointerX = x;

@@ -22,6 +22,11 @@ for it.
 - A `<canvas>` or image is compared in columns 32 pixels wide, and only the changed
   ones are painted. Redrawing a wide waveform to move a playhead is fine.
 - Toggle a class on the elements that change. Don't rebuild a list on each step.
+- In a page, a frame draws only the elements that changed (and their ancestors);
+  the rest replays its last recording, also after a scroll by whole device pixels.
+  Components other than buttons, animations, background images and
+  `backdrop-filter` are drawn each frame, so keep them out of large static areas.
+  `glint_element::sPaintCache = false` turns this off.
 
 ## Canvas
 

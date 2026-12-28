@@ -1445,7 +1445,11 @@ public:
   void _drawToCanvasImpl(SkCanvas* canvas, bool tickSelf, bool _skipStacking = false,
                          bool _skipSelfFilter = false)
   {
-    if (tickSelf) tickTransitions();
+    if (tickSelf)
+    {
+      tickTransitions();
+      ++glint_perf().elementsDrawn;
+    }
 
     if (computedStyle.display == "none") return;
 

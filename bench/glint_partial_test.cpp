@@ -8,6 +8,7 @@
 #include "include/core/SkImage.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <string>
@@ -60,9 +61,10 @@ struct Fixture
   SkBitmap buffers[glint_partial_painter::kBuffers];
   float scale = 2.f;
 
-  explicit Fixture(bool glass)
+  explicit Fixture(bool glass, bool asPage = false, const std::string& html = {})
   {
-    glint_html_load_string(doc, page(glass));
+    if (asPage) glint_html_use_as_page(doc);
+    glint_html_load_string(doc, html.empty() ? page(glass) : html);
     doc.devicePixelRatio = scale;
     for (auto& b : buffers) { alloc(b); b.eraseColor(SK_ColorMAGENTA); }
   }
@@ -90,13 +92,19 @@ struct Fixture
     SkCanvas c(full);
     c.clear(SK_ColorBLACK);
     c.scale(scale, scale);
+    const bool cache = glint_element::sPaintCache;
+    glint_element::sPaintCache = false;   // every element drawn again
     doc.DrawToCanvas(c);
+    glint_element::sPaintCache = cache;
     return compare(full, buffers[i]);
   }
   Difference fromWhole(int i)    // against the same recording painted whole
   {
     glint_partial_painter fresh;
+    const bool cache = glint_element::sPaintCache;
+    glint_element::sPaintCache = false;
     fresh.record(W * scale, H * scale, scale, SK_ColorBLACK, [&](SkCanvas& c) { doc.DrawToCanvas(c); });
+    glint_element::sPaintCache = cache;
     SkBitmap full;
     alloc(full);
     SkCanvas c(full);
@@ -206,6 +214,84 @@ int main()
     check("a picture changed in one place repaints there", wrong == 0 && most < 0.2);
   }
 
+  {
+    // In a page, a frame draws only the elements that changed; the rest is
+    // replayed from the last frame.
+    Fixture p(false, true);
+    const auto drawn = [&] {
+      const auto before = glint_perf().elementsDrawn;
+      p.record();
+      p.paint(0);
+      return static_cast<int>(glint_perf().elementsDrawn - before);
+    };
+    const int all = drawn();
+    drawn();
+    const int idle = drawn();
+    toggle(p.doc.querySelectorAll(".c")[2], "on");
+    const int one = drawn();
+    std::printf("      page: %d elements, then %d idle, %d after one change\n", all, idle, one);
+    check("an idle page frame draws next to nothing", idle * 10 < all);
+    const auto oneDiff = p.fromWhole(0);
+    std::printf("      after one change: %d pixels differ by %d\n", oneDiff.pixels, oneDiff.most);
+    check("one change draws a few elements", one * 4 < all && oneDiff.pixels == 0);
+    auto cells = p.doc.querySelectorAll(".c");
+    auto dot = p.doc.querySelectorAll(".dot")[0];
+    auto words = p.doc.querySelectorAll(".t");
+    std::mt19937 rng(11);
+    const char* classes[] = { "on", "now", "faded", "turned", "grad", "inset", "wide" };
+    int worst = 0;
+    if (std::getenv("NOCACHE")) glint_element::sPaintCache = false;
+    for (int frame = 0; frame < 200; ++frame)
+    {
+      for (int k = rng() % 3; k >= 0; --k)
+        toggle(cells[rng() % cells.size()], classes[rng() % 7]);
+      if (rng() % 2 == 0)
+      {
+        dot->style.left = std::to_string(rng() % 380) + "px";
+        dot->style.top = std::to_string(rng() % 290) + "px";
+        dot->setDirty();
+      }
+      if (rng() % 4 == 0)
+      {
+        auto* w = words[rng() % words.size()];
+        w->style.fontSize = std::to_string(10 + rng() % 8) + "px";
+        w->setDirty();
+      }
+      p.record();
+      p.paint(0);
+      const auto d = p.fromWhole(0);
+      if (d.most > 1 && worst <= 1) std::printf("      frame %d: %d pixels by %d\n", frame, d.pixels, d.most);
+      worst = std::max(worst, d.most);
+    }
+    check("200 random changes in a page look as if drawn whole, without the cache", worst <= 1);
+  }
+  {
+    // Scrolling by whole device pixels replays what scrolled.
+    std::string rows;
+    for (int i = 0; i < 60; ++i)
+      rows += "<div class=\"row\"><span class=\"t\">Row " + std::to_string(i) + "</span><div class=\"c on\"></div><div class=\"c now\"></div></div>";
+    Fixture p(false, true, std::string(kPage).substr(0, std::string(kPage).find("</style>") + 8)
+                             + "<div id=\"s\" style=\"overflow:auto; height:260px\">" + rows + "</div>");
+    const auto drawn = [&] {
+      const auto before = glint_perf().elementsDrawn;
+      p.record();
+      p.paint(0);
+      return static_cast<int>(glint_perf().elementsDrawn - before);
+    };
+    const int all = drawn();
+    drawn();
+    int most = 0, worst = 0;
+    float scrolled = 0;
+    for (int frame = 0; frame < 30; ++frame)
+    {
+      p.doc.OnMouseWheel(100, 100, 0, frame < 20 ? 1.5f : -2.f, {}, true);
+      most = std::max(most, drawn());
+      if (frame == 19) scrolled = p.doc.querySelectorAll("#s")[0]->mScrollTop;
+      worst = std::max(worst, p.fromWhole(0).most);
+    }
+    std::printf("      scroller: %d elements, at most %d drawn a scroll frame, scrolled %g px\n", all, most, scrolled);
+    check("a scroll draws few elements and looks drawn whole", scrolled > 10 && most * 10 < all && worst <= 1);
+  }
   Fixture g(false);
   for (auto* c : g.doc.querySelectorAll(".c")) toggle(c, "now");
   g.record();
