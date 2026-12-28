@@ -45,13 +45,21 @@ struct GlintCssDomAdapter : GlintCssDomElement
   // A generated ::before / ::after box is matched as its element.
   int pseudo = 0;   // 1: before, 2: after
 
+  // A control's part (`::-webkit-slider-thumb`) is matched as the control.
+  const char* part = nullptr;
+
   explicit GlintCssDomAdapter(glint_element* e) : el(e)
   {
     if (el && el->mPseudo) { pseudo = el->mPseudo; el = el->mParent; }
+    else if (el && el->mPart)
+    {
+      part = el->mPart;
+      do el = el->mParent; while (el && !el->isFormAssociatedControl());
+    }
   }
   GlintCssDomAdapter(glint_element* e, int pseudoElement) : el(e), pseudo(pseudoElement) {}
 
-  const char* pseudoElement() const override { return pseudo == 1 ? "before" : pseudo == 2 ? "after" : ""; }
+  const char* pseudoElement() const override { return part ? part : pseudo == 1 ? "before" : pseudo == 2 ? "after" : ""; }
 
   // ── GlintCssDomElement interface ──────────────────────────────────────────
 
@@ -202,7 +210,7 @@ struct GlintCssDomAdapter : GlintCssDomElement
         if (!c->mPseudo) prev = c.get();
       }
       if (!prev) return nullptr;
-      mPrevSiblingAdapter = std::make_shared<GlintCssDomAdapter>(prev);
+      mPrevSiblingAdapter = std::make_shared<GlintCssDomAdapter>(prev, 0);
       mPrevSiblingAdapter->forcePseudoClasses = forcePseudoClasses;
     }
     return mPrevSiblingAdapter.get();
@@ -221,7 +229,7 @@ struct GlintCssDomAdapter : GlintCssDomElement
     auto& a = mChildAdapters[i];
     if (!a || a->el != el->mChildren[i].get())
     {
-      a = std::make_shared<GlintCssDomAdapter>(el->mChildren[i].get());
+      a = std::make_shared<GlintCssDomAdapter>(el->mChildren[i].get(), 0);
       a->forcePseudoClasses = forcePseudoClasses;
     }
     return a.get();
@@ -237,7 +245,7 @@ struct GlintCssDomAdapter : GlintCssDomElement
         if (kids[k].get() == el)
         {
           if (kids[k + 1]->mPseudo) break;   // ::after comes last
-          mNextSiblingAdapter = std::make_shared<GlintCssDomAdapter>(kids[k + 1].get());
+          mNextSiblingAdapter = std::make_shared<GlintCssDomAdapter>(kids[k + 1].get(), 0);
           mNextSiblingAdapter->forcePseudoClasses = forcePseudoClasses;
           break;
         }

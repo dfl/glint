@@ -521,6 +521,32 @@ inline std::vector<layer> layers(const std::string& css)
   return out;
 }
 
+/** Layers with background-size, -position and -repeat written apart (a list, one
+ *  per layer, repeated when shorter; "" = as in the layer) put into each. */
+inline std::string with_longhands(const std::string& css, const std::string& size, const std::string& place, const std::string& repeat)
+{
+  if (size.empty() && place.empty() && repeat.empty()) return css;
+  const auto sizes = split(size, true), places = split(place, true), repeats = split(repeat, true);
+  const auto nth = [](const std::vector<std::string>& v, size_t i) { return v.empty() ? std::string() : v[i % v.size()]; };
+  const auto parts = split(css, true);
+  const auto ls = layers(css);
+  std::string out;
+  for (size_t i = 0; i < ls.size() && i < parts.size(); ++i)
+  {
+    const layer& l = ls[i];
+    const std::string s = size.empty() ? l.size : nth(sizes, i), p = place.empty() ? l.place : nth(places, i);
+    const std::string r = repeat.empty() ? l.repeat : nth(repeats, i);
+    std::string one = l.image;
+    if (l.boxes) one += " " + l.origin + " " + l.clip;
+    if (!p.empty() || !s.empty()) one += " " + (p.empty() ? std::string("0 0") : p);
+    if (!s.empty()) one += " / " + s;
+    if (!r.empty()) one += " " + r;
+    if (!l.color.empty()) one += " " + l.color;
+    out += (i ? ", " : "") + one;
+  }
+  return out;
+}
+
 /** The same for a value that is asked for in each frame. */
 inline std::shared_ptr<const std::vector<layer>> cached_layers(const std::string& css)
 {
@@ -529,6 +555,19 @@ inline std::shared_ptr<const std::vector<layer>> cached_layers(const std::string
   if (it != made.end()) return it->second;
   if (made.size() >= 512) made.clear();
   return made.emplace(css, std::make_shared<const std::vector<layer>>(layers(css))).first->second;
+}
+
+/** And for layers with longhands. */
+inline std::shared_ptr<const std::vector<layer>> cached_layers(const std::string& css, const std::string& size,
+                                                              const std::string& place, const std::string& repeat)
+{
+  if (size.empty() && place.empty() && repeat.empty()) return cached_layers(css);
+  thread_local std::unordered_map<std::string, std::shared_ptr<const std::vector<layer>>> made;
+  const std::string key = css + '\n' + size + '\n' + place + '\n' + repeat;
+  const auto it = made.find(key);
+  if (it != made.end()) return it->second;
+  if (made.size() >= 512) made.clear();
+  return made.emplace(key, std::make_shared<const std::vector<layer>>(layers(with_longhands(css, size, place, repeat)))).first->second;
 }
 
 } // namespace glint_gradient

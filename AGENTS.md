@@ -60,18 +60,27 @@ for it.
 
 - `var()`, `color-mix(in srgb, ...)`, `calc()`, `min()`, `max()`, `clamp()` (also over
   `%` and `vh` together with `px`), `::before`, `::after` and `display: grid`
-  work. Limits: no `var()` in `@keyframes`, no named grid lines or areas, no
-  `grid-auto-flow: column`, only `srgb` in `color-mix()`.
+  work, also `grid-template-areas` with `grid-area: name`. Limits: no `var()` in
+  `@keyframes`, no named grid lines, no `grid-auto-flow: column`, only `srgb` in
+  `color-mix()`.
 - `background: url(a.png) -20px 0 / 80px auto`, also as a layer under gradients,
   draws the picture. A root-relative `url(/a.png)` in a page loaded from disk is
   `a.png` in the page's folder. `clip-path` takes `inset()`, `polygon()` (with
   `evenodd`), `circle()`, `ellipse()` and `path()` (SVG path data in px from the box's
   corner) of the border box; it clips painting only, not hit testing.
+- `env(name, fallback)` is the fallback, else `0px` (the safe-area insets of a
+  desktop window).
+- `position: fixed` is out of the flow and placed against the window; it stays put
+  when the page scrolls (a scroll lays out again). Transforms take `calc()`, `min()`,
+  `max()` and `clamp()`, as in `translateY(calc(100% - 64px))`.
 - `container-type: inline-size` or `size` and the units `cqi`, `cqw`, `cqb`, `cqh`,
   `cqmin`, `cqmax` work, also inside `min()`, `calc()`... Without a container they
   are the viewport's. No `@container` rules yet.
 - A character the font has no glyph for (emoji, arrows, symbols) is drawn with
-  a system font that has one.
+  a system font that has one. With `line-height: normal` the line is as tall as that font
+  makes it, as in browsers.
+- With `glint_html_use_as_page`, the root's font-size is 16px (the base of `rem`),
+  unless the page sets it.
 - `style.setProperty('--x', v)` restyles only the elements that read variables.
   Set it on the smallest element that needs it, not on `:root`.
 - Without `sCssFlexDefaults` (see Porting a web page), `align-items: flex-start`
@@ -142,8 +151,12 @@ for it.
   layer or `::backdrop`) and a `navigator` without device features. A script runs
   after the document is built (`document.readyState` is `'complete'`) and
   `DOMContentLoaded` never fires: start at once unless `readyState` is `'loading'`.
-- Not there yet: `unicodeRange` of a FontFace, the arrows of number fields,
-  selects as wide as their options, `getBoundingClientRect` of most svg shapes.
+- There are no text nodes: `nextSibling` and `previousSibling` are the elements
+  beside it, so `insertBefore(el, saved.nextSibling)` puts an element back.
+- Not there yet: `unicodeRange` of a FontFace, selects as wide as their options,
+  `getBoundingClientRect` of most svg shapes.
+- A number field has up and down arrows at its end; they step by `step` within
+  `min` and `max` and say `input` and `change`. `appearance: textfield` hides them.
 - Tab stops at elements with `tabindex="0"`, in the order of the tree. Plain buttons
   need it too; then Enter and Space click them.
 - Screen readers get the page's controls in an embedded view, on macOS and Windows: role,

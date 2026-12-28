@@ -771,7 +771,7 @@ public:
     };
     if (!s.backgroundLayers.empty() && s.backgroundLayers != "none")
     {
-      const auto layers = glint_gradient::cached_layers(s.backgroundLayers);
+      const auto layers = glint_gradient::cached_layers(s.backgroundLayers, s.backgroundLayerSize, s.backgroundLayerPosition, s.backgroundLayerRepeat);
       for (auto l = layers->rbegin(); l != layers->rend(); ++l)
       {
         if (l->image.empty()) continue;
@@ -1887,7 +1887,7 @@ public:
         _filterPaint.setAntiAlias(true);
         const SkRect _filterRect = skRect(_cpr);
         canvas->saveLayer(&_filterRect, &_filterPaint);
-        _drawToCanvasImpl(canvas, false, false, true);
+        _drawToCanvasImpl(canvas, false, _skipStacking, true);
         canvas->restore();
 
         if (mFilterPad > 0.f) mRect = _expandedRECT;
@@ -1918,7 +1918,7 @@ public:
         SkCanvas* _oc = _offscreen->getCanvas();
         _oc->clear(SK_ColorTRANSPARENT);
         _oc->translate(-_cpr.L + _fp, -_cpr.T + _fp);
-        _drawToCanvasImpl(_oc, false, false, true);
+        _drawToCanvasImpl(_oc, false, _skipStacking, true);
 
         sk_sp<SkImage> _img = _offscreen->makeImageSnapshot();
         SkPaint _filterPaint;

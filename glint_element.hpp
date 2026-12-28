@@ -512,6 +512,11 @@ public:
 
   /** Generated box: 1 ::before, 2 ::after, 0 a real element. */
   uint8_t mPseudo = 0;
+  /** A part of a form control (a slider's thumb): styled by the control's
+   *  `::<mPart>` rules, not as an element of its own. */
+  const char* mPart = nullptr;
+  /** What the page's rules give this element, without its inline style. */
+  const glint_style& pageStyle() const { return cssStyle_(); }
 
   // Owned children — may be added either in constructors or during attachment.
   std::vector<std::unique_ptr<glint_element>> mChildren;
@@ -1535,7 +1540,7 @@ public:
 
     const float sz = computedStyle.fontSize.toFloat() > 0.f ? computedStyle.fontSize.toFloat() : 12.f;
     SkFontMetrics metrics;
-    font.getMetrics(&metrics);
+    glint_text_style::lineMetrics(font, innerText.data(), innerText.size(), metrics);
     const float ascent  = std::max(0.f, -metrics.fAscent);
     const float descent = std::max(0.f,  metrics.fDescent);
     const float normalLineH = (-metrics.fAscent + metrics.fDescent + std::max(0.f, metrics.fLeading));
@@ -1726,7 +1731,7 @@ public:
                           computedStyle.fontWeight,
                           computedStyle.fontStyle.c_str());
     SkFontMetrics metrics;
-    font.getMetrics(&metrics);
+    glint_text_style::lineMetrics(font, innerText.data(), innerText.size(), metrics);
     const float normalLineH = (-metrics.fAscent + metrics.fDescent + std::max(0.f, metrics.fLeading));
     const float usedLh = computedStyle.usedLineHeight(sz);
     const float lh = usedLh > 0.f ? usedLh : normalLineH;

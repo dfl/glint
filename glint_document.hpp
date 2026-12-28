@@ -3021,7 +3021,7 @@ private:
       bool items = false;
       for (auto& c : el->mChildren)
       {
-        const bool item = c->mPseudo && c->mergedStyleForLayout().position != "absolute";
+        const bool item = c->mPseudo && !glint_out_of_flow(c->mergedStyleForLayout().position);
         items |= item;
         if (item && c->mPseudo == 2) before = c.get();
       }
@@ -5208,6 +5208,12 @@ inline void glint_element::_onChildListChanged()
 
 inline void glint_element::_onScrollOffsetChanged()
 {
+  // What is fixed to the window moves against the content.
+  if (mSubtreeHasFixed)
+  {
+    setDirty(false);
+    return;
+  }
   // A "scroll" listener may mutate styles without invalidating (e.g. a
   // virtualized list repositioning rows): keep the full reflow for those.
   if (element.hasEventListener("scroll"))

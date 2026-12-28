@@ -173,6 +173,17 @@
     get lastElementChild() { return this.children.at(-1) ?? null; }
     get parentElement() { return this === document.body ? null : wrap(N.parent(this._h)); }
     get parentNode() { return this.parentElement; }
+    // There are no text nodes: a sibling is the element beside it.
+    _sibling(by) {
+      const p = N.parent(this._h);
+      if (!p) return null;
+      const kids = N.children(p), i = kids.indexOf(this._h);
+      return i < 0 ? null : wrap(kids[i + by] ?? 0);
+    }
+    get nextSibling() { return this._sibling(1); }
+    get previousSibling() { return this._sibling(-1); }
+    get nextElementSibling() { return this._sibling(1); }
+    get previousElementSibling() { return this._sibling(-1); }
     get isConnected() { return N.connected(this._h); }
     appendChild(c) { N.insert(this._h, c._h, 0); return c; }
     insertBefore(c, ref) { N.insert(this._h, c._h, ref ? ref._h : 0); return c; }

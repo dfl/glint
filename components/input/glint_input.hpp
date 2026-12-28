@@ -369,6 +369,15 @@ public:
       return;
     }
 
+    // A number field's arrows.
+    if (_hasSpinner() && _spinnerRect().Contains(x, y))
+    {
+      const auto life = lifeToken();
+      _adjustNumber(y < _spinnerRect().MH() ? 1.f : -1.f);
+      if (!life.expired() && onStep) onStep();
+      return;
+    }
+
     // -- Cursor position under click ------------------------------------------
     const float fontSize_pre = _fontSize();
     const std::string disp_pre = _display();
@@ -624,8 +633,39 @@ private:
   // area (respecting the parent's padding) rather than the delegate's own rect.
   glint_rect _contentRect() const
   {
+    glint_rect r = _fullContentRect();
+    if (_hasSpinner()) r.R = std::max(r.L, r.R - kSpinnerW);
+    return r;
+  }
+  glint_rect _fullContentRect() const
+  {
     if (mUseParentStyle && mParent) return mParent->getContent();
     return getContent();
+  }
+
+  // Up and down arrows at the end of a number field, unless appearance: textfield.
+  static constexpr float kSpinnerW = 13.f;
+  bool _hasSpinner() const { return type == "number" && _activeStyle().appearance != "textfield"; }
+  glint_rect _spinnerRect() const
+  {
+    const glint_rect r = _fullContentRect();
+    return glint_rect(std::max(r.L, r.R - kSpinnerW), r.T, r.R, r.B);
+  }
+  void _drawSpinner(SkCanvas* canvas) const
+  {
+    const glint_rect r = _spinnerRect();
+    if (r.W() <= 2.f || r.H() <= 4.f) return;
+    glint_color col = _activeStyle().color.value;
+    if (col.A == 0) col = glint_color(255, 0, 0, 0);
+    SkPaint p;
+    p.setAntiAlias(true);
+    p.setColor(SkColorSetARGB(static_cast<U8CPU>(col.A * 0.7f), col.R, col.G, col.B));
+    const float cx = r.MW(), hw = std::min(4.f, r.W() * 0.5f - 1.f), hh = std::min(3.f, r.H() * 0.25f - 1.f), gap = 1.5f;
+    SkPath up, down;
+    up.moveTo(cx - hw, r.MH() - gap); up.lineTo(cx + hw, r.MH() - gap); up.lineTo(cx, r.MH() - gap - hh * 2.f); up.close();
+    down.moveTo(cx - hw, r.MH() + gap); down.lineTo(cx + hw, r.MH() + gap); down.lineTo(cx, r.MH() + gap + hh * 2.f); down.close();
+    canvas->drawPath(up, p);
+    canvas->drawPath(down, p);
   }
 
   const glint_style& _activeStyle() const
@@ -852,6 +892,7 @@ private:
     const glint_rect content = _contentRect();
     const std::string disp = _display();
     const glint_style& active = _activeStyle();
+    if (_hasSpinner()) _drawSpinner(canvas);
 
     // Map cursor/selection positions to display positions for password type.
     int dispCursor = mCursorPos;
@@ -2045,6 +2086,7 @@ private:
     mSlider->max  = max == std::numeric_limits<float>::max() ? 100.f : max;
     mSlider->step = step;
     mSlider->accent = computedStyle.accentColor == "auto" ? std::string() : computedStyle.accentColor;
+    mSlider->custom = computedStyle.appearance == "none";
   }
 
   void _buildDelegate()

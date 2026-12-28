@@ -1615,6 +1615,9 @@ inline SkBlendMode glint_css_blend_mode(const std::string& kw)
 }
 
 // ── glint_style ────────────────────────────────────────────────────────────────
+/** position: absolute or fixed: out of the flow, placed against a containing block. */
+inline bool glint_out_of_flow(const std::string& position) { return position == "absolute" || position == "fixed"; }
+
 struct glint_style
 {
   // ── Transform helpers ─────────────────────────────────────────────────────
@@ -1630,6 +1633,11 @@ struct glint_style
 
     const std::string s = trim(token);
     if (s.empty()) return 0.f;
+    if (s.back() == ')')
+    {
+      float v = 0.f;   // calc(100% - 30px), min(), max(), clamp()
+      return glint_style_detail::tryResolveLengthExpression(s, ref, v) ? v : 0.f;
+    }
 
     const char fc = s.front();
     if (!std::isdigit(static_cast<unsigned char>(fc)) && fc != '-' && fc != '+' && fc != '.')
@@ -1727,13 +1735,23 @@ struct glint_style
       return v;
     };
 
-    auto parseList = [&trim](const std::string& args) -> std::vector<std::string> {
-      std::string flat = args;
-      for (char& c : flat) if (c == ',') c = ' ';
-      std::istringstream ss(flat);
+    // Split at commas and spaces outside parentheses: calc(100% - 3px) is one.
+    auto parseList = [](const std::string& args) -> std::vector<std::string> {
       std::vector<std::string> out;
       std::string tok;
-      while (ss >> tok) out.push_back(trim(tok));
+      int depth = 0;
+      for (const char c : args)
+      {
+        depth += c == '(';
+        depth -= c == ')';
+        if (depth == 0 && (c == ',' || std::isspace(static_cast<unsigned char>(c))))
+        {
+          if (!tok.empty()) out.push_back(std::move(tok));
+          tok.clear();
+        }
+        else tok += c;
+      }
+      if (!tok.empty()) out.push_back(std::move(tok));
       return out;
     };
 
@@ -1971,6 +1989,9 @@ struct glint_style
   // "none" takes away those of a weaker rule.
   std::string backgroundLayers;
   std::string backgroundRepeat   = "no-repeat"; // "repeat" | "no-repeat" | "repeat-x" | "repeat-y"
+  // background-size, -position and -repeat as written, for backgroundLayers
+  // ("" = as in the layers; the `background` shorthand resets them).
+  std::string backgroundLayerSize, backgroundLayerPosition, backgroundLayerRepeat;
 
   // ── background shorthand proxy ──────────────────────────────────────────────
   // Parses the CSS `background` shorthand and writes into the owning glint_style's
@@ -2818,6 +2839,8 @@ struct glint_style
     , backgroundPosition(o.backgroundPosition)
     , backgroundLayers(o.backgroundLayers)
     , backgroundRepeat(o.backgroundRepeat)
+    , backgroundLayerSize(o.backgroundLayerSize), backgroundLayerPosition(o.backgroundLayerPosition)
+    , backgroundLayerRepeat(o.backgroundLayerRepeat)
     , borderColor(o.borderColor), borderWidth(o.borderWidth)
     , borderRadius(o.borderRadius), borderStyle(o.borderStyle), strokeDashoffset(o.strokeDashoffset)
     , fill(o.fill)
@@ -2843,7 +2866,7 @@ struct glint_style
     , minWidth(o.minWidth), maxWidth(o.maxWidth), minHeight(o.minHeight), maxHeight(o.maxHeight)
     , zIndex(o.zIndex)
     , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection), flexWrap(o.flexWrap), outline(o.outline), outlineOffset(o.outlineOffset), cssFloat(o.cssFloat), accentColor(o.accentColor), justifySelf(o.justifySelf), transformOrigin(o.transformOrigin), clipPath(o.clipPath), containerType(o.containerType), appearance(o.appearance), svgPaint(o.svgPaint)
-    , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), columnGap(o.columnGap), alignSelf(o.alignSelf), alignContent(o.alignContent), justifyItems(o.justifyItems), gridTemplateColumns(o.gridTemplateColumns), gridTemplateRows(o.gridTemplateRows), gridAutoRows(o.gridAutoRows), gridColumn(o.gridColumn), gridRow(o.gridRow), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
+    , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), columnGap(o.columnGap), alignSelf(o.alignSelf), alignContent(o.alignContent), justifyItems(o.justifyItems), gridTemplateColumns(o.gridTemplateColumns), gridTemplateRows(o.gridTemplateRows), gridAutoRows(o.gridAutoRows), gridTemplateAreas(o.gridTemplateAreas), gridColumn(o.gridColumn), gridRow(o.gridRow), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
     , overflowX(o.overflowX), overflowY(o.overflowY)
     , overflow(&overflowX, &overflowY)                   // rebind to THIS
     , scrollbarWidth(o.scrollbarWidth)
@@ -2915,6 +2938,9 @@ struct glint_style
     backgroundSize           = o.backgroundSize;
     backgroundPosition       = o.backgroundPosition;
     backgroundRepeat         = o.backgroundRepeat;
+    backgroundLayerSize      = o.backgroundLayerSize;
+    backgroundLayerPosition  = o.backgroundLayerPosition;
+    backgroundLayerRepeat    = o.backgroundLayerRepeat;
     backgroundLayers         = o.backgroundLayers;
     borderColor     = o.borderColor;
     borderWidth     = o.borderWidth;
@@ -2982,6 +3008,7 @@ struct glint_style
     gridTemplateColumns = o.gridTemplateColumns;
     gridTemplateRows    = o.gridTemplateRows;
     gridAutoRows    = o.gridAutoRows;
+    gridTemplateAreas = o.gridTemplateAreas;
     gridColumn      = o.gridColumn;
     gridRow         = o.gridRow;
     borderSpacing   = o.borderSpacing;
@@ -3189,6 +3216,7 @@ struct glint_style
   // display: grid (element/glint_element_grid.hpp)
   std::string justifyItems;
   std::string gridTemplateColumns, gridTemplateRows, gridAutoRows;
+  std::string gridTemplateAreas;   // as written: "a b" "c c"
   std::string gridColumn, gridRow;
   float gapBetween(bool columns) const { return columns && !columnGap.raw.empty() ? columnGap.toFloat() : gap.toFloat(); }
   glint_length borderSpacing = 0.f;           // table: space between/around cells ("2px" or "2px 4px": h v)

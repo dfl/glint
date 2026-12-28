@@ -328,6 +328,78 @@ int main()
     check(p, "a script changes it", at(10, 10) == "ffffff" && at(90, 90) == "ff0000");
   }
   {
+    // A transform on a box with a drop-shadow applies once.
+    Page p(R"(<style>body { margin: 0; } body > * { position: absolute; top: 0; width: 20px; height: 40px; background: #f00;
+        filter: drop-shadow(1px 2px 1px rgba(0, 0, 0, 0.5)); transform-origin: 50% 100%; }
+      #f { left: 0; transform: perspective(40px) rotateX(180deg); }
+      #t { left: 50px; transform: translateY(30px); }
+      #s { left: 100px; transform: scaleY(-1); }
+      #n { left: 150px; })</style>
+      <div id=f></div><div id=t></div><div id=s></div><div id=n></div>)");
+    const auto at = [&](int x, int y) {
+      SkBitmap b;
+      b.allocN32Pixels(200, 120);
+      SkCanvas c(b);
+      c.clear(SK_ColorWHITE);
+      p.doc.DrawToCanvas(c);
+      char hex[8];
+      std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
+      return std::string(hex);
+    };
+    check(p, "rotateX(180deg) flips it under its origin", at(10, 60) == "ff0000" && at(10, 20) == "ffffff");
+    check(p, "translate moves it", at(60, 65) == "ff0000" && at(60, 10) == "ffffff");
+    check(p, "scaleY(-1) flips it", at(110, 75) == "ff0000" && at(110, 20) == "ffffff");
+    check(p, "with the shadow, in an rgba() colour", at(121, 50) == at(171, 20) && at(171, 20) != "ffffff" && at(171, 20) != "ff0000");
+  }
+  {
+    // background-size, -position and -repeat as longhands, one per layer.
+    Page p(R"(<style>body { margin: 0; } body > * { position: absolute; top: 0; width: 80px; height: 40px; background-color: #000; }
+      #l { left: 0; background-image: linear-gradient(#ff0, #ff0), linear-gradient(90deg, #0f0 1px, transparent 1px);
+        background-size: 2px 100%, 25% 100%; background-position: center, 0 0; background-repeat: no-repeat, repeat; }
+      #s { left: 100px; background: linear-gradient(#f00, #f00) no-repeat #000; background-size: 10px 10px; }
+      #o { left: 200px; background-size: 10px 10px; background: linear-gradient(#f00, #f00) no-repeat #000; })</style>
+      <div id=l></div><div id=s></div><div id=o></div>)");
+    const auto at = [&](int x, int y) {
+      SkBitmap b;
+      b.allocN32Pixels(300, 50);
+      SkCanvas c(b);
+      c.clear(SK_ColorWHITE);
+      p.doc.DrawToCanvas(c);
+      char hex[8];
+      std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
+      return std::string(hex);
+    };
+    check(p, "a line in the middle", at(40, 20) == "ffff00" && at(30, 20) == "000000" && at(10, 20) == "000000");
+    check(p, "a grid that repeats", at(0, 20) == "00ff00" && at(20, 20) == "00ff00" && at(60, 20) == "00ff00");
+    check(p, "a longhand after the shorthand sizes its layer", at(105, 5) == "ff0000" && at(115, 5) == "000000" && at(105, 15) == "000000");
+    check(p, "the shorthand after a longhand resets it", at(250, 30) == "ff0000");
+  }
+  {
+    // A slider's thumb and track from ::-webkit-slider-thumb and ::-webkit-slider-runnable-track.
+    Page p(R"(<style>body { margin: 0; } input { position: absolute; left: 0; width: 200px; height: 8px; margin: 0; padding: 0; border: 0;
+        appearance: none; background: #00f; }
+      input::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 18px; background: #f00; border-radius: 4px; }
+      #a { top: 20px; } #t { top: 60px; } #n { top: 100px; appearance: auto; }
+      #t::-webkit-slider-runnable-track { height: 4px; background: #0f0; } div:has(.nothing) { color: red; })</style>
+      <div><input id=a type=range min=0 max=100 value=0><input id=t type=range min=0 max=100 value=100><input id=n type=range min=0 max=100 value=0></div>)");
+    p.doc.updateStyleAndLayout();
+    const auto at = [&](int x, int y) {
+      SkBitmap b;
+      b.allocN32Pixels(220, 130);
+      SkCanvas c(b);
+      c.clear(SK_ColorWHITE);
+      p.doc.DrawToCanvas(c);
+      char hex[8];
+      std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
+      return std::string(hex);
+    };
+    check(p, "the page's thumb, its size", at(11, 24) == "ff0000" && at(11, 17) == "ff0000" && at(20, 31) == "ff0000" && at(24, 24) == "0000ff");
+    check(p, "its corners", at(0, 15) != "ff0000");
+    check(p, "the box is the track", at(100, 24) == "0000ff" && at(100, 19) == "ffffff");
+    check(p, "a track of the page's", at(100, 64) == "00ff00" && at(100, 61) == "0000ff" && at(190, 64) == "ff0000");
+    check(p, "without appearance: none, the thumb is glint's", at(8, 104) != "ff0000");
+  }
+  {
     // Forms: a page that answers submit itself.
     Page p("<style>form { position: absolute; left: 0; top: 0; } button { width: 50px; height: 20px; } input { width: 100px; height: 20px; }</style>"
            "<form id=f style='display:flex'><input id=n><button type=submit id=y>Yes</button><button type=button id=no>No</button></form>");
@@ -725,6 +797,48 @@ int main()
     at("a fixed row", "t3", "0,80 100x20");
   }
   {
+    // A grid's min-content width: its tracks at their smallest; minmax(0, 1fr) gives none.
+    Page p(R"(<style>body { margin: 0; } .g { display: grid; width: 300px; } .m { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+      .n { display: grid; grid-template-columns: 50px auto; } .w { height: 20px; width: 400px; } .s { height: 20px; width: 120px; })</style>
+      <div class=g><div class=m id=m><div class=w></div><div></div></div></div>
+      <div class=g style="grid-template-columns: min-content"><div class=n id=n><i></i><div class=s></div></div></div>)");
+    check(p, "a grid of minmax(0, 1fr) fits the auto column", p.el("m")->mRect.W() == 300.f);
+    check(p, "a grid's tracks at their least", p.el("n")->mRect.W() == 170.f);
+  }
+  {
+    // env(): the safe-area insets are 0 here; else the fallback.
+    Page p(R"(<style>body { margin: 0; } div { position: absolute; top: 0; left: 0; width: 100px; height: 10px; }
+      #e { padding: max(10px, env(safe-area-inset-top)) env(safe-area-inset-right) 0 env(unknown, 7px); })</style><div id=e><i id=in></i></div>)");
+    const auto& r = p.el("e")->mRect;
+    const auto c = p.el("e")->getContent();
+    check(p, "env() in padding", c.T - r.T == 10.f && c.L - r.L == 7.f && r.R - c.R == 0.f);
+  }
+  {
+    // Siblings: a page puts an element back where it was.
+    Page p("<div id=box><i id=a></i><i id=b></i><i id=c></i></div><div id=away></div>");
+    expect(p, "next and previous", "const id = (e) => e ? e.id : 'null'; const b = document.getElementById('b');"
+           "[id(b.nextSibling), id(b.previousSibling), id(b.nextElementSibling), id(b.previousElementSibling),"
+           " id(document.getElementById('c').nextSibling), id(document.getElementById('a').previousSibling)].join()", "c,a,c,a,null,null");
+    expect(p, "moved and back", "const next = b.nextSibling; document.getElementById('away').append(b);"
+           "document.getElementById('box').insertBefore(b, next); [...document.getElementById('box').children].map((e) => e.id).join()", "a,b,c");
+  }
+  {
+    // Named grid areas.
+    Page p(R"(<style>body { margin: 0; } div { display: grid; width: 200px; grid-template-columns: 30px minmax(0, 1fr) 40px; gap: 10px;
+        grid-template-areas: "switch set clear" "modes modes modes" "band band band"; }
+      i { display: block; height: 10px; } #sw { grid-area: switch; } #cl { grid-area: clear; } #st { grid-area: set; }
+      #mo { grid-area: modes; } #ba { grid-area: band; height: 20px; })</style>
+      <div><i id=mo></i><i id=ba></i><i id=st></i><i id=cl></i><i id=sw></i></div>)");
+    const auto box = [&](const char* id) {
+      const auto& r = p.el(id)->mRect;
+      char t[64];
+      std::snprintf(t, sizeof t, "%g,%g %gx%g", r.L, r.T, r.W(), r.H());
+      return std::string(t);
+    };
+    const std::string got = box("sw") + " " + box("st") + " " + box("cl") + " " + box("mo") + " " + box("ba");
+    check(p, ("each in its area: " + got).c_str(), got == "0,0 30x10 40,0 110x10 160,0 40x10 0,20 200x10 0,40 200x20");
+  }
+  {
     // Flex as in CSS: items stretch, shrink and wrap; display: contents.
     glint_style::sCssFlexDefaults = true;
     Page p(R"(<style>
@@ -917,6 +1031,31 @@ int main()
     expect(p, "the page can correct it", "log.join() + ' ' + document.getElementById('n').value", "change 5 20");
   }
   {
+    // A number field's arrows step it within min and max.
+    Page p(R"(<style>body { margin: 0; } input { position: absolute; left: 0; width: 100px; height: 24px; padding: 0; border: 0; font-size: 12px; }
+      #n { top: 0; } #f { top: 40px; appearance: textfield; })</style>
+      <input id=n type=number min=0 max=8 step=2 value=4><input id=f type=number value=1>)");
+    p.js->eval(R"(var log = []; for (const type of ['input', 'change'])
+      document.getElementById('n').addEventListener(type, (e) => log.push(type + ' ' + e.target.value));)");
+    p.click(95, 5);
+    expect(p, "the up arrow", "log.join()", "input 6,change 6");
+    p.click(95, 5); p.click(95, 5);
+    expect(p, "not over max", "document.getElementById('n').value", "8");
+    p.click(95, 20);
+    expect(p, "the down arrow", "document.getElementById('n').value", "6");
+    p.click(95, 45);
+    expect(p, "appearance: textfield has none", "document.getElementById('f').value", "1");
+    SkBitmap b;
+    b.allocN32Pixels(100, 70);
+    SkCanvas c(b);
+    c.clear(SK_ColorWHITE);
+    p.doc.DrawToCanvas(c);
+    bool drawn = false, plain = true;
+    for (int y = 2; y < 22; ++y) for (int x = 86; x < 96; ++x) drawn |= b.getColor(x, y) != b.getColor(50, 10);
+    for (int y = 42; y < 62; ++y) for (int x = 86; x < 96; ++x) plain &= b.getColor(x, y) == b.getColor(50, 50);
+    check(p, "they are drawn", drawn && plain);
+  }
+  {
     // Text straight in a grid or flex box is an item of it.
     Page p(R"(<style>body { margin: 0; } div { width: 300px; height: 100px; line-height: 20px; }
       #g { display: grid; place-items: center; } #f { display: flex; align-items: center; justify-content: center; }</style>
@@ -996,6 +1135,53 @@ int main()
       check(p, (std::string("a narrow page keeps its width (margin ") + margin + ")").c_str(), p.el("a")->mRect.L == left && p.el("a")->mRect.W() == 400.f);
       glint_style::sCssFlexDefaults = false;
     }
+  }
+  {
+    // A page's rem is 16px, unless its root says otherwise.
+    for (const auto& [root, want] : { std::pair{ "", 160.f }, std::pair{ ":root { font-size: 10px; }", 100.f } })
+    {
+      Page p("");
+      glint_html_use_as_page(p.doc);
+      glint_html_load_string(p.doc, (std::string("<style>") + root + " body { margin: 0; } div { width: 10rem; height: 1rem; }</style><div id=a></div>").c_str());
+      p.doc.updateStyleAndLayout();
+      check(p, (std::string("rem with '") + root + "'").c_str(), p.el("a")->mRect.W() == want && p.el("a")->mRect.H() == want / 10.f);
+      glint_style::sCssFlexDefaults = false;
+    }
+  }
+  {
+    // A line with an emoji is as tall as the emoji font's line, as in browsers.
+    Page p("<style>body { margin: 0; } b { display: block; font: 20px Arial; line-height: normal; }</style><b id=t>Ab</b><b id=e>\xF0\x9F\x8E\xB2</b><b id=m>A\xF0\x9F\x8E\xB2</b>");
+    p.doc.updateStyleAndLayout();
+    const float t = p.el("t")->mRect.H(), e = p.el("e")->mRect.H(), m = p.el("m")->mRect.H();
+    check(p, "an emoji's line is taller", e > t + 2.f && m == e);
+  }
+  {
+    // position: fixed: out of the flow, against the window, and stays there when the page scrolls.
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, R"(<style>body { margin: 0; } #long { height: 2000px; } #in { position: relative; height: 100px; }
+      #a { position: fixed; inset: 10px 20px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+      #b { position: fixed; left: 0; right: 0; bottom: 0; height: 100px; background: #f00; transform: translateY(calc(100% - 30px)); }
+      #c { position: fixed; top: 5px; left: 5px; width: 50px; height: 20px; })</style>
+      <div id=long></div><div id=a><i>top</i><i id=mid>mid</i><i>bottom</i></div><div id=b></div><div id=in><div id=c></div></div>)");
+    const auto rects = [&] {
+      p.doc.updateStyleAndLayout();
+      return p.js->evalToString("['a', 'c', 'in'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(' '); }).join(', ')");
+    };
+    const auto at = [&](int x, int y) {
+      SkBitmap b;
+      b.allocN32Pixels(800, 600);
+      SkCanvas c(b);
+      c.clear(SK_ColorWHITE);
+      p.doc.DrawToCanvas(c);
+      return b.getColor(x, y) & 0xffffff;
+    };
+    check(p, ("against the window, out of the flow: " + rects()).c_str(), rects() == "20 10 760 580, 5 5 50 20, 0 2000 800 100");
+    check(p, "a drawer at the bottom, moved by its transform", at(400, 580) == 0xff0000 && at(400, 560) == 0xffffff);
+    p.doc.OnMouseWheel(400, 300, 0.f, 500.f, glint_mouse_mod{});
+    check(p, ("and after a scroll: " + rects()).c_str(), rects() == "20 10 760 580, 5 5 50 20, 0 1500 800 100");
+    check(p, "the drawer too", at(400, 580) == 0xff0000 && at(400, 560) == 0xffffff);
+    glint_style::sCssFlexDefaults = false;
   }
   {
     // Scrolled to the right, then a window wider than the page: back in the middle.
@@ -1211,7 +1397,7 @@ int main()
     // Margins of inline boxes push the runs beside them apart, in blocks and buttons.
     Page p("");
     glint_html_use_as_page(p.doc);
-    glint_html_load_string(p.doc, "<style>body { margin: 0 } div { width: 300px }</style>"
+    glint_html_load_string(p.doc, "<style>body { margin: 0 } div { width: 300px; font-size: 14px }</style>"
       "<div>AB<span id=r>CD</span><span id=r2>EF</span></div>"
       "<div>AB<span id=m style='margin-left: 10px; margin-right: 7px'>CD</span><span id=m2>EF</span></div>"
       "<div>AB<span id=p style='margin-left: 10px; padding-left: 5px; background: #9cf'>CD</span></div>"

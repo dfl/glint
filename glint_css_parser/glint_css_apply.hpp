@@ -162,6 +162,7 @@ public:
       }
       style.background = layered ? "none" : val.c_str();
       style.backgroundLayers = layered ? val : "none";
+      style.backgroundLayerSize.clear(); style.backgroundLayerPosition.clear(); style.backgroundLayerRepeat.clear();
       if (layered)
       {
         const auto layers = glint_gradient::layers(val);
@@ -178,9 +179,9 @@ public:
     }
     if (prop == "background-image" ||
         prop == "background-img")    { style.backgroundImageProp = val.c_str(); return; }   // -img: legacy alias
-    if (prop == "background-size")     { style.backgroundSize     = val; return; }
-    if (prop == "background-position") { style.backgroundPosition = val; return; }
-    if (prop == "background-repeat")   { style.backgroundRepeat   = val; return; }
+    if (prop == "background-size")     { style.backgroundSize     = style.backgroundLayerSize     = val; return; }
+    if (prop == "background-position") { style.backgroundPosition = style.backgroundLayerPosition = val; return; }
+    if (prop == "background-repeat")   { style.backgroundRepeat   = style.backgroundLayerRepeat   = val; return; }
 
     // ── BORDER shorthands ────────────────────────────────────────────────────
     if (prop == "border")        { style.border        = val.c_str(); return; }
@@ -426,10 +427,14 @@ public:
     if (prop == "grid-area")   // row / column / row end / column end
     {
       const auto t = glint_gradient::split_at(val, '/');
+      // One name: the area of that name, in rows and columns.
+      const bool named = t.size() == 1 && std::isalpha(static_cast<unsigned char>(t[0].empty() ? '0' : t[0][0])) != 0
+                      && t[0] != "auto" && t[0].find(' ') == std::string::npos;
       style.gridRow    = t[0] + (t.size() > 2 ? " / " + t[2] : "");
-      style.gridColumn = t.size() > 1 ? t[1] + (t.size() > 3 ? " / " + t[3] : "") : "auto";
+      style.gridColumn = t.size() > 1 ? t[1] + (t.size() > 3 ? " / " + t[3] : "") : named ? t[0] : "auto";
       return;
     }
+    if (prop == "grid-template-areas")   { style.gridTemplateAreas = val == "none" ? "" : val; return; }
     if (prop == "grid-template-columns") { style.gridTemplateColumns = val; return; }
     if (prop == "grid-template-rows")    { style.gridTemplateRows    = val; return; }
     if (prop == "grid-auto-rows")        { style.gridAutoRows        = val; return; }
@@ -529,7 +534,7 @@ public:
       if (style.containerType == "inline-size" || style.containerType == "size") glint_style::sContainerQueries = true;
       return;
     }
-    if (prop == "appearance" || prop == "-webkit-appearance") { style.appearance = val; return; }
+    if (prop == "appearance" || prop == "-webkit-appearance" || prop == "-moz-appearance") { style.appearance = val; return; }
     if (prop == "filter")           { style.filter          = val; return; }
     if (prop == "backdrop-filter")  { style.backdropFilter  = val; return; }
     // ── BLEND MODES / ISOLATION ──────────────────────────────────────────

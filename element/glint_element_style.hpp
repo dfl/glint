@@ -590,6 +590,7 @@
     H.s(st.backgroundGradientDirection);
     H.f(st.backgroundGradientCX); H.f(st.backgroundGradientCY); H.f(st.backgroundGradientRadius);
     H.s(st.backgroundImage); H.s(st.backgroundSize); H.s(st.backgroundPosition); H.s(st.backgroundRepeat); H.s(st.backgroundLayers);
+    H.s(st.backgroundLayerSize); H.s(st.backgroundLayerPosition); H.s(st.backgroundLayerRepeat);
     H.f(st.borderWidth._val);
     H.l(st.borderTopWidth); H.l(st.borderRightWidth); H.l(st.borderBottomWidth); H.l(st.borderLeftWidth);
     H.c(st.borderColor.value);
@@ -620,7 +621,7 @@
     H.i(st.zIndex);
     H.s(st.display); H.s(st.flexDirection); H.s(st.flexWrap); H.s(st.cssFloat); H.s(st.outline); H.s(st.outlineOffset); H.s(st.accentColor); H.s(st.justifySelf); H.s(st.transformOrigin); H.s(st.clipPath); H.s(st.containerType); H.s(st.appearance); H.s(st.svgPaint); H.s(st.justifyContent);
     H.s(st.alignItems); H.l(st.gap); H.l(st.columnGap); H.s(st.alignSelf); H.s(st.alignContent); H.s(st.justifyItems);
-    H.s(st.gridTemplateColumns); H.s(st.gridTemplateRows); H.s(st.gridAutoRows); H.s(st.gridColumn); H.s(st.gridRow); H.l(st.borderSpacing); H.f(st.flexGrow); H.f(st.flexShrink); H.l(st.flexBasis);
+    H.s(st.gridTemplateColumns); H.s(st.gridTemplateRows); H.s(st.gridAutoRows); H.s(st.gridTemplateAreas); H.s(st.gridColumn); H.s(st.gridRow); H.l(st.borderSpacing); H.f(st.flexGrow); H.f(st.flexShrink); H.l(st.flexBasis);
     H.s(st.pointerEvents); H.s(st.cursor); H.s(st.userSelect); H.s(st.whiteSpace);
     H.s(st.overflowX); H.s(st.overflowY);
     H.f(st.scrollbarWidth);
@@ -743,6 +744,7 @@
     _IW_F(backgroundGradientCX);     _IW_F(backgroundGradientCY);   _IW_F(backgroundGradientRadius);
     _IW_S(backgroundImage);  _IW_S(backgroundSize);
     _IW_S(backgroundPosition);  _IW_S(backgroundRepeat);
+    _IW_S(backgroundLayerSize);  _IW_S(backgroundLayerPosition);  _IW_S(backgroundLayerRepeat);
     // Border width
     if (style.borderWidth._val != sD.borderWidth._val) r.borderWidth = style.borderWidth._val;
     _IW_L(borderTopWidth);  _IW_L(borderRightWidth);
@@ -811,7 +813,7 @@
     // Flex / layout
     _IW_S(display);  _IW_S(flexDirection);  _IW_S(flexWrap);  _IW_S(cssFloat);  _IW_S(outline);  _IW_S(outlineOffset);  _IW_S(accentColor);  _IW_S(justifySelf);  _IW_S(transformOrigin);  _IW_S(clipPath);  _IW_S(containerType);  _IW_S(appearance);  _IW_S(svgPaint);  _IW_S(justifyContent);
     _IW_S(alignItems);  _IW_L(gap);  _IW_L(columnGap);  _IW_S(alignSelf);  _IW_S(alignContent);  _IW_S(justifyItems);
-    _IW_S(gridTemplateColumns);  _IW_S(gridTemplateRows);  _IW_S(gridAutoRows);  _IW_S(gridColumn);  _IW_S(gridRow);  _IW_L(borderSpacing);  _IW_F(flexGrow);  _IW_F(flexShrink);  _IW_L(flexBasis);
+    _IW_S(gridTemplateColumns);  _IW_S(gridTemplateRows);  _IW_S(gridAutoRows);  _IW_S(gridTemplateAreas);  _IW_S(gridColumn);  _IW_S(gridRow);  _IW_L(borderSpacing);  _IW_F(flexGrow);  _IW_F(flexShrink);  _IW_L(flexBasis);
     _IW_S(pointerEvents);  _IW_S(cursor);  _IW_S(userSelect);  _IW_S(whiteSpace);
     // Overflow / scrollbar
     _IW_S(overflowX);  _IW_S(overflowY);

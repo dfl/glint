@@ -125,6 +125,27 @@ inline bool runs(const SkFont& f, const char* text, size_t n, std::vector<run>& 
   return out.size() > 1 || current != nullptr;
 }
 
+/** The font's metrics, or with fallback fonts in the text, the line they make
+ *  together (each font's ascent and descent with half its leading). */
+inline void lineMetrics(const SkFont& f, const char* text, size_t n, SkFontMetrics& m)
+{
+  f.getMetrics(&m);
+  thread_local std::vector<run> parts;
+  if (!runs(f, text, n, parts)) return;
+  float top = -m.fAscent + std::max(0.f, m.fLeading) * 0.5f, bottom = m.fDescent + std::max(0.f, m.fLeading) * 0.5f;
+  for (const auto& r : parts)
+  {
+    if (r.font.getTypeface() == f.getTypeface()) continue;
+    SkFontMetrics o;
+    r.font.getMetrics(&o);
+    top = std::max(top, -o.fAscent + std::max(0.f, o.fLeading) * 0.5f);
+    bottom = std::max(bottom, o.fDescent + std::max(0.f, o.fLeading) * 0.5f);
+  }
+  m.fAscent = -top;
+  m.fDescent = bottom;
+  m.fLeading = 0.f;
+}
+
 inline float width(const SkFont& f, const glint_style& s, const char* text, size_t n, SkRect* bounds = nullptr)
 {
   thread_local std::vector<run> parts;

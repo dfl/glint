@@ -25,7 +25,7 @@ public:
   static bool isDynamic(const std::string& v)
   {
     return v.find('(') != std::string::npos
-        && (usesVars(v) || findCall(v, "color-mix") != std::string::npos || hasMath(v));
+        && (usesVars(v) || findCall(v, "color-mix") != std::string::npos || hasMath(v) || findCall(v, "env") != std::string::npos);
   }
 
   /** Parent's variables plus an element's own. A variable that refers to
@@ -62,11 +62,28 @@ public:
           const auto it = vars->find(name);
           return it == vars->end() ? nullptr : &it->second;
         })) return false;
+    replaceEnv(v);
     if (hasMath(v)) reduceMath(v);
     return mixColors(v);
   }
 
 private:
+  /** env(name, fallback): no environment values here (the safe-area insets
+   *  of a notched screen are 0), so the fallback, else 0px. */
+  static void replaceEnv(std::string& v)
+  {
+    for (size_t at = findCall(v, "env"); at != std::string::npos; at = findCall(v, "env", at))
+    {
+      const size_t open = at + 3, end = closing(v, open);
+      if (end == std::string::npos) return;
+      const std::string in = v.substr(open + 1, end - open - 1);
+      const size_t comma = in.find(',');
+      const std::string text = comma == std::string::npos ? "0px" : trim(in.substr(comma + 1));
+      v.replace(at, end + 1 - at, text);
+      at += text.size();
+    }
+  }
+
   using Lookup = std::function<const std::string*(const std::string&)>;
 
   static bool nameChar(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_'; }
