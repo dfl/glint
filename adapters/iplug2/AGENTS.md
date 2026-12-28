@@ -54,7 +54,8 @@ are in the top `AGENTS.md`.
   `<Name>/localStorage.json` (`Name` from `glint_iplug2_finish`).
 - A dropped file comes as `dataTransfer.files` with `name` and `path`, no bytes:
   send the path to the plugin and read it there. `dragover` needs
-  `preventDefault()`, as in a browser.
+  `preventDefault()`, as in a browser. `dragenter` comes before the first
+  `dragover` on each element, then `dragleave` on the one before.
 - Characters the font has no glyph for (emoji, arrows) come from a system font in
   page text. Text drawn on a canvas with `fillText` uses one font only.
 - Web fonts as WOFF2 work when Skia is built with Brotli (`init_skia.mjs --source`

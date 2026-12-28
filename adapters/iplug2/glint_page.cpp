@@ -33,6 +33,8 @@ window.IPlugSendMsg = (m) => { host.send(JSON.stringify(m)); };
       return e.defaultPrevented;
     };
     const el = type === 'dragleave' ? null : document.elementFromPoint(x, y);
+    // As in browsers: dragenter on the new element, then dragleave on the old
+    if (el && el !== over && type === 'dragover') fire(el, 'dragenter');
     if (over && over !== el) fire(over, 'dragleave');
     over = type === 'dragover' ? el : null;
     return el ? fire(el, type) : false;

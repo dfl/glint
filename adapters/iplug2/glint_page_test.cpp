@@ -136,6 +136,17 @@ int main()
     auto page = open();
     check(page->load(utf8(dir / "own.html"), utf8(kept)) && page->eval("p.textContent") == "none", "a broken file is an empty one");
   }
+  // Files dragged over the page
+  write(dir / "drop.html", R"(<style>body { margin: 0; } div { width: 100px; height: 50px; }</style><div id=a></div><div id=b></div>
+    <script>var log = []; for (const id of ['a', 'b']) for (const t of ['dragenter', 'dragover', 'dragleave', 'drop'])
+      document.getElementById(id).addEventListener(t, (e) => { if (e.target.id === id) log.push(t + ' ' + id); if (t === 'dragover') e.preventDefault(); });</script>)");
+  {
+    auto page = open();
+    page->load(utf8(dir / "drop.html"));
+    const auto seen = page->eval("__glintDrag('dragover', 10, 10, []); __glintDrag('dragover', 20, 20, []); __glintDrag('dragover', 10, 70, []);"
+                                 "__glintDrag('drop', 10, 70, [{ name: 'x', path: '/x' }]); log.join()");
+    check(seen == "dragenter a,dragover a,dragover a,dragenter b,dragleave a,dragover b,drop b", "dragenter before dragover, once per element", seen);
+  }
   {
     auto page = open();
     errors.clear();
