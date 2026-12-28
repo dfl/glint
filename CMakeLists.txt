@@ -217,6 +217,14 @@ if(EXISTS "${_SKIA_LIB_ROOT}/Release/freetype.lib" OR
    EXISTS "${_SKIA_LIB_ROOT}/Debug/libfreetype.a")
   list(APPEND _GLINT_SKIA_LIBRARY_NAMES freetype)
 endif()
+# init_skia.mjs no longer builds these (no ICU, skparagraph or skottie); glint
+# calls none of them. Link them only from a Skia bundle built before that.
+foreach(_glint_optional_skia_lib skottie sksg skparagraph skunicode_icu skunicode_core)
+  if(NOT EXISTS "${_SKIA_LIB_DIR}/${_glint_optional_skia_lib}.lib" AND
+     NOT EXISTS "${_SKIA_LIB_DIR}/lib${_glint_optional_skia_lib}.a")
+    list(REMOVE_ITEM _GLINT_SKIA_LIBRARY_NAMES ${_glint_optional_skia_lib})
+  endif()
+endforeach()
 
 set(_GLINT_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/glint")
 set(_GLINT_INSTALL_SKIA_INCLUDE_ROOT "${CMAKE_INSTALL_INCLUDEDIR}/glint-deps/skia")
