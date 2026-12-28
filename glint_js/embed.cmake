@@ -1,0 +1,11 @@
+# Writes ${IN} as a C++ string constant (chunked: MSVC limits literal length).
+file(READ "${IN}" text)
+string(LENGTH "${text}" n)
+set(out "static const char kGlintJsDom[] =\n")
+set(i 0)
+while(i LESS n)
+  string(SUBSTRING "${text}" ${i} 8000 part)
+  string(APPEND out "R\"glintjs(${part})glintjs\"\n")
+  math(EXPR i "${i} + 8000")
+endwhile()
+file(WRITE "${OUT}" "${out};\n")

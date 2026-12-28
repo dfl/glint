@@ -48,6 +48,8 @@ enum class glint_gesture_kind
 class glint_event
 {
 public:
+    virtual ~glint_event() = default;   // lets bindings tell event kinds apart
+
     // ── Core fields ────────────────────────────────────────────────────────────
 
     std::string      type;

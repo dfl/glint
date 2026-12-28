@@ -153,6 +153,8 @@ private:
   }
 
   // ── color-mix() ────────────────────────────────────────────────────────────
+public:
+  /** Whether sk_color reads s as a colour (it reads what it doesn't know as black). */
   static bool looksLikeColor(const std::string& s)
   {
     // sk_color reads what it doesn't know as black.
@@ -161,6 +163,7 @@ private:
     const auto c = sk_color(s.c_str()).value;
     return s == "black" || s == "transparent" || c.R || c.G || c.B;
   }
+private:
   static bool mixPart(const std::string& s, glint_color& color, float& share)
   {
     std::string name;

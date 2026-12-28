@@ -1,0 +1,723 @@
+// glint_js_test - checks for glint::js. Exits 1 on any failure.
+#include "glint/glint_standalone.hpp"
+#include "glint/glint_html_parser/glint_html.hpp"
+#include "glint/glint_js/glint_js.hpp"
+#include "include/core/SkBitmap.h"
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+int gFailures = 0, gChecks = 0;
+
+struct Page
+{
+  glint_document doc{ glint_rect(0, 0, 800.f, 600.f), nullptr, [] {} };
+  std::string errors;
+  std::unique_ptr<glint_js_runtime> js;
+
+  explicit Page(const char* html = "")
+  {
+    glint_html_load_string(doc, html);
+    js = std::make_unique<glint_js_runtime>(doc);
+    js->onLog = [this](const std::string& level, const std::string& t) { if (level == "error") errors += t; };
+    doc.updateStyleAndLayout();
+  }
+  glint_element* el(const std::string& id) { return doc.querySelectorAll(("#" + id).c_str()).at(0); }
+  void click(float x, float y)
+  {
+    glint_mouse_mod mod{};
+    mod.L = true;
+    doc.OnMouseDown(x, y, mod);
+    doc.OnMouseUp(x, y, mod);
+  }
+  void runFor(int ms)
+  {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while (std::chrono::steady_clock::now() < end)
+    {
+      js->pump();
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+};
+
+void expect(Page& p, const char* what, const char* script, const std::string& want)
+{
+  ++gChecks;
+  const auto got = p.js->evalToString(script);
+  if (got == want && p.errors.empty()) return;
+  ++gFailures;
+  std::printf("FAIL  %s\n  want: %s\n  got:  %s\n  %s\n", what, want.c_str(), got.c_str(), p.errors.c_str());
+  p.errors.clear();
+}
+
+void check(Page& p, const char* what, bool ok)
+{
+  ++gChecks;
+  if (ok && p.errors.empty()) return;
+  ++gFailures;
+  std::printf("FAIL  %s\n  %s\n", what, p.errors.c_str());
+  p.errors.clear();
+}
+
+#define TRY(code) "var r; try { " code "; r = 'no error' } catch (x) { r = x.name } r"
+
+// A procedural shader for the shader checks: it only keeps its params.
+struct test_fill : glint_shader_base
+{
+  test_fill() { isBackdrop = false; }
+  const char* sksl() const override { return "half4 main(float2 p) { return half4(1); }"; }
+  void setUniforms(SkRuntimeShaderBuilder&, float, float, float) override {}
+};
+bool gTestFill = glint_shader_registry::add("test_fill", [] { return std::make_unique<test_fill>(); });
+
+}  // namespace
+
+int main()
+{
+  {
+    Page p("<div id=a class='x y'><p>one</p><p class=k>two</p></div>");
+    expect(p, "getElementById, identity", "document.getElementById('a') === document.querySelector('.x')", "true");
+    expect(p, "querySelectorAll", "document.querySelectorAll('p').map(e => e.textContent).join()", "one,two");
+    expect(p, "classList", "var a = document.getElementById('a'); a.classList.toggle('y'); a.classList.add('z'); a.className", "x z");
+    expect(p, "dataset", "a.dataset.fooBar = 3; a.getAttribute('data-foo-bar') + a.dataset.fooBar + a.dataset.no", "33undefined");
+    expect(p, "closest, matches", "document.querySelector('.k').closest('#a') === a && a.matches('div.z') && !a.matches('p')", "true");
+    expect(p, "innerHTML", "a.innerHTML = '<b>q</b><i>r</i>'; a.children.length + a.textContent", "2qr");
+    expect(p, "null for no match", "document.getElementById('nope')", "null");
+  }
+  {
+    Page p("<div id=a></div><div id=b></div>");
+    expect(p, "create and append",
+      "var $ = i => document.getElementById(i); var e = document.createElement('span'); e.id = 'n'; e.textContent = 'hi';"
+      "$('a').appendChild(e); $('n') === e && e.isConnected && e.parentElement === $('a')", "true");
+    expect(p, "move between parents", "$('b').appendChild(e); $('a').children.length + ',' + $('b').children.length", "0,1");
+    expect(p, "remove keeps the element", "e.remove(); e.isConnected + e.textContent + (e.parentElement === null)", "falsehitrue");
+    expect(p, "append again", "$('a').appendChild(e); $('n') === e", "true");
+    expect(p, "insertBefore", "var f = document.createElement('i'); $('a').insertBefore(f, e); $('a').children[0] === f", "true");
+    expect(p, "cleared children survive", "$('a').textContent = ''; e.textContent + e.isConnected", "hifalse");
+    expect(p, "cycle throws", "var r; try { $('b').appendChild(f); f.appendChild($('b')); r = 'no' } catch (x) { r = x.name } r", "TypeError");
+    p.js->pump();
+    p.doc.updateStyleAndLayout();
+  }
+  {
+    Page p("<style>.w { width: 50px; }</style><div id=a style='position:absolute;left:10px;top:20px;width:100px;height:40px'></div>");
+    expect(p, "getBoundingClientRect", "var a = document.getElementById('a'); var r = a.getBoundingClientRect(); [r.left, r.top, r.width, r.height].join()", "10,20,100,40");
+    expect(p, "style write lays out", "a.style.width = '60px'; a.getBoundingClientRect().width + a.style.width", "6060px");
+    expect(p, "clearing a style falls back to CSS", "a.classList.add('w'); a.style.width = ''; a.getBoundingClientRect().width", "50");
+    expect(p, "clearing one style keeps the others from markup", "a.style.left + a.getBoundingClientRect().left", "10px10");
+  }
+  {
+    Page p("<div id=o style='position:absolute;left:0;top:0;width:100px;height:100px'>"
+           "<div id=i style='width:50px;height:50px'></div></div>");
+    p.js->eval("var log = []; var $ = i => document.getElementById(i);"
+               "for (const t of ['pointerdown', 'pointerup', 'click']) $('i').addEventListener(t, e => log.push(t + e.clientX));"
+               "$('o').addEventListener('click', e => log.push('o' + e.target.id));"
+               "document.addEventListener('click', e => log.push('doc'));"
+               "window.addEventListener('click', e => log.push('win'), { once: true });");
+    p.click(10, 10);
+    expect(p, "native events bubble to window", "log.join()", "pointerdown10,pointerup10,click10,oi,doc,win");
+    p.js->eval("log = []; $('o').addEventListener('click', e => e.stopPropagation());");
+    p.click(10, 10);
+    expect(p, "stopPropagation", "log.join()", "pointerdown10,pointerup10,click10,oi");
+    p.js->eval("log = []; $('i').addEventListener('click', () => $('i').remove());");
+    p.click(10, 10);
+    p.click(10, 10);
+    expect(p, "listener removes its element", "log.join() + $('i')", "pointerdown10,pointerup10,click10,oi,oonull");
+  }
+  {
+    Page p("<div style='display:flex; flex-direction:row; align-items:center'><input id=t type=range min=60 max=200 value=160><span>160</span></div>");
+    p.js->evalToString("var t = document.getElementById('t'), heard = 0; t.addEventListener('input', () => heard++)");
+    const auto r = p.doc.querySelectorAll("#t")[0]->GetRECT();
+    check(p, "a slider without a width gets a browser's 129 x 16", r.W() == 129.f && r.H() == 16.f);
+    expect(p, "a slider keeps the page's value", "t.value", "160");
+    // 160 of 60..200, for a 16 px thumb in 129 px
+    const auto thumb = p.doc.querySelectorAll("#t")[0]->mChildren[0]->mChildren[1]->GetRECT();
+    check(p, "its thumb shows it", std::abs(thumb.L - r.L - 113.f * 100 / 140) < 1.f);
+    glint_mouse_mod mod{};
+    mod.L = true;
+    p.doc.OnMouseDown(r.L + 100.f, r.MH(), mod);
+    p.doc.OnMouseDrag(r.L + 20.f, r.MH(), -80.f, 0.f, mod);
+    p.doc.OnMouseUp(r.L + 20.f, r.MH(), mod);
+    expect(p, "dragging a slider moves it in whole steps", "t.value + ',' + (heard > 0)", "75,true");
+    Page plain("<input id=d type=range>");
+    expect(plain, "a bare slider is 0 to 100, in the middle", "document.getElementById('d').value", "50");
+  }
+  {
+    Page p("<input id=r type=range min=0 max=100 value=20><select id=s><option>one</option><option>two</option></select>");
+    expect(p, "input value", "var r = document.getElementById('r'), n = 0; r.addEventListener('input', () => n++); r.value = 40; r.value + ',' + n", "40,0");
+    expect(p, "select value", "var s = document.getElementById('s'); s.value = 'two'; s.value", "two");
+  }
+  {
+    Page p;
+    p.js->eval("var log = []; setTimeout(() => log.push('b'), 12); setTimeout(() => log.push('a'), 2);"
+               "var n = 0, iv = setInterval(() => { if (++n === 3) clearInterval(iv); }, 3);"
+               "clearTimeout(setTimeout(() => log.push('x'), 1));"
+               "requestAnimationFrame(() => log.push('f'));"
+               "Promise.resolve().then(() => log.unshift('p'));");
+    p.runFor(60);
+    expect(p, "timers", "log[0] + log.filter(x => x !== 'f').join('') + n + log.includes('f')", "ppab3true");
+    ++gChecks;
+    if (p.js->nextDelayMs() >= 0) { ++gFailures; std::printf("FAIL  idle page schedules nothing\n"); }
+    p.js->expose("twice", [](const std::string& s) { return s + s; });
+    expect(p, "host function", "host.twice('ab')", "abab");
+    ++gChecks;
+    if (p.js->eval("null.x") || p.errors.find("TypeError") == std::string::npos) { ++gFailures; std::printf("FAIL  errors are reported\n"); }
+  }
+  {
+    Page p("<div id=a></div>");
+    p.js->eval("document.getElementById('a').addEventListener('click', () => {})");
+    p.js.reset();
+    p.click(5, 5);   // the element's listener outlives the runtime
+    ++gChecks;
+  }
+  {
+    Page p;
+    float gain = 0.5f; int steps = 4; bool on = false; std::string name = "saw"; uint8_t byte = 0;
+    std::atomic<float> cutoff{ 100.f }; std::atomic<bool> gate{ false };
+    std::atomic<float> level{ 0.25f };
+    p.js->share("gain", &gain); p.js->share("steps", &steps); p.js->share("on", &on); p.js->share("name", &name);
+    p.js->share("byte", &byte); p.js->share("cutoff", &cutoff); p.js->share("gate", &gate);
+    p.js->share("level", static_cast<const std::atomic<float>*>(&level));
+    expect(p, "JS reads C++ variables", "[host.gain, host.steps, host.on, host.name, host.cutoff].join()", "0.5,4,false,saw,100");
+    gain = 2.f; name = "sine"; cutoff = 300.f;
+    expect(p, "JS sees C++ writes", "[host.gain, host.name, host.cutoff].join()", "2,sine,300");
+    p.js->eval("host.gain = 0.25; host.steps += 3; host.on = true; host.name += '!'; host.cutoff *= 2; host.gate = true");
+    check(p, "C++ sees JS writes", gain == 0.25f && steps == 7 && on && name == "sine!" && cutoff == 600.f && gate);
+    p.js->eval("host.byte = 999; host.steps = NaN");
+    check(p, "integers clamp, NaN is 0", byte == 255 && steps == 0);
+    expect(p, "wrong type throws", TRY("host.gain = 'loud'"), "TypeError");
+    expect(p, "const variable is read-only", TRY("host.level = 1") " + host.level", "TypeError0.25");
+    check(p, "rejected writes change nothing", gain == 0.25f && level == 0.25f);
+    expect(p, "shared names enumerate", "Object.keys(host).includes('gain')", "true");
+    int other = 9;
+    p.js->share("steps", &other);
+    expect(p, "sharing a name again replaces it", "host.steps", "9");
+    p.js->eval("var getGain = Object.getOwnPropertyDescriptor(host, 'gain').get");
+    p.js->unshare("gain");
+    expect(p, "unshare removes the variable", "'gain' in host", "false");
+    expect(p, "a kept getter throws after unshare", TRY("getGain()"), "ReferenceError");
+
+    std::atomic<bool> stop{ false };
+    std::thread audio([&] { while (!stop) cutoff.store(cutoff.load() == 1.f ? 2.f : 1.f); });
+    expect(p, "atomic written by another thread",
+      "var ok = true; for (let i = 0; i < 20000; i++) { const v = host.cutoff; ok = ok && (v === 1 || v === 2 || v === 600); } ok", "true");
+    stop = true;
+    audio.join();
+  }
+  {
+    Page p;
+    std::vector<float> scope(8, 0.f);
+    const std::vector<int16_t> table{ 1, 2, 3 };
+    p.js->shareBuffer("scope", scope.data(), scope.size());
+    p.js->shareBuffer("table", table.data(), table.size());
+    scope[3] = 0.5f;
+    expect(p, "buffer type and contents", "[host.scope.constructor.name, host.scope.length, host.scope[3]].join()", "Float32Array,8,0.5");
+    p.js->eval("var s = host.scope, part = s.subarray(4); s[0] = 7; part[1] = 9");
+    check(p, "no copy, JS to C++", scope[0] == 7.f && scope[5] == 9.f);
+    scope[1] = 3.f;
+    expect(p, "no copy, C++ to JS", "s[1] + ',' + (host.scope === s)", "3,true");
+    expect(p, "const buffer reads", "host.table.constructor.name + host.table.join()", "Int16Array1,2,3");
+    p.js->eval("host.table[0] = 5; try { host.table.fill(5) } catch {}");
+    check(p, "const buffer can't be written", table[0] == 1 && table[2] == 3);
+    expect(p, "buffer can't be moved away", TRY("s.buffer.transfer()") " + s.length", "TypeError8");
+    p.js->unshare("scope");
+    std::vector<float>().swap(scope);
+    expect(p, "kept views are empty after unshare", "s.length + ',' + s[0] + ',' + part.length + ',' + ('scope' in host)", "0,undefined,0,false");
+    p.js->shareBuffer("table", table.data(), 2);
+    expect(p, "sharing a buffer again replaces it", "host.table.length", "2");
+    std::vector<float> none;
+    p.js->shareBuffer("none", none.data(), 0);
+    expect(p, "empty buffer", "host.none.length", "0");
+  }
+  {
+    Page p;
+    p.js->eval("var count = 3; let mode = 'poly'; const cfg = { osc: { mix: 0.5, on: true }, list: [4, 5] };");
+    check(p, "C++ reads JS variables", p.js->get<int>("count") == 3 && p.js->get<std::string>("mode") == "poly"
+      && p.js->get<double>("cfg.osc.mix") == 0.5 && p.js->get<bool>("cfg.osc.on") == true && p.js->get<float>("cfg.list[1]") == 5.f);
+    p.js->eval("count++");
+    check(p, "reads are live", p.js->get<int>("count") == 4);
+    check(p, "missing or wrong type is empty", !p.js->get<int>("nope") && !p.js->get<int>("cfg.no.no") && !p.js->get<int>("mode")
+      && !p.js->get<int>("cfg."));
+    const bool ok = p.js->set("mode", "mono") && p.js->set("cfg.osc.mix", 0.75f) && p.js->set("cfg.osc.on", false) && p.js->set("fresh", 12);
+    check(p, "set succeeds", ok);
+    expect(p, "JS sees set", "[mode, cfg.osc.mix, cfg.osc.on, fresh].join()", "mono,0.75,false,12");
+    ++gChecks;
+    if (p.js->set("cfg", 1) || p.errors.find("TypeError") == std::string::npos) { ++gFailures; std::printf("FAIL  set on a const reports\n"); }
+  }
+  {
+    Page p("<style>canvas { width: 40px; height: 20px; }</style><div><canvas id=c width=8 height=4></canvas></div>");
+    const auto px = [&](const char* what, const char* code, const std::string& want) {
+      p.js->eval("var c = document.getElementById('c'), g = c.getContext('2d');"
+                 "c.width = 8; var at = (x, y) => [...g.getImageData(x, y, 1, 1).data].join();");
+      expect(p, what, code, want);
+    };
+    px("canvas size", "c.width + ',' + c.height + ',' + c.clientWidth + ',' + (c.getContext('2d') === g) + ',' + c.getContext('webgl')", "8,4,40,true,null");
+    px("fillRect, clearRect", "g.fillStyle = '#ff8000'; g.fillRect(0, 0, 8, 4); g.clearRect(4, 0, 4, 4); at(1, 1) + ' ' + at(5, 1)", "255,128,0,255 0,0,0,0");
+    px("setting width clears and resets", "g.fillStyle = 'red'; g.fillRect(0, 0, 8, 4); c.width = 8; at(1, 1) + g.fillStyle", "0,0,0,0#000000");
+    px("globalAlpha", "g.globalAlpha = 0.5; g.fillStyle = '#ffffff'; g.fillRect(0, 0, 8, 4); at(1, 1)", "255,255,255,128");
+    px("gradient", "var f = g.createLinearGradient(0, 0, 8, 0); f.addColorStop(0, '#000'); f.addColorStop(1, '#fff'); g.fillStyle = f; g.fillRect(0, 0, 8, 4);"
+                   "var l = +at(0, 0).split(',')[0], r = +at(7, 0).split(',')[0]; l < 30 && r > 225 && g.fillStyle === f", "true");
+    px("path, clip, save and restore", "var o = new Path2D(); o.moveTo(0, 0); o.lineTo(4, 0); o.lineTo(4, 4); o.lineTo(0, 4); o.closePath();"
+       "g.save(); g.clip(o); g.fillStyle = '#00f'; g.fillRect(0, 0, 8, 4); g.restore(); at(2, 2) + ' ' + at(6, 2) + g.fillStyle", "0,0,255,255 0,0,0,0#000000");
+    px("the path is transformed as it is built", "g.beginPath(); g.save(); g.translate(4, 0); g.rect(0, 0, 4, 4); g.restore(); g.fill(); at(2, 2) + ' ' + at(6, 2)", "0,0,0,0 0,0,0,255");
+    px("arc and stroke", "g.lineWidth = 2; g.strokeStyle = '#0f0'; g.beginPath(); g.moveTo(0, 2); g.lineTo(4, 2); g.stroke();"
+       "g.beginPath(); g.arc(6, 2, 2, 0, Math.PI * 2); g.fill(); at(1, 1) + ' ' + at(6, 2) + ' ' + at(4, 0).split(',')[3].length", "0,255,0,255 0,0,0,255 2");
+    px("putImageData, drawImage from a canvas outside the page", "var b = document.createElement('canvas'); b.width = 2; b.height = 2; var bg = b.getContext('2d');"
+       "var im = bg.createImageData(2, 2); im.data.fill(255); im.data[0] = 9; bg.putImageData(im, 0, 0); g.drawImage(b, 3, 1);"
+       "at(3, 1) + ' ' + at(4, 1) + ' ' + at(2, 1)", "9,255,255,255 255,255,255,255 0,0,0,0");
+    px("text", "g.font = '600 12px Helvetica'; var w = g.measureText('MM').width; g.fillText('M', 0, 4);"
+       "[w > 15 && w < 25, Array.from({ length: 8 }, (_, x) => +at(x, 2).split(',')[3]).some((v) => v > 0)].join()", "true,true");
+    // The page shows it, scaled to its box
+    p.js->eval("g.fillStyle = '#ff0000'; g.fillRect(0, 0, 8, 4)");
+    SkBitmap shot;
+    shot.allocPixels(SkImageInfo::Make(60, 40, kBGRA_8888_SkColorType, kPremul_SkAlphaType));
+    SkCanvas sc(shot);
+    sc.clear(SK_ColorBLACK);
+    p.doc.DrawToCanvas(sc);
+    check(p, "a canvas is drawn at its CSS size", shot.getColor(38, 18) == SK_ColorRED && shot.getColor(45, 10) == SK_ColorBLACK);
+  }
+  {
+    // Styles a page of ours needs: variables, color-mix, ::before / ::after, grid.
+    Page p(R"(<style>
+      :root { --a: #ff0000; --w: 30px; --half: calc(var(--w) / 2); --loop: var(--loop); }
+      #v { width: var(--w); height: var(--half); background: var(--a); }
+      #v2 { width: var(--none, 12px); height: calc(var(--w) + 2px); }
+      #bad { width: 50px; width: var(--none); height: 5px; color: var(--loop); }
+      .blue { --a: #0000ff; }
+      #mix { width: 10px; height: 10px; background: color-mix(in srgb, var(--a) 25%, #ffffff); }
+      #clear { width: 10px; height: 10px; background: color-mix(in srgb, #00ff00 50%, transparent); }
+      #min { width: min(var(--w), 3px); height: max(4px, 2px); }
+      .turn { position: absolute; left: calc(6px + var(--t) * (100% - 12px)); top: 0; width: 4px; height: 4px; }
+      #track { position: relative; width: 112px; height: 4px; }
+      .box { position: relative; width: 20px; height: 20px; }
+      .box::before { content: ''; position: absolute; inset: 0 0 50% 0; background: var(--a); }
+      .box.on::after { content: "x"; position: absolute; inset: 0; background: #00ff00; }
+      .box:not(.on):last-child { width: 24px; }
+      .none::before { background: red; }
+    </style><body style="margin:0">
+      <div id=v></div><div id=v2></div><div id=bad></div>
+      <div class=blue id=b><div id=mix></div></div><div id=clear></div><div id=min></div>
+      <div id=track><div class=turn id=turn style="--t: 0.5"></div></div>
+      <div><div class=box id=x></div><div class=box id=y></div></div><div class=none id=n>text</div></body>)");
+    const auto size = [&](const char* what, const char* id, const std::string& want) {
+      p.doc.updateStyleAndLayout();
+      expect(p, what, ("var r = document.getElementById('" + std::string(id) + "').getBoundingClientRect(); [r.width, r.height].join()").c_str(), want);
+    };
+    const auto color = [&](const char* id) {
+      const auto c = p.el(id)->computedStyle.backgroundColor.value;
+      char t[32];
+      std::snprintf(t, sizeof t, "%d,%d,%d,%d", c.R, c.G, c.B, c.A);
+      return std::string(t);
+    };
+    size("var() and a var() in calc()", "v", "30,15");
+    size("fallback", "v2", "12,32");
+    size("min() and max()", "min", "3,4");
+    check(p, "a color from a variable", color("v") == "255,0,0,255");
+    check(p, "color-mix with an inherited override", color("mix") == "191,191,255,255");
+    check(p, "color-mix with transparent keeps the hue", color("clear") == "0,255,0,128" || color("clear") == "0,255,0,127");
+    const auto left = [&](const char* id) { return p.el(id)->mRect.L - p.el("track")->mRect.L; };
+    check(p, "a variable from style=\"\" in calc with %", left("turn") == 56.f);
+    p.js->eval("document.getElementById('turn').style.setProperty('--t', '1')");
+    p.doc.updateStyleAndLayout();
+    check(p, "setProperty('--t') moves it", left("turn") == 106.f);
+    p.js->eval("document.getElementById('b').style.setProperty('--a', '#00ff00')");
+    p.doc.updateStyleAndLayout();
+    check(p, "and reaches the elements below", color("mix") == "191,255,191,255");
+    p.js->eval("document.getElementById('b').style.setProperty('--a', '')");
+    p.doc.updateStyleAndLayout();
+    check(p, "removed, the class's value is back", color("mix") == "191,191,255,255");
+    p.js->eval("document.getElementById('v').style.width = 'calc(var(--w) * 2)'");
+    size("var() set as a style from JS", "v", "60,15");
+
+    const auto kids = [&](const char* id) {
+      p.doc.updateStyleAndLayout();
+      p.doc.updateStyleAndLayout();
+      std::string s;
+      for (const auto& c : p.el(id)->mChildren) s += std::string(c->tagName()) + " ";
+      return s;
+    };
+    check(p, "::before is made, without content it isn't", kids("x") == "::before " && kids("n").find("::") == std::string::npos);
+    const auto* before = p.el("x")->mChildren[0].get();
+    check(p, "and laid out", before->mRect.W() == 20.f && before->mRect.H() == 10.f);
+    size("generated boxes don't count for :last-child", "y", "24,20");
+    p.js->eval("var x = document.getElementById('x'); x.classList.add('on')");
+    check(p, "a class adds ::after", kids("x") == "::before ::after " && p.el("x")->mChildren[1]->innerText == std::string("x"));
+    p.js->eval("x.append(document.createElement('i')); x.insertBefore(document.createElement('b'), x.firstElementChild)");
+    check(p, "children go between them", kids("x") == "::before b i ::after ");
+    expect(p, "scripts don't see them", "[x.children.length, x.textContent, x.firstElementChild.tagName].join()", "2,,B");
+    p.js->eval("x.textContent = 'hi'; x.classList.remove('on')");
+    check(p, "after textContent and without the class", kids("x").find("::after") == std::string::npos && kids("x").find("::before") == 0);
+  }
+  {
+    Page p(R"(<style>
+      body { margin: 0; } .g { display: grid; }
+      #a { width: 310px; grid-template-columns: repeat(4, 1fr); gap: 4px 10px; } #a div { height: 10px; }
+      #s { width: 230px; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 0 0; column-gap: 0; }
+      #m { width: 200px; grid-template-columns: 14px minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; align-items: center; }
+      #f { width: 250px; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
+      #c { width: 100px; height: 60px; place-items: center; }
+      #t { width: 100px; height: 100px; grid-template-rows: auto minmax(0, 1fr) 20px; }
+    </style>
+    <div class=g id=a><div></div><div></div><div></div><div></div><div></div><div style="grid-column: span 2" id=wide></div><div id=last></div><div id=next></div></div>
+    <div class=g id=s><div style="grid-column: span 5; height: 30px" id=s1></div><div style="grid-column: span 11" id=s2></div><div style="grid-column: span 8" id=s3></div><div style="grid-column: 2 / -1; height: 8px" id=s4></div></div>
+    <div class=g id=m><i></i><b id=m2></b><div id=m3 style="width: 40px; height: 20px"></div><div id=m4 style="height: 10px"></div></div>
+    <div class=g id=f><div id=f1 style="height: 5px"></div><div id=f2></div><div id=f3></div></div>
+    <div class=g id=c><div id=c1 style="width: 20px; height: 10px"></div></div>
+    <div class=g id=t><div style="height: 15px"></div><div id=t2></div><div id=t3></div></div>)");
+    const auto box = [&](const char* id) {
+      const auto& r = p.el(id)->mRect;
+      const auto& o = p.el(id)->mParent->mRect;
+      char t[64];
+      std::snprintf(t, sizeof t, "%g,%g %gx%g", r.L - o.L, r.T - o.T, r.W(), r.H());
+      return std::string(t);
+    };
+    const auto at = [&](const char* what, const char* id, const std::string& want) {
+      ++gChecks;
+      if (box(id) == want) return;
+      ++gFailures;
+      std::printf("FAIL  grid: %s\n  want: %s\n  got:  %s\n", what, want.c_str(), box(id).c_str());
+    };
+    at("span and two gaps", "wide", "80,14 150x10");
+    at("the rest of the row", "last", "240,14 70x10");
+    at("a new row", "next", "0,28 70x10");
+    check(p, "a grid is as high as its rows", p.el("a")->mRect.H() == 38.f);
+    check(p, "24 columns", std::abs(p.el("s2")->mRect.W() - 230.f * 11 / 24) <= 1.f && p.el("s2")->mRect.H() == 30.f);
+    check(p, "from line 2 to the last", std::abs(p.el("s4")->mRect.W() - 230.f * 23 / 24) <= 1.f);
+    at("auto beside fr", "m3", "90,0 40x20");
+    at("align-items: center", "m4", "136,5 64x10");
+    at("auto-fill", "f2", "130,0 120x5");
+    at("auto-fill wraps", "f3", "0,15 120x0");
+    at("place-items: center", "c1", "40,25 20x10");
+    at("rows with fr", "t2", "0,15 100x65");
+    at("a fixed row", "t3", "0,80 100x20");
+  }
+  {
+    // Flex as in CSS: items stretch, shrink and wrap; display: contents.
+    glint_style::sCssFlexDefaults = true;
+    Page p(R"(<style>
+      body { margin: 0; } div { flex-shrink: 1; } .f { display: flex; }
+      #w { width: 100px; flex-wrap: wrap; gap: 5px; } #w div { width: 40px; height: 10px; }
+      #s { width: 100px; } #s div { width: 80px; } #s2 { height: 30px; }
+      #g { width: 210px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } #k { display: contents; background: red; padding: 9px; }
+      #g section { height: 20px; } html .deep { height: 7px; }
+      #u { font: italic 600 20px/30px Nowhere, Helvetica; letter-spacing: 0.1em; text-transform: uppercase; }
+      #v { font: 10px Helvetica; } #x { font: inherit; } #n { font: 20px/30px Helvetica; }
+    </style>
+    <div class=f id=w><div></div><div></div><div id=w3></div></div>
+    <div class=f id=s><div id=s1></div><div id=s2></div></div>
+    <div id=g><div id=k><section></section><section id=k2></section></div><section id=k3></section></div>
+    <div class=deep id=h></div>
+    <div class=f><span id=u>ab</span><span id=n>AB</span></div>
+    <div id=v><button id=x>x</button></div>)");
+    const auto rel = [&](const char* id, const char* to) {
+      const auto& r = p.el(id)->mRect; const auto& o = p.el(to)->mRect;
+      char t[64]; std::snprintf(t, sizeof t, "%g,%g %gx%g", r.L - o.L, r.T - o.T, r.W(), r.H());
+      return std::string(t);
+    };
+    check(p, "flex-wrap starts a line", rel("w3", "w") == "0,15 40x10" && p.el("w")->mRect.H() == 25.f);
+    check(p, "items shrink and stretch", rel("s1", "s") == "0,0 50x30");
+    check(p, "contents: its children are the grid's", rel("k2", "g") == "110,0 100x20" && rel("k3", "g") == "0,30 100x20");
+    check(p, "html as an ancestor", p.el("h")->mRect.H() == 7.f);
+    const auto& u = p.el("u")->computedStyle;
+    check(p, "font shorthand", u.fontSize.toFloat() == 20.f && u.fontWeight == 600.f && u.fontStyle == "italic" && u.lineHeightPx == 30.f);
+    check(p, "letter-spacing in em", u.letterSpacing == "2px" || std::abs(std::strtof(u.letterSpacing.c_str(), nullptr) - 2.f) < 0.01f);
+    Page a(R"(<style>
+      body { margin: 0; } #c { display: flex; flex-direction: column; align-items: flex-start; width: 100px; } #c div { height: 10px; } #c1 { width: 20px; }
+      #c2 { align-self: stretch; } #c3 { width: 20px; align-self: flex-end; }
+      #w { display: flex; flex-wrap: wrap; width: 100px; height: 100px; align-content: center; } #w div { width: 60px; height: 10px; }
+    </style><div id=c><div id=c1></div><div id=c2></div><div id=c3></div></div><div id=w><div id=w1></div><div id=w2></div></div>)");
+    check(a, "align-self", a.el("c2")->mRect.W() == 100.f && a.el("c3")->mRect.L == 80.f && a.el("c1")->mRect.L == 0.f);
+    check(a, "align-content: center", a.el("w1")->mRect.T - a.el("w")->mRect.T == 40.f && a.el("w2")->mRect.T - a.el("w")->mRect.T == 50.f);
+    check(p, "font: inherit", p.el("x")->computedStyle.fontSize.toFloat() == 10.f);
+    Page q(R"(<style>
+      body { margin: 0; } .b { position: relative; width: 100px; height: 40px; } .b i { position: absolute; width: 6px; height: 6px; }
+      #m1 { left: 50%; margin-left: -3px; top: 4px; } #m2 { right: 0; bottom: 0; margin: 0 5px 4px 0; }
+      #m3 { left: 50%; } .b #m3 { left: auto; right: 10px; }
+      fieldset { border: 2px solid #fff; padding: 5px; margin: 0; width: 100px; } legend { height: 12px; width: 30px; } fieldset div { height: 10px; }
+      .in legend { float: left; }
+    </style>
+    <div class=b id=b><i id=m1></i><i id=m2></i><i id=m3></i></div>
+    <fieldset id=f1><legend id=l1></legend><div id=c1></div></fieldset>
+    <fieldset id=f2 class=in><legend id=l2></legend><div id=c2></div></fieldset>)");
+    const auto from = [&](const char* id, const char* to) {
+      const auto& r = q.el(id)->mRect; const auto& o = q.el(to)->mRect;
+      char t[64]; std::snprintf(t, sizeof t, "%g,%g %gx%g", r.L - o.L, r.T - o.T, r.W(), r.H());
+      return std::string(t);
+    };
+    check(q, "margins move absolute boxes", from("m1", "b") == "47,4 6x6" && from("m2", "b") == "89,30 6x6");
+    check(q, "left: auto is unset", from("m3", "b") == "84,0 6x6");
+    check(q, "a legend sits on the border", from("l1", "f1") == "7,0 30x12" && from("c1", "f1") == "7,17 86x10" && q.el("f1")->mRect.H() == 34.f);
+    check(q, "a floated legend stays inside", from("l2", "f2") == "7,7 30x12" && from("c2", "f2") == "7,19 86x10" && q.el("f2")->mRect.H() == 36.f);
+    glint_style::sCssFlexDefaults = false;
+  }
+  {
+    // What a whole app's page and script need.
+    Page p(R"(<style>
+      body { margin: 0; --deep: 7px; } button { width: 50px; height: 20px; }
+      .row { display: inline-flex; } .row i { width: 10px; height: 10px; }
+      .now { outline: 2px solid #fff; } .wide { width: 80px; } .lit + p { height: 33px; } p { margin: 0; height: 5px; }
+    </style>
+    <select id=s><optgroup label=One><option value=a>A</option><option value=b selected>B</option></optgroup><option value=c>C</option></select>
+    <div id=d>text</div><button id=b disabled>x</button><span class=row id=r><i></i><i id=i2></i></span>
+    <svg id=v width=40 height=20 viewBox="0 0 40 20"><rect id=q x=10 y=0 width=10 height=20 fill=currentColor /></svg>
+    <div id=c></div><p id=n></p>)");
+    const auto is = [&](const char* what, const std::string& code) {
+      expect(p, what, ("(() => { " + code + " })()").c_str(), "true");
+    };
+    is("select: option values and groups", "const s = document.getElementById('s'); if (s.value !== 'b') return false; s.value = 'c'; return s.selectedIndex === 2 && s.options.length === 3;");
+    is("prepend goes before text", "const d = document.getElementById('d'), e = document.createElement('b'); d.prepend(e); return e.parentElement === d;");
+    check(p, "before the text run", p.el("d")->mChildren.size() == 2 && std::string(p.el("d")->mChildren[0]->tagName()) == "b");
+    is("insertAdjacentHTML", "const d = document.getElementById('d'); d.insertAdjacentHTML('beforeend', '<u id=z></u>'); return document.getElementById('z').parentElement === d;");
+    is("getComputedStyle reads variables", "return getComputedStyle(document.body).getPropertyValue('--deep').trim() === '7px';");
+    is("a disabled button", "return document.getElementById('b').disabled && document.querySelector(':disabled') === document.getElementById('b');");
+    is("shapes in inline svg have boxes", "const v = document.getElementById('v').getBoundingClientRect(), q = document.getElementById('q').getBoundingClientRect(); return q.left - v.left === 10 && q.width === 10;");
+    check(p, "inline-flex lays out a row", p.el("i2")->mRect.L - p.el("r")->mRect.L == 10.f);
+    // setClass(): reflow only for classes that need it.
+    p.doc.updateStyleAndLayout();
+    const auto layouts = [&](const char* code) {
+      const auto before = glint_perf().layoutPasses;
+      p.js->eval(code);
+      p.doc.updateStyleAndLayout();
+      return static_cast<int>(glint_perf().layoutPasses - before);
+    };
+    check(p, "a class that repaints costs no layout", layouts("document.getElementById('c').classList.add('now')") == 0);
+    check(p, "a class that resizes lays out", layouts("document.getElementById('c').classList.add('wide')") == 1 && p.el("c")->mRect.W() == 80.f);
+    check(p, "a class that resizes a sibling lays out", layouts("document.getElementById('c').classList.add('lit')") == 1 && p.el("n")->mRect.H() == 33.f);
+  }
+  {
+    // glint's windows start as a flex column; a page's sections must not shrink into it.
+    Page p("");
+    p.doc.mCanvas.style.display = "flex";
+    p.doc.mCanvas.style.flexDirection = "column";
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, "<style>div { height: 5000px; }</style><div id=a></div><div id=b></div>");
+    p.doc.updateStyleAndLayout();
+    check(p, "a long page scrolls, its sections don't collide", p.el("a")->mRect.H() == 5000.f && p.el("b")->mRect.T >= p.el("a")->mRect.B);
+    glint_style::sCssFlexDefaults = false;
+  }
+  {
+    // The end of a capture reaches pages that listen for nothing else.
+    Page p(R"(<style>body { margin: 0; } div { width: 50px; height: 50px; } i { display: block; width: 50px; height: 50px; }</style>
+      <div id=a><i id=in></i></div><div id=b></div>)");
+    p.js->eval(R"(var log = []; const a = document.getElementById('a');
+      a.addEventListener('pointerdown', (e) => a.setPointerCapture(e.pointerId));
+      a.addEventListener('lostpointercapture', () => log.push('lost ' + a.hasPointerCapture(1)));)");
+    glint_mouse_mod mod{};
+    mod.L = true;
+    const auto drag = [&] { p.doc.OnMouseDown(10, 10, mod); p.doc.OnMouseDrag(10, 80, 0, 70, mod); p.doc.OnMouseUp(10, 80, mod); };
+    drag();
+    expect(p, "lostpointercapture without a pointerup listener", "log.join()", "lost false");
+    p.js->eval("a.addEventListener('pointerup', () => log.push('up'));");
+    drag();
+    expect(p, "pointerup comes before it, each once", "log.join()", "lost false,up,lost false");
+    p.js->eval("document.getElementById('in').addEventListener('pointerup', (e) => e.stopPropagation());");
+    drag();
+    expect(p, "also when a child stops the pointerup", "log.join()", "lost false,up,lost false,lost false");
+  }
+  {
+    // macOS sends a key, then its text. A page gets one keydown with both.
+    Page p("<input id=i type=text>");
+    p.js->eval(R"(var log = [], stop = false;
+      window.addEventListener('keydown', (e) => { log.push(e.key + ' ' + e.code + (e.repeat ? ' again' : '')); if (stop) e.preventDefault(); });
+      window.addEventListener('keyup', (e) => log.push('up ' + e.key));)");
+    const auto press = [&](int vk, const char* text, bool repeat = false) {
+      glint_key_press k;
+      k.vk = vk;
+      k.repeat = repeat;
+      std::snprintf(k.key, sizeof k.key, "%s", text);
+      p.doc.OnKeyDown(k);
+      if (p.doc.mKeyPrevented) return;
+      glint_key_press t;
+      std::snprintf(t.utf8, sizeof t.utf8, "%s", text);
+      t.textOnly = true;
+      p.doc.OnKeyDown(t);
+    };
+    press('F', "f");
+    press('5', "%");
+    press(' ', " ");
+    press('F', "f", true);
+    glint_key_press up;
+    up.vk = 'F';
+    std::snprintf(up.key, sizeof up.key, "f");
+    p.doc.OnKeyUp(up);
+    expect(p, "one keydown per key, with key and code", "log.join()", "f KeyF,% Digit5,  Space,f KeyF again,up f");
+    p.js->eval("log = []; document.getElementById('i').focus();");
+    press('A', "a");
+    expect(p, "a field gets the text once", "document.getElementById('i').value + log.length", "a1");
+    p.js->eval("stop = true;");
+    press('B', "b");
+    expect(p, "preventDefault keeps the text out", "document.getElementById('i').value", "a");
+  }
+  {
+    // A text field says input for each key and change when it is done.
+    Page p("<input id=n type=number value=120><input id=t type=text>");
+    p.js->eval(R"(var log = []; for (const id of ['n', 't']) for (const type of ['input', 'change'])
+      document.getElementById(id).addEventListener(type, (e) => log.push(type + ' ' + e.target.value));
+      // a page that clamps what it is given
+      document.getElementById('n').addEventListener('change', (e) => { e.target.value = String(Math.max(20, e.target.value)); });)");
+    const auto key = [&](int vk) { glint_key_press k; k.vk = vk; p.doc.OnKeyDown(k); };
+    const auto type = [&](const char* s) {
+      for (; *s; ++s) { glint_key_press k; k.utf8[0] = *s; k.textOnly = true; p.doc.OnKeyDown(k); }
+    };
+    p.js->eval("document.getElementById('n').focus()");
+    key(0x23); key(0x08); key(0x08); key(0x08);
+    type("98");
+    expect(p, "typing says input only", "log.join()", "input 12,input 1,input ,input 9,input 98");
+    p.js->eval("log = []");
+    key(0x0D);
+    expect(p, "Enter says change", "log.join()", "change 98");
+    key(0x0D);
+    p.js->eval("document.getElementById('t').focus()");
+    expect(p, "nothing new: no change", "log.join()", "change 98");
+    p.js->eval("log = []");
+    type("a");
+    p.js->eval("document.getElementById('n').focus()");
+    expect(p, "leaving a field says change", "log.join()", "input a,change a");
+    p.js->eval("log = []");
+    key(0x08); key(0x08); type("5");
+    p.js->eval("log = []");
+    key(0x26);
+    expect(p, "an arrow key says both", "log.join()", "input 6,change 6");
+    p.js->eval("document.getElementById('n').value = '4'");
+    key(0x23); key(0x08); type("5");
+    p.js->eval("log = []; document.getElementById('t').focus()");
+    expect(p, "the page can correct it", "log.join() + ' ' + document.getElementById('n').value", "change 5 20");
+  }
+  {
+    // Text straight in a grid or flex box is an item of it.
+    Page p(R"(<style>body { margin: 0; } div { width: 300px; height: 100px; line-height: 20px; }
+      #g { display: grid; place-items: center; } #f { display: flex; align-items: center; justify-content: center; }</style>
+      <div id=g>Drop here</div><div id=f>Drop here</div>)");
+    for (const char* id : { "g", "f" })
+    {
+      const auto& c = p.el(id)->computedStyle;
+      const auto lines = p.el(id)->_buildRenderLines(glint_element::skFont(c.fontSize.toFloat(), c.fontFamily.c_str(), c.fontWeight, c.fontStyle.c_str()));
+      const auto r = p.el(id)->mRect;
+      check(p, (std::string("text straight in a box is centred: ") + id).c_str(), !lines.empty() && std::abs((lines[0].lineBoxTop + lines[0].lineBoxBottom) / 2 - r.MH()) < 2.f &&
+        std::abs(lines[0].x + lines[0].width / 2 - r.MW()) < 2.f);
+    }
+  }
+  {
+    // :focus-visible is for the keyboard: not after a click (or a page's
+    // focus() during one).
+    Page p(R"(<style>body { margin: 0; } button, input { position: absolute; left: 0; width: 100px; height: 20px; outline: none; border: 0; padding: 0; }
+      #b { top: 0; } #c { top: 40px; } #d { position: absolute; top: 120px; width: 100px; height: 20px; }
+      :focus-visible { opacity: 0.5; }</style>
+      <button id=b>b</button><button id=c>c</button><div id=d></div>)");
+    const auto ring = [&] {
+      p.doc.updateStyleAndLayout();
+      std::string on;
+      for (const char* id : { "b", "c" }) if (static_cast<float>(p.el(id)->computedStyle.opacity) < 0.9f) on += id;
+      return on;
+    };
+    const auto key = [&](int vk) { glint_key_press k; k.vk = vk; p.doc.OnKeyDown(k); };
+    p.click(50, 10);
+    check(p, "a click shows no focus ring", p.doc.getFocusedNode() == p.el("b") && ring().empty());
+    key(0x27);
+    check(p, "an arrow key shows it", ring() == "b");
+    p.click(50, 10);
+    check(p, "a click on the same button hides it", ring().empty());
+    p.js->eval("document.getElementById('d').addEventListener('pointerdown', () => document.getElementById('b').focus())");
+    p.click(50, 130);
+    check(p, "focus() from a click doesn't", ring().empty());
+  }
+  {
+    // text-align moves a line of text and inline elements together.
+    Page p(R"(<style>body { margin: 0; } div { width: 200px; line-height: 20px; } i { display: inline-block; width: 30px; height: 10px; }</style>
+      <div id=n>12 <i id=n1></i></div><div id=m style="text-align: center">12 <i id=m1></i></div><div id=r style="text-align: right">12 <i id=r1></i></div>)");
+    const auto x = [&](const char* id) { return p.el(id)->mRect.L; };
+    const float used = x("n1") + 30.f;
+    check(p, "a mixed line at the left stays", used > 30.f && used < 100.f);
+    check(p, "a mixed line is centred", std::abs(x("m1") + 30.f - (200.f + used) / 2) < 1.5f);
+    check(p, "a mixed line at the right ends there", std::abs(x("r1") + 30.f - 200.f) < 1.5f);
+  }
+  {
+    // A page wider and taller than its window scrolls both ways; one set in
+    // the middle by auto margins starts at the left edge, none of it lost.
+    for (const char* margin : { "0", "0 auto" })
+    {
+      Page p("");
+      p.doc.mCanvas.style.display = "flex";
+      p.doc.mCanvas.style.flexDirection = "column";
+      glint_html_use_as_page(p.doc);
+      glint_html_load_string(p.doc, (std::string("<style>body { width: 1100px; margin: ") + margin + "; } div { height: 900px; }</style><div id=a></div>").c_str());
+      p.doc.updateStyleAndLayout();
+      const std::string name = std::string(" (margin ") + margin + ")";
+      check(p, ("a wide page starts at the left" + name).c_str(), p.el("a")->mRect.L == 0.f && p.el("a")->mRect.W() == 1100.f);
+      p.doc.OnMouseWheel(400, 300, 5000.f, 0.f, glint_mouse_mod{});
+      p.doc.updateStyleAndLayout();
+      const auto right = p.js->evalToString("String(Math.round(document.getElementById('a').getBoundingClientRect().right))");
+      check(p, ("a wheel shows its right edge" + name + " " + right).c_str(), right == "800");
+      check(p, ("and it scrolled there" + name).c_str(), p.js->evalToString("String(document.body.scrollLeft)") == "300");
+      glint_style::sCssFlexDefaults = false;
+    }
+  }
+  {
+    // A page narrower than its window: in the middle with auto margins, else left.
+    for (const auto& [margin, left] : { std::pair{ "0", 0.f }, std::pair{ "0 auto", 200.f } })
+    {
+      Page p("");
+      glint_html_use_as_page(p.doc);
+      glint_html_load_string(p.doc, (std::string("<style>body { width: 400px; margin: ") + margin + "; } div { height: 50px; }</style><div id=a></div>").c_str());
+      p.doc.updateStyleAndLayout();
+      check(p, (std::string("a narrow page keeps its width (margin ") + margin + ")").c_str(), p.el("a")->mRect.L == left && p.el("a")->mRect.W() == 400.f);
+      glint_style::sCssFlexDefaults = false;
+    }
+  }
+  {
+    // Scrolled to the right, then a window wider than the page: back in the middle.
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, "<style>body { width: 1100px; padding: 12px 16px; margin: 0 auto; box-sizing: border-box; } div { height: 900px; } #v { height: 50vh; }</style><div id=a></div><div id=v></div>");
+    p.doc.updateStyleAndLayout();
+    p.doc.OnMouseWheel(400, 300, 5000.f, 0.f, glint_mouse_mod{});
+    const auto at = [&] {
+      p.doc.updateStyleAndLayout();
+      return p.js->evalToString("document.body.scrollLeft + ' ' + document.body.scrollWidth + ' ' + document.getElementById('a').getBoundingClientRect().left");
+    };
+    check(p, ("scrolled right " + at()).c_str(), at() == "300 1100 -284");
+    // as glint_view_base::updateDocumentBounds()
+    p.doc.mCanvas.mRect = p.doc.mCanvas.mPaintRECT = glint_rect(0, 0, 1400.f, 800.f);
+    p.doc.mCanvas.mParentW = 1400.f;
+    p.doc.mCanvas.mParentH = 800.f;
+    p.doc.mLayoutDirty = true;
+    check(p, ("widened, the page is in the middle " + at()).c_str(), at() == "0 1400 166");
+    check(p, ("vh follows the window " + std::to_string(p.el("v")->mRect.H())).c_str(), p.el("v")->mRect.H() == 400.f);
+    glint_style::sCssFlexDefaults = false;
+  }
+  {
+    // A page drives a shader: its params from JS, and frames only while it moves
+    Page p("<div id=s style='width:40px;height:40px;filter:shader(bowl, test_fill)'></div><div id=t></div>");
+    auto* s = p.el("s");
+    int redraws = 0;
+    s->mRequestRedraw = [&] { ++redraws; };
+    expect(p, "setShaderParam: a number, a pair and a colour",
+      "var s = document.getElementById('s');"
+      "[s.setShaderParam('bowl', 'ring', 0.5), s.setShaderParam('bowl', 'at', [3, 4]), s.setShaderParam('bowl', 'tint', '#ff8000')].join()",
+      "true,true,true");
+    auto* sh = s->shaders.count("bowl") ? s->shaders["bowl"].get() : nullptr;
+    check(p, "the shader has them", sh && sh->getFloat("ring") == 0.5f && sh->getV2("at").x == 3.f && sh->getV2("at").y == 4.f
+      && sh->getColor("tint").R == 255 && sh->getColor("tint").G == 128 && sh->getColor("tint").B == 0);
+    check(p, ("a param asks for a frame (" + std::to_string(redraws) + ")").c_str(), redraws >= 3);
+    expect(p, "false for a shader the element doesn't have", "s.setShaderParam('nope', 'ring', 1)", "false");
+    expect(p, "a value that is no number, pair or colour throws", TRY("s.setShaderParam('bowl', 'ring', 'loud')"), "TypeError");
+    expect(p, "setShaderAnimated", "s.setShaderAnimated('bowl', true)", "true");
+    check(p, "animated: frames go on by themselves", sh && sh->animated);
+    expect(p, "and off again", "s.setShaderAnimated('bowl', false) + ',' + s.setShaderAnimated('nope', true)", "true,false");
+    check(p, "still: no frames of its own", sh && !sh->animated);
+    expect(p, "a shader that a script puts in filter is there at once",
+      "var t = document.getElementById('t'); t.style.filter = 'shader(glow, test_fill)'; t.setShaderParam('glow', 'ring', 2)", "true");
+    check(p, "with its param", p.el("t")->shaders.count("glow") && p.el("t")->shaders["glow"]->getFloat("ring") == 2.f);
+  }
+  std::printf("%d/%d checks passed\n", gChecks - gFailures, gChecks);
+  return gFailures ? 1 : 0;
+}

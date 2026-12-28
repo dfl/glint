@@ -19,9 +19,18 @@ for it.
 - These are repainted whole when any part of them changes: a CSS filter or
   backdrop-filter, rotated or skewed elements, SVG paths, circles, and anything
   inside a rotated or irregular clip.
-- An image is compared in columns 32 pixels wide, and only the changed ones are
-  painted.
+- A `<canvas>` or image is compared in columns 32 pixels wide, and only the changed
+  ones are painted. Redrawing a wide waveform to move a playhead is fine.
 - Toggle a class on the elements that change. Don't rebuild a list on each step.
+
+## Canvas
+
+- Draw complicated shapes once, into a canvas made with
+  `document.createElement('canvas')`, and copy it with `drawImage` in each frame.
+  A 2000-point waveform outline that was clipped and filled in each frame took
+  2.6 billion instructions a second; drawn once and copied, 0.7.
+- `clip()` to a path costs as much as filling that path.
+- Size the bitmap to `clientWidth * devicePixelRatio`, so it is copied, not scaled.
 
 ## Shadows
 
@@ -35,6 +44,8 @@ for it.
 
 - `bench/glint_partial_test`: partial repaints against full ones. Run it after any
   change to painting.
+- `uitest_host` opens the demo pages outside a DAW. Profile it with
+  `/usr/bin/sample <pid> 5`.
 - Compare with a WebView by counting its WebKit processes too.
 - CPU % depends on the core. macOS runs a DAW in the background on its slow cores,
   and the same page read 20% on fast cores and over 40% on slow ones. Compare
@@ -50,18 +61,29 @@ for it.
 - `var()`, `color-mix(in srgb, ...)`, `::before`, `::after` and `display: grid`
   work. Limits: no `var()` in `@keyframes`, no named grid lines or areas, no
   `grid-auto-flow: column`, only `srgb` in `color-mix()`.
-- `glint_document::setInlineStyle(el, "--x", v)`, then `doc.refreshInlineStyle(el)`,
-  restyles only the elements that read variables. Set it on the smallest element
-  that needs it, not on the body.
+- `style.setProperty('--x', v)` restyles only the elements that read variables.
+  Set it on the smallest element that needs it, not on `:root`.
 - Without `sCssFlexDefaults` (see Porting a web page), `align-items: flex-start`
   stretches in a grid, as glint can't tell it from an unset value. Write `start`.
-- With `doc.setClass(el, "...")`, a class whose rules only repaint (colours, shadows,
-  outlines, transforms) costs no layout, and one that sets a size lays out the page.
-  Assigning `el.className` always lays out.
+- From a script, a class whose rules only repaint (colours, shadows, outlines,
+  transforms) costs no layout. A class that sets a size lays out the page. In C++,
+  `doc.setClass(el, "...")` does the same; assigning `el.className` always lays out.
 - The body's gradients are kept as pixels on the CPU backend (one window of memory).
   Gradients on other large boxes are worked out again in every repaint above them.
 - `backdrop-filter: blur()` with a radius of 6px or more is worked out at a smaller
   size. It is still the dearest thing to have under something that changes.
+
+## Shaders
+
+- Set a shader's params from JS with `el.setShaderParam(id, name, value)`. On the CPU
+  backend a new value repaints only the shader's box (1% of the frame in
+  `glint_partial_test`), the same value nothing.
+- Keep a shader still (`setShaderAnimated(id, false)`) unless it moves by itself: animated,
+  it draws every frame. Turn it on for a movement and off when it ends.
+
+## Not supported yet
+
+- Canvas: composite operations, shadows, patterns, filters.
 
 ## Resizing a plugin's window
 
@@ -92,10 +114,17 @@ for it.
 - Call `glint_html_use_as_page(doc)` before loading a page. Without it the body is
   the flex column that glint's windows start with, and sections shrink into the
   window and overlap instead of scrolling.
+- Give `glint_shot` scripts after SCALE to run a page's own code:
+  `glint_shot PAGE.html OUT.png 1100 720 2 mock.js index.js`. It prints errors, the JS
+  heap and the number of layouts. A script can click with
+  `host.mouse("down X Y")`, `"move X Y"`, `"up X Y"` and `"wheel 0 DY"`.
+- Fill or clip long paths (a waveform's outline) once, into a canvas of their own,
+  and copy that each frame. Clipping to one per frame took a quarter of the CPU in a
+  real page.
 - `:focus-visible` matches after Tab or the arrow, Home, End and Page keys, not
   after a click.
 - A body with a width in px keeps it: wider than the window it scrolls sideways,
   narrower it stays left, or in the middle with `margin: 0 auto`.
-- Not there yet: the arrows of number fields,
+- Not there yet: `unicodeRange` of a FontFace, the arrows of number fields,
   selects as wide as their options, `:focus-visible` on a text field after a
   click, Tab stopping at plain buttons.

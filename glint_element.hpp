@@ -966,6 +966,48 @@ public:
     }
   }
 
+  /**
+   * Take a direct child out of the tree without destroying it and hand its
+   * ownership to the caller (DOM removeChild semantics). The node can be put
+   * back later with addChild() / insertBefore(). Null when `node` is not a
+   * direct child.
+   */
+  std::unique_ptr<glint_element> detachChild(glint_element* node)
+  {
+    std::unique_ptr<glint_element> owned;
+    {
+      std::unique_lock<std::mutex> lk;
+      if (mTreeMutex) lk = std::unique_lock<std::mutex>(*mTreeMutex);
+      auto it = _childPosition(node);
+      if (!node || it == mChildren.end()) return nullptr;
+      owned = std::move(*it);
+      mChildren.erase(it);
+    }
+    std::function<void(glint_element*)> release = [&](glint_element* n)
+    {
+      // The document drops its hover / focus / pressed pointers to the node.
+      n->notifyDestroyed();
+      n->mpG                    = nullptr;
+      n->mRoot                  = nullptr;
+      n->mRequestRedraw         = nullptr;
+      n->mRequestRedrawDetailed = nullptr;
+      n->mApplyCss              = nullptr;
+      n->mKeyframeRegistryPtr_  = nullptr;
+      n->mTreeMutex             = nullptr;
+      n->mIsAttachedToTree      = false;
+      n->mParentW = n->mParentH = 0.f;
+      for (auto& ch : n->mChildren) release(ch.get());
+    };
+    release(owned.get());
+    owned->mParent = nullptr;
+    _onChildListChanged();
+    if (mRoot) _markRootLayoutDirty();
+    if (mRequestRedrawDetailed) mRequestRedrawDetailed(this);
+    if (mRequestRedraw) mRequestRedraw();
+    callRootTreeChanged();
+    return owned;
+  }
+
   /** Remove keyboard focus from this node (delegates to glint_document::SetFocus(nullptr)).
    *  Defined in glint_document.hpp after glint_document is complete. */
   void Blur();  // defined in glint_document.hpp
