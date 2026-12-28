@@ -2093,12 +2093,15 @@ public:
       // perspective-correct texture coordinate interpolation (W-div per pixel).
       if (_hasTransform && !_needsOpacityLayer && !_needsBlendLayer && !_needsIsolationLayer)
       {
-        const int _ow = std::max(1, static_cast<int>(std::ceil(_stackBounds.W())));
-        const int _oh = std::max(1, static_cast<int>(std::ceil(_stackBounds.H())));
+        // At device pixels, or a transformed subtree is scaled up and soft on 2x screens.
+        const float _ods = std::min(4.f, glint_device_scale(_rootCanvas));
+        const int _ow = std::max(1, static_cast<int>(std::ceil(_stackBounds.W() * _ods)));
+        const int _oh = std::max(1, static_cast<int>(std::ceil(_stackBounds.H() * _ods)));
         auto _offscreen = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(_ow, _oh));
         if (_offscreen)
         {
           SkCanvas* _oc = _offscreen->getCanvas();
+          _oc->scale(_ods, _ods);
           _oc->translate(-_stackBounds.L, -_stackBounds.T);
           _drawToCanvasImpl(_oc, false, true);
           sk_sp<SkImage> _img = _offscreen->makeImageSnapshot();
@@ -2108,7 +2111,7 @@ public:
           _imgPaint.setAntiAlias(true);
           _rootCanvas->save();
           _rootCanvas->concat(_tmat);
-          _rootCanvas->drawImage(_img.get(), _stackBounds.L, _stackBounds.T,
+          _rootCanvas->drawImageRect(_img, SkRect::MakeXYWH(_stackBounds.L, _stackBounds.T, _img->width() / _ods, _img->height() / _ods),
               SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone),
               &_imgPaint);
           _rootCanvas->restore();
@@ -2129,12 +2132,15 @@ public:
       // transform + opacity as post-steps so filter:blur is never degenerate.
       if (_hasTransform)
       {
-        const int _ow2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.W())));
-        const int _oh2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.H())));
+        // At device pixels, or a transformed subtree is scaled up and soft on 2x screens.
+        const float _ods2 = std::min(4.f, glint_device_scale(_rootCanvas));
+        const int _ow2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.W() * _ods2)));
+        const int _oh2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.H() * _ods2)));
         auto _offscreen2 = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(_ow2, _oh2));
         if (_offscreen2)
         {
           SkCanvas* _oc2 = _offscreen2->getCanvas();
+          _oc2->scale(_ods2, _ods2);
           _oc2->translate(-_stackBounds.L, -_stackBounds.T);
           _drawToCanvasImpl(_oc2, false, true);
           sk_sp<SkImage> _img2 = _offscreen2->makeImageSnapshot();
@@ -2144,7 +2150,7 @@ public:
           _imgPaint2.setBlendMode(_selfBlendMode);
           _rootCanvas->save();
           _rootCanvas->concat(_tmat);
-          _rootCanvas->drawImage(_img2.get(), _stackBounds.L, _stackBounds.T,
+          _rootCanvas->drawImageRect(_img2, SkRect::MakeXYWH(_stackBounds.L, _stackBounds.T, _img2->width() / _ods2, _img2->height() / _ods2),
               SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone),
               &_imgPaint2);
           _rootCanvas->restore();
@@ -2389,11 +2395,16 @@ public:
           auto _dom = glint_load_svg_dom(_ml.urlTarget, _getOnRequest(), this, _getNetworkLog());
           if (_dom)
           {
+            // Rasterized at device pixels and placed at the box's CSS size, or
+            // it is scaled up and soft on a 2x screen.
             const int _mW = std::max(1, static_cast<int>(std::ceil(_maskOriginBox.W())));
             const int _mH = std::max(1, static_cast<int>(std::ceil(_maskOriginBox.H())));
+            const float _ds = glint_device_scale(_rootCanvas);
             const char* _fId = (_ml.type == glint_mask_layer::URL_SVG_FILE_ID)
                                 ? _ml.urlFragId.c_str() : nullptr;
-            _mImg = glint_rasterize_svg(_dom, _mW, _mH, _fId);
+            _mImg = glint_rasterize_svg(_dom, std::max(1, static_cast<int>(std::ceil(_mW * _ds))),
+                                        std::max(1, static_cast<int>(std::ceil(_mH * _ds))), _fId);
+            _mIntrinsic = SkISize::Make(_mW, _mH);
           }
         }
         else if (_ml.type == glint_mask_layer::URL_IMAGE)
