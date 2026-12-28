@@ -89,8 +89,11 @@ for it.
 - `background-size`, `-position` and `-repeat` lists apply to gradient layers one
   by one; the `background` shorthand resets them.
 - `background: url(a.png) -20px 0 / 80px auto`, also as a layer under gradients,
-  draws the picture. A root-relative `url(/a.png)` in a page loaded from disk is
-  `a.png` in the page's folder. `clip-path` takes `inset()`, `polygon()` (with
+  draws the picture: a PNG, a JPEG, or an SVG whose `<svg>` has `width` and
+  `height` (with only a `viewBox` it draws nothing). One `url()` per background:
+  with two, none draws. A root-relative `url(/a.png)` in a page loaded from disk
+  is `a.png` in the page's folder; give `glint_shot` the page's path with its folder
+  (`dir/page.html`), as with a bare `page.html` the folder is unknown. `clip-path` takes `inset()`, `polygon()` (with
   `evenodd`), `circle()`, `ellipse()` and `path()` (SVG path data in px from the box's
   corner) of the border box; it clips painting only, not hit testing.
 - `env(name, fallback)` is the fallback, else `0px` (the safe-area insets of a
