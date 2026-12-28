@@ -44,6 +44,11 @@ for it.
 
 - `bench/glint_partial_test`: partial repaints against full ones. Run it after any
   change to painting.
+- `glint_shot PAGE.html OUT.png W H SCALE scripts... @frames=120 [@click=X,Y]` times a
+  page's frames idle, scrolling and clicking, in ms and instructions, with its
+  layouts. Instructions are the number to compare.
+- A layout forced from a script (`getBoundingClientRect`, `offsetWidth`) after each
+  change runs once per read: read first, then write.
 - `uitest_host` opens the demo pages outside a DAW. Profile it with
   `/usr/bin/sample <pid> 5`.
 - Compare with a WebView by counting its WebKit processes too.
@@ -78,7 +83,7 @@ for it.
 - `env(name, fallback)` is the fallback, else `0px` (the safe-area insets of a
   desktop window).
 - `position: fixed` is out of the flow and placed against the window; it stays put
-  when the page scrolls (a scroll lays out again). Transforms take `calc()`, `min()`,
+  when the page scrolls (a scroll lays out again while one shows; hidden ones cost nothing). Transforms take `calc()`, `min()`,
   `max()` and `clamp()`, as in `translateY(calc(100% - 64px))`.
 - `container-type: inline-size` or `size` and the units `cqi`, `cqw`, `cqb`, `cqh`,
   `cqmin`, `cqmax` work, also inside `min()`, `calc()`... Without a container they
