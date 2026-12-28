@@ -1540,7 +1540,7 @@ public:
 
     const float sz = computedStyle.fontSize.toFloat() > 0.f ? computedStyle.fontSize.toFloat() : 12.f;
     SkFontMetrics metrics;
-    font.getMetrics(&metrics);
+    glint_text_style::lineMetrics(font, innerText.data(), innerText.size(), metrics);
     const float ascent  = std::max(0.f, -metrics.fAscent);
     const float descent = std::max(0.f,  metrics.fDescent);
     const float normalLineH = (-metrics.fAscent + metrics.fDescent + std::max(0.f, metrics.fLeading));
@@ -1731,7 +1731,7 @@ public:
                           computedStyle.fontWeight,
                           computedStyle.fontStyle.c_str());
     SkFontMetrics metrics;
-    font.getMetrics(&metrics);
+    glint_text_style::lineMetrics(font, innerText.data(), innerText.size(), metrics);
     const float normalLineH = (-metrics.fAscent + metrics.fDescent + std::max(0.f, metrics.fLeading));
     const float usedLh = computedStyle.usedLineHeight(sz);
     const float lh = usedLh > 0.f ? usedLh : normalLineH;

@@ -1094,6 +1094,25 @@ int main()
     }
   }
   {
+    // A page's rem is 16px, unless its root says otherwise.
+    for (const auto& [root, want] : { std::pair{ "", 160.f }, std::pair{ ":root { font-size: 10px; }", 100.f } })
+    {
+      Page p("");
+      glint_html_use_as_page(p.doc);
+      glint_html_load_string(p.doc, (std::string("<style>") + root + " body { margin: 0; } div { width: 10rem; height: 1rem; }</style><div id=a></div>").c_str());
+      p.doc.updateStyleAndLayout();
+      check(p, (std::string("rem with '") + root + "'").c_str(), p.el("a")->mRect.W() == want && p.el("a")->mRect.H() == want / 10.f);
+      glint_style::sCssFlexDefaults = false;
+    }
+  }
+  {
+    // A line with an emoji is as tall as the emoji font's line, as in browsers.
+    Page p("<style>body { margin: 0; } b { display: block; font: 20px Arial; line-height: normal; }</style><b id=t>Ab</b><b id=e>\xF0\x9F\x8E\xB2</b><b id=m>A\xF0\x9F\x8E\xB2</b>");
+    p.doc.updateStyleAndLayout();
+    const float t = p.el("t")->mRect.H(), e = p.el("e")->mRect.H(), m = p.el("m")->mRect.H();
+    check(p, "an emoji's line is taller", e > t + 2.f && m == e);
+  }
+  {
     // Scrolled to the right, then a window wider than the page: back in the middle.
     Page p("");
     glint_html_use_as_page(p.doc);
@@ -1275,7 +1294,7 @@ int main()
     // Margins of inline boxes push the runs beside them apart, in blocks and buttons.
     Page p("");
     glint_html_use_as_page(p.doc);
-    glint_html_load_string(p.doc, "<style>body { margin: 0 } div { width: 300px }</style>"
+    glint_html_load_string(p.doc, "<style>body { margin: 0 } div { width: 300px; font-size: 14px }</style>"
       "<div>AB<span id=r>CD</span><span id=r2>EF</span></div>"
       "<div>AB<span id=m style='margin-left: 10px; margin-right: 7px'>CD</span><span id=m2>EF</span></div>"
       "<div>AB<span id=p style='margin-left: 10px; padding-left: 5px; background: #9cf'>CD</span></div>"

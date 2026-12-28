@@ -808,6 +808,8 @@ void glint_html_use_as_page(glint_document& doc)
   s.flexDirection = glint_style{}.flexDirection;
   s.overflowX = s.overflowY = "auto";
   s.scrollbarWidth = 0.f;   // macOS shows none at rest
+  // A browser's initial font-size, the base of rem; the page's rules win.
+  doc.appendUserAgentStylesheetText(":root { font-size: 16px; }");
 }
 
 glint_html_result glint_html_load_string(glint_document& doc, std::string_view html,

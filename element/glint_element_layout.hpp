@@ -427,7 +427,7 @@
       {
         float sz = 16.f;
         const SkFont font = _inheritedInlineFont(&child, &sz);
-        SkFontMetrics m; font.getMetrics(&m);
+        SkFontMetrics m; glint_text_style::lineMetrics(font, child.innerText.data(), child.innerText.size(), m);
         float lh = cs.usedLineHeight(sz);
         if (lh <= 0.f) lh = c.computedStyle.usedLineHeight(sz);
         if (lh <= 0.f) lh = -m.fAscent + m.fDescent + std::max(0.f, m.fLeading);

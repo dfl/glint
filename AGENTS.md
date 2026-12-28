@@ -71,7 +71,10 @@ for it.
   `cqmin`, `cqmax` work, also inside `min()`, `calc()`... Without a container they
   are the viewport's. No `@container` rules yet.
 - A character the font has no glyph for (emoji, arrows, symbols) is drawn with
-  a system font that has one.
+  a system font that has one. With `line-height: normal` the line is as tall as that font
+  makes it, as in browsers.
+- With `glint_html_use_as_page`, the root's font-size is 16px (the base of `rem`),
+  unless the page sets it.
 - `style.setProperty('--x', v)` restyles only the elements that read variables.
   Set it on the smallest element that needs it, not on `:root`.
 - Without `sCssFlexDefaults` (see Porting a web page), `align-items: flex-start`
