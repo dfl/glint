@@ -44,6 +44,7 @@
 class glint_slider : public glint_element
 {
 public:
+    bool _paintCacheable() const override { return true; }
     // -- Configuration ---------------------------------------------------------
     float min   = 0.f;
     float max   = 1.f;

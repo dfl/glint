@@ -296,6 +296,64 @@ int main()
     std::printf("      a scroll frame repaints at most %.1f%%\n", 100 * area);
     check("and moves what scrolled, repainting little", area < 0.15);
   }
+  {
+    // Controls replay too while nothing about them changes.
+    std::string controls;
+    for (int i = 0; i < 12; ++i)
+      controls += "<div class=\"row\"><input type=\"range\" min=\"0\" max=\"100\" value=\"" + std::to_string(i * 8) +
+                  "\"><select><option>One</option><option>Two</option></select><input type=\"checkbox\"><button>Go</button></div>";
+    Fixture p(false, true, std::string(kPage).substr(0, std::string(kPage).find("</style>") + 8) + "<div id=\"app\">" + controls + "</div>");
+    const auto drawn = [&] {
+      const auto before = glint_perf().elementsDrawn;
+      p.record();
+      p.paint(0);
+      return static_cast<int>(glint_perf().elementsDrawn - before);
+    };
+    const int all = drawn();
+    drawn();
+    const int idle = drawn();
+    const auto checks = glint_perf().styleChecks;
+    drawn();
+    const int checked = static_cast<int>(glint_perf().styleChecks - checks);
+    std::printf("      controls: %d elements, %d drawn idle, %d styles checked\n", all, idle, checked);
+    check("idle controls replay and aren't restyled", idle * 10 < all && checked < 10);
+    // What changes controls: each frame must look drawn whole, and no
+    // style skipped may differ from a merge.
+    glint_element::sVerifyIncrementalStyle = true;
+    const auto failures = glint_perf().styleVerifyFailures;
+    auto inputs = p.doc.querySelectorAll("input");
+    auto selects = p.doc.querySelectorAll("select");
+    int worst = 0;
+    const auto frame = [&] { drawn(); worst = std::max(worst, p.fromWhole(0).pixels); };
+    const auto click = [&](glint_element* e, float fx) {
+      const float x = e->mRect.L + e->mRect.W() * fx, y = e->mRect.MH();
+      p.doc.OnMouseOver(x, y, {});
+      frame();
+      p.doc.OnMouseDown(x, y, {});
+      frame();
+      p.doc.OnMouseUp(x, y, {});
+      frame();
+    };
+    click(inputs[0], 0.8f);                 // a range
+    click(inputs[1], 0.5f);                 // a checkbox
+    click(inputs[3], 0.2f);
+    p.doc.OnMouseOver(1, 1, {});
+    frame();
+    if (auto* s = dynamic_cast<glint_select*>(selects[2])) { s->selectedIndex = 1; s->setDirty(false); }
+    frame();
+    if (auto* i = dynamic_cast<glint_input*>(inputs[4])) { i->setValue("90"); i->setDirty(false); }
+    frame();
+    if (auto* i = dynamic_cast<glint_input*>(inputs[5])) i->setChecked(true);
+    frame();
+    p.doc.SetFocus(inputs[6]);
+    frame();
+    p.doc.SetFocus(nullptr);
+    frame();
+    std::printf("      controls changed: worst %d pixels, %d styles off\n", worst,
+                static_cast<int>(glint_perf().styleVerifyFailures - failures));
+    check("changed controls look drawn whole", worst == 0 && glint_perf().styleVerifyFailures == failures);
+    glint_element::sVerifyIncrementalStyle = false;
+  }
   Fixture g(false);
   for (auto* c : g.doc.querySelectorAll(".c")) toggle(c, "now");
   g.record();

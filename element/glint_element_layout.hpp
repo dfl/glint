@@ -1171,6 +1171,9 @@
   bool       mSubtreeLayoutDirty  = true;   // something in this subtree changed since its last layout
   bool       mHasLaidOut          = false;
   bool       mUnderComponent      = false;  // some ancestor is a component (refreshed at tick)
+  bool       mWritesChildren_     = false;  // its children's styles may have been written (at tick)
+  bool       mLaidOutSinceTick_   = false;
+  uint64_t   mOwnerSerial_        = 0;      // paint serials of the components it is part of
   bool       mSubtreeHasComponent = false;  // ...a descendant is (scrollbars excepted)
   bool       mSubtreeEscapingAbs  = false;  // ...an absolute descendant's CB is above this node
   bool       mSubtreeHasFixed     = false;
@@ -1240,7 +1243,7 @@
       return;
     }
     const glint_rect rect = child->mRect, paintRect = child->mPaintRECT;
-    child->Layout(g);
+    child->_runLayout(g);
     // A component's Layout() may rewrite its children's styles.
     if (!child->_laysOutAsPlain()) child->_forgetMeasuredSizes(true);
     child->mLastLayoutRect      = rect;
@@ -3127,7 +3130,7 @@
       {
         mScrollbarV->style.display = "none";
       }
-      mScrollbarV->Layout(g);
+      mScrollbarV->_runLayout(g);
     }
 
     if (mScrollbarH)
@@ -3142,7 +3145,7 @@
       {
         mScrollbarH->style.display = "none";
       }
-      mScrollbarH->Layout(g);
+      mScrollbarH->_runLayout(g);
     }
 
     if (mScrollCorner)
@@ -3157,7 +3160,7 @@
       {
         mScrollCorner->style.display = "none";
       }
-      mScrollCorner->Layout(g);
+      mScrollCorner->_runLayout(g);
     }
   }
 
