@@ -1134,6 +1134,34 @@ int main()
     glint_style::sCssFlexDefaults = false;
   }
   {
+    // position: fixed: out of the flow, against the window, and stays there when the page scrolls.
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, R"(<style>body { margin: 0; } #long { height: 2000px; } #in { position: relative; height: 100px; }
+      #a { position: fixed; inset: 10px 20px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+      #b { position: fixed; left: 0; right: 0; bottom: 0; height: 100px; background: #f00; transform: translateY(calc(100% - 30px)); }
+      #c { position: fixed; top: 5px; left: 5px; width: 50px; height: 20px; })</style>
+      <div id=long></div><div id=a><i>top</i><i id=mid>mid</i><i>bottom</i></div><div id=b></div><div id=in><div id=c></div></div>)");
+    const auto rects = [&] {
+      p.doc.updateStyleAndLayout();
+      return p.js->evalToString("['a', 'c', 'in'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(' '); }).join(', ')");
+    };
+    const auto at = [&](int x, int y) {
+      SkBitmap b;
+      b.allocN32Pixels(800, 600);
+      SkCanvas c(b);
+      c.clear(SK_ColorWHITE);
+      p.doc.DrawToCanvas(c);
+      return b.getColor(x, y) & 0xffffff;
+    };
+    check(p, ("against the window, out of the flow: " + rects()).c_str(), rects() == "20 10 760 580, 5 5 50 20, 0 2000 800 100");
+    check(p, "a drawer at the bottom, moved by its transform", at(400, 580) == 0xff0000 && at(400, 560) == 0xffffff);
+    p.doc.OnMouseWheel(400, 300, 0.f, 500.f, glint_mouse_mod{});
+    check(p, ("and after a scroll: " + rects()).c_str(), rects() == "20 10 760 580, 5 5 50 20, 0 1500 800 100");
+    check(p, "the drawer too", at(400, 580) == 0xff0000 && at(400, 560) == 0xffffff);
+    glint_style::sCssFlexDefaults = false;
+  }
+  {
     // ResizeObserver: the first look, then each new size, after the page's layout.
     Page p("<div id=a style='width:50px;height:20px'></div><div id=b style='width:10px;height:10px'></div>");
     p.js->eval("var log = []; var ro = new ResizeObserver((es, o) => log.push(es.map((e) => e.target.id + ' ' + e.contentRect.width + 'x' + e.contentRect.height"

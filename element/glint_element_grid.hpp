@@ -111,7 +111,7 @@
     {
       _refreshLayoutStyle(ch);
       const auto& s = ch->computedStyle;
-      if (s.display == "none" || s.position == "absolute" || s.position == "fixed") return;
+      if (s.display == "none" || glint_out_of_flow(s.position)) return;
       _GridItem it{ ch, -1, -1, 1, 1 };
       _gridLines(s.gridColumn, explicitCols, it.col, it.cols);
       _gridLines(s.gridRow, explicitRows, it.row, it.rows);
@@ -288,7 +288,7 @@
     _forLayoutChildren(c, [&](const glint_element* ch)
     {
       const auto& cs = ch->computedStyle;
-      if (cs.display == "none" || cs.position == "absolute") return;
+      if (cs.display == "none" || glint_out_of_flow(cs.position)) return;
       oneLine = oneLine && _isInlineLevelDisplay(cs.display);
       const float one = _gridMinW(*ch) + cs.marginLeft.resolve(0.f) + cs.marginRight.resolve(0.f);
       w = row && s.flexWrap != "wrap" ? w + one + (n++ ? s.gapBetween(true) : 0.f) : std::max(w, one);
@@ -390,7 +390,7 @@
 
     _forLayoutChildren(*this, [&](glint_element* c)
     {
-      if (c->computedStyle.display == "none" || c->computedStyle.position != "absolute") return;
+      if (c->computedStyle.display == "none" || !glint_out_of_flow(c->computedStyle.position)) return;
       if (c == mScrollbarV || c == mScrollbarH || c == mScrollCorner) return;
       const glint_rect cb = _containingBlockContent(c);
       const float w = _absoluteUsedW(*c, cb.W()), h = _absoluteUsedH(*c, cb.H(), w);

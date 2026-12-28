@@ -1615,6 +1615,9 @@ inline SkBlendMode glint_css_blend_mode(const std::string& kw)
 }
 
 // ── glint_style ────────────────────────────────────────────────────────────────
+/** position: absolute or fixed: out of the flow, placed against a containing block. */
+inline bool glint_out_of_flow(const std::string& position) { return position == "absolute" || position == "fixed"; }
+
 struct glint_style
 {
   // ── Transform helpers ─────────────────────────────────────────────────────
@@ -1630,6 +1633,11 @@ struct glint_style
 
     const std::string s = trim(token);
     if (s.empty()) return 0.f;
+    if (s.back() == ')')
+    {
+      float v = 0.f;   // calc(100% - 30px), min(), max(), clamp()
+      return glint_style_detail::tryResolveLengthExpression(s, ref, v) ? v : 0.f;
+    }
 
     const char fc = s.front();
     if (!std::isdigit(static_cast<unsigned char>(fc)) && fc != '-' && fc != '+' && fc != '.')
@@ -1727,13 +1735,23 @@ struct glint_style
       return v;
     };
 
-    auto parseList = [&trim](const std::string& args) -> std::vector<std::string> {
-      std::string flat = args;
-      for (char& c : flat) if (c == ',') c = ' ';
-      std::istringstream ss(flat);
+    // Split at commas and spaces outside parentheses: calc(100% - 3px) is one.
+    auto parseList = [](const std::string& args) -> std::vector<std::string> {
       std::vector<std::string> out;
       std::string tok;
-      while (ss >> tok) out.push_back(trim(tok));
+      int depth = 0;
+      for (const char c : args)
+      {
+        depth += c == '(';
+        depth -= c == ')';
+        if (depth == 0 && (c == ',' || std::isspace(static_cast<unsigned char>(c))))
+        {
+          if (!tok.empty()) out.push_back(std::move(tok));
+          tok.clear();
+        }
+        else tok += c;
+      }
+      if (!tok.empty()) out.push_back(std::move(tok));
       return out;
     };
 

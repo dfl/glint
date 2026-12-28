@@ -67,6 +67,9 @@ for it.
   `a.png` in the page's folder. `clip-path` takes `inset()`, `polygon()` (with
   `evenodd`), `circle()`, `ellipse()` and `path()` (SVG path data in px from the box's
   corner) of the border box; it clips painting only, not hit testing.
+- `position: fixed` is out of the flow and placed against the window; it stays put
+  when the page scrolls (a scroll lays out again). Transforms take `calc()`, `min()`,
+  `max()` and `clamp()`, as in `translateY(calc(100% - 64px))`.
 - `container-type: inline-size` or `size` and the units `cqi`, `cqw`, `cqb`, `cqh`,
   `cqmin`, `cqmax` work, also inside `min()`, `calc()`... Without a container they
   are the viewport's. No `@container` rules yet.

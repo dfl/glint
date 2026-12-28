@@ -30,7 +30,7 @@
     for (const auto& child : c.mChildren)
     {
       if (child->computedStyle.display == "none") continue;
-      if (child->computedStyle.position == "absolute") continue;
+      if (glint_out_of_flow(child->computedStyle.position)) continue;
       return true;
     }
     return false;
@@ -171,7 +171,7 @@
     {
       T* child = childPtr.get();
       _refreshLayoutStyle(child);
-      if (child->computedStyle.display == "none" || child->computedStyle.position == "absolute")
+      if (child->computedStyle.display == "none" || glint_out_of_flow(child->computedStyle.position))
         continue;
 
       if (_isTableRowDisplay(child->computedStyle.display))
@@ -183,7 +183,7 @@
         {
           T* cell = cellPtr.get();
           _refreshLayoutStyle(cell);
-          if (cell->computedStyle.display == "none" || cell->computedStyle.position == "absolute")
+          if (cell->computedStyle.display == "none" || glint_out_of_flow(cell->computedStyle.position))
             continue;
           row.cells.push_back(cell);
         }
@@ -220,7 +220,7 @@
     for (auto& child : node->mChildren)
     {
       _refreshLayoutStyle(child.get());
-      if (child->computedStyle.display == "none" || child->computedStyle.position == "absolute") continue;
+      if (child->computedStyle.display == "none" || glint_out_of_flow(child->computedStyle.position)) continue;
       _translateSubtree(child.get(), dx, dy);
     }
   }
@@ -252,6 +252,14 @@
   {
     const glint_element* p    = absChild->mParent;
     const glint_element* root = p;  // tracks the topmost ancestor
+    if (absChild->computedStyle.position == "fixed")
+    {
+      // The window: the root's box, wherever its scrolled content is.
+      float dx = 0.f, dy = 0.f;
+      for (; p; p = p->mParent) { dx += p->mScrollLeft; dy += p->mScrollTop; root = p; }
+      glint_rect r = root ? root->GetPaddingBox() : glint_rect();
+      return glint_rect(r.L + dx, r.T + dy, r.R + dx, r.B + dy);
+    }
     while (p)
     {
       if (_isPositioned(*p)) return p->GetPaddingBox();
@@ -351,7 +359,7 @@
     {
       const glint_element& child = *childPtr;
       const auto& cs = child.computedStyle;
-      if (cs.display == "none" || cs.position == "absolute") continue;
+      if (cs.display == "none" || glint_out_of_flow(cs.position)) continue;
       if (_isBorderLegend(child)) continue;
       const float cw = childPrefW(child, contentRefW, refWDefinite);
       const float mL = cs.marginLeft.resolve(contentRefW);
@@ -404,7 +412,7 @@
     {
       const glint_element& child = *childPtr;
       const auto& cs = child.computedStyle;
-      if (cs.display == "none" || cs.position == "absolute") continue;
+      if (cs.display == "none" || glint_out_of_flow(cs.position)) continue;
       if (_isBorderLegend(child)) continue;
       const bool isBlockLevel = (cs.display == "block" || cs.display == "flex" || cs.display == "grid") ||
                                 (!_isInlineLevelDisplay(cs.display) && child.innerText.empty() && !child.mChildren.empty());
@@ -525,7 +533,7 @@
     {
       const auto& s = ch->computedStyle;
       if (!_isTag(*ch, "legend") || s.display == "none") continue;
-      return !s.cssFloat.empty() && s.cssFloat != "none" || s.position == "absolute" ? nullptr : ch.get();
+      return !s.cssFloat.empty() && s.cssFloat != "none" || glint_out_of_flow(s.position) ? nullptr : ch.get();
     }
     return nullptr;
   }
@@ -590,7 +598,7 @@
 
   static bool _isInFlow(const glint_element& e)
   {
-    return e.computedStyle.display != "none" && e.computedStyle.position != "absolute"
+    return e.computedStyle.display != "none" && !glint_out_of_flow(e.computedStyle.position)
         && e.computedStyle.position != "fixed";
   }
 
@@ -624,7 +632,7 @@
     const auto& cs = e.computedStyle;
     if (!e.mParent || !_isBlockFlowContainer(*e.mParent) || !_isBlockFlowContainer(e)) return false;
     if (cs.overflowX != "visible" || cs.overflowY != "visible") return false;
-    if (cs.position == "absolute" || cs.position == "fixed") return false;
+    if (glint_out_of_flow(cs.position)) return false;
     if (top ? (static_cast<float>(cs.paddingTop) != 0.f || cs.resolvedBorderWidth(0) != 0.f)
             : (static_cast<float>(cs.paddingBottom) != 0.f || cs.resolvedBorderWidth(2) != 0.f)) return false;
     if (!top && !(cs.height.raw.empty() || cs.height.raw == "auto")) return false;
@@ -658,7 +666,7 @@
     const auto& w  = cs.width.raw;
     if (!w.empty() && w != "auto" && w != "fit-content" && w != "min-content" && w != "max-content")
       return true;
-    if (cs.position == "absolute" || cs.position == "fixed") return false;
+    if (glint_out_of_flow(cs.position)) return false;
     if (cs.display != "" && cs.display != "block" && cs.display != "flex" && cs.display != "grid") return false;
     const glint_element* p = _layoutParent(c);
     if (!p) return true;
@@ -732,7 +740,7 @@
       int  inFlowCount    = 0;
       for (const auto& child : c.mChildren) {
         if (child->computedStyle.display  == "none")     continue;
-        if (child->computedStyle.position == "absolute") continue;
+        if (glint_out_of_flow(child->computedStyle.position)) continue;
         ++inFlowCount;
         const auto& d = child->computedStyle.display;
         if (d != "inline" && d != "inline-block" && d != "inline-flex") {
@@ -748,7 +756,7 @@
         if (flowContentW > 0.f)
           for (const auto& child : c.mChildren) {
             if (child->computedStyle.display  == "none")     continue;
-            if (child->computedStyle.position == "absolute") continue;
+            if (glint_out_of_flow(child->computedStyle.position)) continue;
             oneLineW += childPrefW(*child, flowContentW);
           }
         if (flowContentW > 0.f && oneLineW > flowContentW) {
@@ -759,7 +767,7 @@
         float lineH = 0.f;
         for (const auto& child : c.mChildren) {
           if (child->computedStyle.display  == "none")     continue;
-          if (child->computedStyle.position == "absolute") continue;
+          if (glint_out_of_flow(child->computedStyle.position)) continue;
           const float ch = childPrefH(*child, contentRefH, contentRefW, false);
           lineH = std::max(lineH, ch);
         }
@@ -775,7 +783,7 @@
     {
       bool hasInline = false;
       for (const auto& child : c.mChildren)
-        if (child->computedStyle.display == "inline" && child->computedStyle.position != "absolute")
+        if (child->computedStyle.display == "inline" && !glint_out_of_flow(child->computedStyle.position))
         { hasInline = true; break; }
       if (hasInline)
       {
@@ -818,7 +826,7 @@
     _forLayoutChildren(c, [&](const glint_element* child)
     {
       if (child->computedStyle.display  == "none")     return;
-      if (child->computedStyle.position == "absolute") return;
+      if (glint_out_of_flow(child->computedStyle.position)) return;
       // Row-flex: child's available width = its own preferred width.
       // Column-flex / block: child stretches to the full container content width
       // (the real one when the caller knows it: refW may be an estimate).
@@ -980,7 +988,7 @@
     for (auto& child : cell->mChildren)
     {
       _refreshLayoutStyle(child.get());
-      if (child->computedStyle.display == "none" || child->computedStyle.position == "absolute") continue;
+      if (child->computedStyle.display == "none" || glint_out_of_flow(child->computedStyle.position)) continue;
       const glint_rect childRect = child->GetPaintRECT();
       if (!m.hasBounds)
       {
@@ -1052,7 +1060,7 @@
     for (auto& child : cell->mChildren)
     {
       _refreshLayoutStyle(child.get());
-      if (child->computedStyle.display == "none" || child->computedStyle.position == "absolute") continue;
+      if (child->computedStyle.display == "none" || glint_out_of_flow(child->computedStyle.position)) continue;
       _translateSubtree(child.get(), 0.f, dy);
     }
   }
@@ -1099,7 +1107,7 @@
     {
       bool hasInline = false;
       for (const auto& child : c.mChildren)
-        if (child->computedStyle.display == "inline" && child->computedStyle.position != "absolute")
+        if (child->computedStyle.display == "inline" && !glint_out_of_flow(child->computedStyle.position))
         { hasInline = true; break; }
       if (hasInline)
         return insetL + _measureInlineMaxContentW(c, contentRefW, refWDefinite) + insetR;
@@ -1110,7 +1118,7 @@
     _forLayoutChildren(c, [&](const glint_element* child)
     {
       if (child->computedStyle.display  == "none")     return;
-      if (child->computedStyle.position == "absolute") return;
+      if (glint_out_of_flow(child->computedStyle.position)) return;
       const float cw = childPrefW(*child, contentRefW, refWDefinite);
       const float mL = child->computedStyle.marginLeft.resolve(contentRefW);
       const float mR = child->computedStyle.marginRight.resolve(contentRefW);
@@ -1577,7 +1585,7 @@
     {
       _refreshLayoutStyle(child);
       if (child->computedStyle.display   == "none")     return;
-      if (child->computedStyle.position  == "absolute") return;
+      if (glint_out_of_flow(child->computedStyle.position)) return;
       _FlexItem ci;
       ci.node  = child;
       ci.extra = 0.f;
@@ -1852,7 +1860,7 @@
     // (Styles were refreshed by the first loop over all children.)
     _forLayoutChildren(*this, [&](glint_element* child)
     {
-      if (child->computedStyle.position != "absolute" || child->computedStyle.display == "none") return;
+      if (!glint_out_of_flow(child->computedStyle.position) || child->computedStyle.display == "none") return;
       if (child == mScrollbarV || child == mScrollbarH || child == mScrollCorner) return;
       const glint_rect cb  = _containingBlockContent(child);
       const float cbW = cb.W(), cbH = cb.H();
@@ -2284,7 +2292,7 @@
       textStyle = &child->computedStyle;
       const std::string childText = glint_text_style::shown(child->innerText, child->computedStyle);
       if (child->computedStyle.display == "none" || _isBorderLegend(*child)) continue;
-      if (child->computedStyle.position == "absolute") continue;
+      if (glint_out_of_flow(child->computedStyle.position)) continue;
 
       const auto& disp = child->computedStyle.display;
 
@@ -2668,7 +2676,7 @@
     {
       glint_element* child = childPtr.get();
       _refreshLayoutStyle(child);
-      if (child->computedStyle.display == "none" || child->computedStyle.position != "absolute") continue;
+      if (child->computedStyle.display == "none" || !glint_out_of_flow(child->computedStyle.position)) continue;
       const glint_rect cb  = _containingBlockContent(child);
       const float cbW = cb.W(), cbH = cb.H();
       const float cw = _absoluteUsedW(*child, cbW);
@@ -2799,7 +2807,7 @@
     {
       glint_element* child = childPtr.get();
       _refreshLayoutStyle(child);
-      if (child->computedStyle.display == "none" || child->computedStyle.position != "absolute") continue;
+      if (child->computedStyle.display == "none" || !glint_out_of_flow(child->computedStyle.position)) continue;
       const glint_rect cb  = _containingBlockContent(child);
       const float cbW = cb.W(), cbH = cb.H();
       const float cw = _absoluteUsedW(*child, cbW);
@@ -2830,7 +2838,7 @@
     for (const auto& ch : mChildren)
     {
       _refreshLayoutStyle(ch.get());
-      if (ch->computedStyle.display == "none" || ch->computedStyle.position == "absolute" || _isBorderLegend(*ch)) continue;
+      if (ch->computedStyle.display == "none" || glint_out_of_flow(ch->computedStyle.position) || _isBorderLegend(*ch)) continue;
       if (ch->computedStyle.display == "inline")
       { layoutInline(g, rect, rW, rH); return; }
     }
@@ -2848,7 +2856,7 @@
     for (auto& child : mChildren)
     {
       if (child->computedStyle.display == "none" || _isBorderLegend(*child)) continue;
-      const bool  isAbs = (child->computedStyle.position == "absolute");
+      const bool  isAbs = (glint_out_of_flow(child->computedStyle.position));
       // Scrollbar children are excluded — _positionScrollbars() owns their rects.
       if (isAbs && (child.get() == mScrollbarV || child.get() == mScrollbarH || child.get() == mScrollCorner)) continue;
       const bool  isRel = (child->computedStyle.position == "relative");
@@ -3010,7 +3018,7 @@
     {
       if (child.get() == mScrollbarV || child.get() == mScrollbarH || child.get() == mScrollCorner)
         continue;
-      if (child->computedStyle.position == "absolute") continue;
+      if (glint_out_of_flow(child->computedStyle.position)) continue;
       if (child->computedStyle.display  == "none")     continue;
       const glint_rect childRect = child->GetPaintRECT();
       outW = std::max(outW, childRect.R - base.L);
