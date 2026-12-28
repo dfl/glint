@@ -319,7 +319,14 @@
     const float inset = static_cast<float>(s.paddingLeft) + static_cast<float>(s.paddingRight)
                       + s.resolvedBorderWidth(1) + s.resolvedBorderWidth(3);
     const bool row = _isFlexDisplay(s.display) && s.flexDirection != "column" && s.flexDirection != "column-reverse";
-    if (_isGridDisplay(s.display)) return full;
+    if (_isGridDisplay(s.display))
+    {
+      // Its columns under a min-content constraint: no free space to share.
+      const _Grid g = _gridMeasure(c, 0.f, true, 0.f, false);
+      float w = inset + (g.cols.empty() ? 0.f : g.colGap * static_cast<float>(g.cols.size() - 1));
+      for (const auto& t : g.cols) w += t.size;
+      return std::min(full, w);
+    }
     // Inline runs that may not wrap (nowrap, pre) stay on one line: as wide as their max-content.
     const auto ws = c._whiteSpaceMode();
     bool oneLine = !_isFlexDisplay(s.display) && (ws == _WhiteSpaceMode::NoWrap || ws == _WhiteSpaceMode::Pre);

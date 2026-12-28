@@ -796,6 +796,15 @@ int main()
     at("a fixed row", "t3", "0,80 100x20");
   }
   {
+    // A grid's min-content width: its tracks at their smallest; minmax(0, 1fr) gives none.
+    Page p(R"(<style>body { margin: 0; } .g { display: grid; width: 300px; } .m { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+      .n { display: grid; grid-template-columns: 50px auto; } .w { height: 20px; width: 400px; } .s { height: 20px; width: 120px; })</style>
+      <div class=g><div class=m id=m><div class=w></div><div></div></div></div>
+      <div class=g style="grid-template-columns: min-content"><div class=n id=n><i></i><div class=s></div></div></div>)");
+    check(p, "a grid of minmax(0, 1fr) fits the auto column", p.el("m")->mRect.W() == 300.f);
+    check(p, "a grid's tracks at their least", p.el("n")->mRect.W() == 170.f);
+  }
+  {
     // Siblings: a page puts an element back where it was.
     Page p("<div id=box><i id=a></i><i id=b></i><i id=c></i></div><div id=away></div>");
     expect(p, "next and previous", "const id = (e) => e ? e.id : 'null'; const b = document.getElementById('b');"
