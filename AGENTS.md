@@ -27,6 +27,11 @@ for it.
   Components other than buttons, animations, background images and
   `backdrop-filter` are drawn each frame, so keep them out of large static areas.
   `glint_element::sPaintCache = false` turns this off.
+- A scroll by whole device pixels moves the pixels already painted and paints only
+  what came into view. A large blur (`box-shadow`, `filter`) or a non-rectangular
+  shape that the window or a still clip cuts through is painted whole instead: on a
+  page that scrolls, keep big blurred shadows and curved outlines off the
+  scrolling part, or inside the window.
 
 ## Canvas
 

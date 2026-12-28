@@ -164,7 +164,30 @@ private:
 struct op
 {
   uint64_t hash;
-  SkIRect bounds;   // pixels it may touch
+  SkIRect bounds;            // pixels it may touch
+  uint64_t moved = 0;        // the hash but for whole device pixels of translation; 0: can't move
+  SkIRect solid = SkIRect::MakeEmpty();   // pixels it fills with one color
+  bool layer = false;        // a layer without filters: what it holds is compared op by op
+  SkIRect full = SkIRect::MakeEmpty();    // bounds before the clip
+  bool cut = false;          // the clip cuts a blur or a curve: there it may look different
+  uint32_t wholeFrom = 0, wholeTo = 0;   // its areas in the list of those to paint whole
+  bool dither = false;       // Skia dithers in 8 x 8 device pixels: moves only by those
+};
+
+// The ops of a picture drawn under the same matrix, clip and layers as in the
+// frame before: a page replays most of itself from pictures (paint cache).
+struct picture_ops
+{
+  sk_sp<SkPicture> picture;
+  std::vector<op> ops;
+  std::vector<SkIRect> whole;
+  uint64_t frame = 0;
+};
+struct picture_memo
+{
+  std::unordered_map<uint64_t, picture_ops> map;
+  uint64_t frame = 0;
+  void sweep() { std::erase_if(map, [&](const auto& e) { return e.second.frame != frame; }); ++frame; }
 };
 
 // Lists the draw calls played into it, each hashed with the matrix, clip and
@@ -172,8 +195,8 @@ struct op
 class op_lister final : public SkNoDrawCanvas
 {
 public:
-  op_lister(int w, int h, object_hashes& objects, uint64_t& serial)
-    : SkNoDrawCanvas(w, h), mObjects(objects), mSerial(serial) {}
+  op_lister(int w, int h, object_hashes& objects, uint64_t& serial, picture_memo& memo)
+    : SkNoDrawCanvas(w, h), mObjects(objects), mSerial(serial), mMemo(memo) {}
 
   std::vector<op> ops;
   std::vector<SkIRect> whole;   // areas to paint whole or not at all
@@ -181,13 +204,47 @@ public:
 private:
   object_hashes& mObjects;
   uint64_t& mSerial;               // for what can't be compared: never equal
+  picture_memo& mMemo;
   uint64_t mContext = 0;           // clips and layers in force
   bool mSlanted = false;           // clipped by an edge that isn't upright
-  struct saved { uint64_t context; bool slanted; };
+  // The same without whole device pixels of translation: what an op that only
+  // moved by some (a scroll) has in common with the frame before. A clip that
+  // isn't a rectangle anchors what is drawn inside it to where it is.
+  uint64_t mContextMoved = 0;
+  bool mAnchored = false;
+  SkIPoint mAnchor{ 0, 0 };
+  SkIRect mSolidRect = SkIRect::MakeEmpty();   // set by a solid rectangle for add()
+  struct saved { uint64_t context, contextMoved; bool slanted, anchored; SkIPoint anchor; };
   std::vector<saved> mSaved;
 
-  void enter(hasher& h)
+  SkIPoint whole_pixels() const
   {
+    const SkM44 m = getLocalToDevice();
+    return { static_cast<int32_t>(std::floor(m.rc(0, 3))), static_cast<int32_t>(std::floor(m.rc(1, 3))) };
+  }
+  bool flat() const
+  {
+    const SkM44 m = getLocalToDevice();
+    return m.rc(3, 0) == 0 && m.rc(3, 1) == 0 && m.rc(3, 2) == 0 && m.rc(3, 3) == 1;
+  }
+  void hash_moved(hasher& t)
+  {
+    SkM44 m = getLocalToDevice();
+    if (!flat()) { t.pod(m); t.word(0x51ull); return; }
+    const SkIPoint w = whole_pixels();
+    m.setRC(0, 3, m.rc(0, 3) - static_cast<float>(w.fX));
+    m.setRC(1, 3, m.rc(1, 3) - static_cast<float>(w.fY));
+    t.pod(m);
+    if (mAnchored) { t.word(static_cast<uint32_t>(w.fX - mAnchor.fX)); t.word(static_cast<uint32_t>(w.fY - mAnchor.fY)); }
+  }
+  void save_state() { mSaved.push_back({ mContext, mContextMoved, mSlanted, mAnchored, mAnchor }); }
+  void enter(hasher& h, bool anchors = false)
+  {
+    hasher t = h;
+    hash_moved(t);
+    t.word(mContextMoved);
+    mContextMoved = t.h;
+    if (anchors) { mAnchored = true; mAnchor = whole_pixels(); }
     h.pod(getLocalToDevice());
     h.word(mContext);
     mContext = h.h;
@@ -199,6 +256,10 @@ private:
     if (paint)
     {
       hash(h, *paint);
+      // A blur cut by a clip looks a little different for each place the cut
+      // falls: such an op moves only if what is cut off moves with it.
+      mCutMatters = mCutMatters || paint->getMaskFilter() || paint->getImageFilter();
+      mDither = paint->isDither();
       SkRect storage;
       if (!paint->canComputeFastBounds()) local = nullptr;
       else if (local) local = &paint->computeFastBounds(*local, &storage);
@@ -209,23 +270,61 @@ private:
   }
   void add(hasher& h, const SkRect* local, SkIRect clip, bool smooth)
   {
+    SkIRect full = clip;
     if (local)
     {
       const SkIRect b = getTotalMatrix().mapRect(*local).makeOutset(2, 2).roundOut();
+      full = b;
       if (!clip.intersect(b)) return;
     }
+    hasher t = h;
     h.pod(getLocalToDevice());
     h.word(mContext);
     // Skia smooths slanted and curved edges a little differently when a clip
     // cuts through them, which would show as a seam: paint these whole.
-    if (smooth || !getTotalMatrix().rectStaysRect() || mSlanted) whole.push_back(clip);
-    ops.push_back({ h.h, clip });
+    // So do curved edges (painted whole when damaged) the clip cuts through.
+    const bool curved = smooth || !getTotalMatrix().rectStaysRect() || mSlanted;
+    if (curved) whole.push_back(clip);
+    op o{ h.h, clip };
+    o.full = full;
+    o.dither = mDither;
+    o.cut = mCutMatters || (curved && !clip.contains(full));
+    o.wholeFrom = static_cast<uint32_t>(mWholeFrom);
+    o.wholeTo = static_cast<uint32_t>(whole.size());
+    mCutMatters = false;
+    if (mMovable)
+    {
+      hash_moved(t);
+      t.word(mContextMoved);
+      o.moved = t.h | 1;
+    }
+    if (!mSolidRect.isEmpty() && !mSlanted && !mAnchored) { o.solid = mSolidRect; if (!o.solid.intersect(clip)) o.solid.setEmpty(); }
+    ops.push_back(o);
   }
+  bool mMovable = true;   // false for what can't be compared or depends on its place
+  bool mCutMatters = false;
+  bool mDither = false;
+  size_t mWholeFrom = 0;
   void unknown()
   {
     hasher h;
     h.word(++mSerial);
+    mMovable = false;
     add(h, nullptr, nullptr);
+    mMovable = true;
+  }
+  /** Device pixels a plain fill covers whole, for a scroll to keep. */
+  void solid(const SkRect* r, const SkPaint& p)
+  {
+    if (p.getShader() || p.getColorFilter() || p.getMaskFilter() || p.getImageFilter() || p.getPathEffect()
+        || p.getStyle() != SkPaint::kFill_Style || p.isDither() || !getTotalMatrix().rectStaysRect())
+      return;
+    const auto mode = p.asBlendMode();
+    if (!mode || (*mode != SkBlendMode::kSrcOver && *mode != SkBlendMode::kSrc)) return;
+    SkIRect in;
+    if (r) getTotalMatrix().mapRect(*r).roundIn(&in);
+    else in = getDeviceClipBounds();
+    mSolidRect = in;
   }
   void hash(hasher& h, const SkPaint& p)
   {
@@ -256,13 +355,26 @@ private:
     h.pod(s.cubic.C);
     h.word(static_cast<uint64_t>(s.filter) << 8 | static_cast<uint64_t>(s.mipmap));
   }
-  static hasher start(uint64_t kind) { hasher h; h.word(kind); return h; }
+  /** A curved part the clip's edge goes through: the op can't just move. */
+  void cut(const SkIRect& part, const SkIRect& clip)
+  {
+    if (SkIRect::Intersects(part, clip) && !clip.contains(part)) mCutMatters = true;
+  }
+  hasher start(uint64_t kind)
+  {
+    mCutMatters = false;
+    mDither = false;
+    mWholeFrom = whole.size();
+    hasher h;
+    h.word(kind);
+    return h;
+  }
 
   // ── State ──
-  void willSave() override { mSaved.push_back({ mContext, mSlanted }); }
+  void willSave() override { save_state(); }
   SaveLayerStrategy getSaveLayerStrategy(const SaveLayerRec& rec) override
   {
-    mSaved.push_back({ mContext, mSlanted });
+    save_state();
     auto h = start(1);
     if (rec.fBounds) h.pod(*rec.fBounds);
     h.word(rec.fSaveLayerFlags);
@@ -271,18 +383,26 @@ private:
     const SkIRect clip = getDeviceClipBounds();
     if (!clip.isEmpty())
     {
-      ops.push_back({ h.h ^ mContext, clip });
+      op o{ h.h ^ mContext, clip };
+      o.full = clip;
+      if (!rec.fBackdrop) { hasher t = h; hash_moved(t); o.moved = (t.h ^ mContextMoved) | 1; }
+      o.layer = !rec.fBackdrop && !(rec.fPaint && rec.fPaint->getImageFilter());
+      ops.push_back(o);
       if (rec.fBackdrop || (rec.fPaint && rec.fPaint->getImageFilter())) whole.push_back(clip);
     }
     enter(h);
     return kNoLayer_SaveLayerStrategy;
   }
-  bool onDoSaveBehind(const SkRect*) override { mSaved.push_back({ mContext, mSlanted }); unknown(); return false; }
+  bool onDoSaveBehind(const SkRect*) override { save_state(); unknown(); return false; }
   void willRestore() override
   {
     if (mSaved.empty()) return;
-    mContext = mSaved.back().context;
-    mSlanted = mSaved.back().slanted;
+    const auto& b = mSaved.back();
+    mContext = b.context;
+    mContextMoved = b.contextMoved;
+    mSlanted = b.slanted;
+    mAnchored = b.anchored;
+    mAnchor = b.anchor;
     mSaved.pop_back();
   }
   /** Only the corners of an upright rounded box are curved: paint those
@@ -300,38 +420,43 @@ private:
       const bool right = c == 1 || c == 2, below = c >= 2;
       const SkRect at = SkRect::MakeXYWH(right ? b.right() - v.fX : b.left(), below ? b.bottom() - v.fY : b.top(), v.fX, v.fY);
       SkIRect d = getTotalMatrix().mapRect(at.makeOutset(pad, pad)).makeOutset(1, 1).roundOut();
+      cut(d, clip);
       if (d.intersect(clip)) whole.push_back(d);
     }
     return true;
   }
   void onClipRect(const SkRect& r, SkClipOp o, ClipEdgeStyle e) override
   {
-    if (!getTotalMatrix().rectStaysRect()) mSlanted = true;
-    auto h = start(2); h.pod(r); h.word(static_cast<int>(o) << 1 | e); enter(h);
+    const bool upright = getTotalMatrix().rectStaysRect();
+    if (!upright) mSlanted = true;
+    auto h = start(2); h.pod(r); h.word(static_cast<int>(o) << 1 | e); enter(h, !upright || o != SkClipOp::kIntersect);
     SkNoDrawCanvas::onClipRect(r, o, e);
   }
   void onClipRRect(const SkRRect& r, SkClipOp o, ClipEdgeStyle e) override
   {
-    auto h = start(3); rrect(h, r); h.word(static_cast<int>(o) << 1 | e); enter(h);
+    auto h = start(3); rrect(h, r); h.word(static_cast<int>(o) << 1 | e);
+    enter(h, !(r.isRect() && getTotalMatrix().rectStaysRect() && o == SkClipOp::kIntersect));
     if (!corners(r, nullptr)) mSlanted = true;
     SkNoDrawCanvas::onClipRRect(r, o, e);
   }
   void onClipPath(const SkPath& p, SkClipOp o, ClipEdgeStyle e) override
   {
-    auto h = start(4); hash(h, p); h.word(static_cast<int>(o) << 1 | e); enter(h);
+    auto h = start(4); hash(h, p); h.word(static_cast<int>(o) << 1 | e);
+    enter(h, !(getTotalMatrix().rectStaysRect() && path_is_rect(p) && o == SkClipOp::kIntersect));
     SkRRect round;
     if (!(getTotalMatrix().rectStaysRect() && path_is_rect(p)) && !(p.isRRect(&round) && corners(round, nullptr))) mSlanted = true;
     SkNoDrawCanvas::onClipPath(p, o, e);
   }
   void onClipShader(sk_sp<SkShader> s, SkClipOp o) override
   {
-    auto h = start(5); h.word(mObjects.of(s.get())); h.word(static_cast<int>(o)); enter(h);
+    auto h = start(5); h.word(mObjects.of(s.get())); h.word(static_cast<int>(o)); enter(h, true);
     mSlanted = true;
     SkNoDrawCanvas::onClipShader(std::move(s), o);
   }
   void onClipRegion(const SkRegion& r, SkClipOp o) override
   {
-    auto h = start(6); region(h, r); h.word(static_cast<int>(o)); enter(h);
+    auto h = start(6); region(h, r); h.word(static_cast<int>(o)); enter(h, true);
+    mAnchor = { 0, 0 };   // in device pixels: it stays where it is
     SkNoDrawCanvas::onClipRegion(r, o);
   }
   void onResetClip() override { auto h = start(7); enter(h); SkNoDrawCanvas::onResetClip(); }
@@ -349,11 +474,40 @@ private:
   }
 
   // ── Drawing ──
-  void onDrawPaint(const SkPaint& p) override { auto h = start(20); add(h, nullptr, &p); }
+  void onDrawPaint(const SkPaint& p) override
+  {
+    auto h = start(20);
+    solid(nullptr, p);
+    add(h, nullptr, &p);
+    mSolidRect.setEmpty();
+  }
   void onDrawBehind(const SkPaint&) override { unknown(); }
-  void onDrawRect(const SkRect& r, const SkPaint& p) override { auto h = start(21); h.pod(r); add(h, &r, &p); }
+  void onDrawRect(const SkRect& r, const SkPaint& p) override
+  {
+    auto h = start(21);
+    h.pod(r);
+    solid(&r, p);
+    add(h, &r, &p);
+    mSolidRect.setEmpty();
+  }
   void onDrawOval(const SkRect& r, const SkPaint& p) override { auto h = start(22); h.pod(r); add(h, &r, &p, true); }
-  void onDrawRRect(const SkRRect& r, const SkPaint& p) override { auto h = start(23); rrect(h, r); add(h, &r.getBounds(), &p, !corners(r, &p)); }
+  void onDrawRRect(const SkRRect& r, const SkPaint& p) override
+  {
+    auto h = start(23);
+    rrect(h, r);
+    // Its inside without the corners is a plain fill.
+    float rx = 0, ry = 0;
+    for (int c = 0; c < 4; ++c)
+    {
+      const SkVector v = r.radii(static_cast<SkRRect::Corner>(c));
+      rx = std::max(rx, v.fX);
+      ry = std::max(ry, v.fY);
+    }
+    const SkRect in = r.getBounds().makeInset(rx, ry);
+    if (!in.isEmpty()) solid(&in, p);
+    add(h, &r.getBounds(), &p, !corners(r, &p));
+    mSolidRect.setEmpty();
+  }
   void onDrawDRRect(const SkRRect& a, const SkRRect& b, const SkPaint& p) override
   {
     auto h = start(24); rrect(h, a); rrect(h, b); add(h, &a.getBounds(), &p, !(corners(a, &p) & corners(b, &p)));
@@ -426,7 +580,43 @@ private:
     if (p) return unknown();
     const int n = save();
     if (m) concat(*m);
-    picture->playback(this);
+    hasher k;
+    k.word(picture->uniqueID());
+    k.pod(getLocalToDevice());
+    k.word(mContext);
+    k.word(mSlanted);
+    k.pod(getDeviceClipBounds());
+    auto& e = mMemo.map[k.h];
+    if (e.picture.get() == picture)
+    {
+      const auto base = static_cast<uint32_t>(whole.size());   // its areas are kept from 0
+      for (op o : e.ops)
+      {
+        o.wholeFrom += base;
+        o.wholeTo += base;
+        ops.push_back(o);
+      }
+      whole.insert(whole.end(), e.whole.begin(), e.whole.end());
+      e.frame = mMemo.frame;
+    }
+    else
+    {
+      const size_t from = ops.size(), wholeFrom = whole.size();
+      const uint64_t serial = mSerial;
+      picture->playback(this);
+      if (serial == mSerial)   // nothing in it that is never equal
+      {
+        e.picture = sk_ref_sp(picture);
+        e.ops.assign(ops.begin() + static_cast<long>(from), ops.end());
+        for (op& o : e.ops)
+        {
+          o.wholeFrom -= static_cast<uint32_t>(wholeFrom);
+          o.wholeTo -= static_cast<uint32_t>(wholeFrom);
+        }
+        e.whole.assign(whole.begin() + static_cast<long>(wholeFrom), whole.end());
+        e.frame = mMemo.frame;
+      }
+    }
     restoreToCount(n);
   }
   // Not used by glint's own drawing: always painted again.
@@ -478,6 +668,134 @@ void diff(const std::vector<op>& was, const std::vector<op>& now, SkRegion& dama
   if (!rects.empty()) damage.setRects(rects.data(), static_cast<int>(rects.size()));
 }
 
+double region_area(const SkRegion& r)
+{
+  double a = 0;
+  for (SkRegion::Iterator i(r); !i.done(); i.next()) a += double(i.rect().width()) * i.rect().height();
+  return a;
+}
+
+// The most common whole-pixel move of ops that look the same but moved, if
+// enough did: a scroll.
+bool find_move(const std::vector<op>& was, const std::vector<op>& now, SkIPoint& d)
+{
+  std::unordered_map<uint64_t, size_t> first;   // moved hash -> an op in was
+  for (size_t i = 0; i < was.size(); ++i)
+    if (was[i].moved) first.emplace(was[i].moved, i);
+  std::unordered_map<uint64_t, int> votes;
+  int best = 0;
+  for (const op& o : now)
+  {
+    if (!o.moved) continue;
+    auto it = first.find(o.moved);
+    if (it == first.end()) continue;
+    if (o.layer) continue;
+    const SkIRect& w = was[it->second].full;
+    if (w.width() != o.full.width() || w.height() != o.full.height()) continue;
+    const int dx = o.full.left() - w.left(), dy = o.full.top() - w.top();
+    if (dx == 0 && dy == 0) continue;
+    const uint64_t key = static_cast<uint64_t>(static_cast<uint32_t>(dx)) << 32 | static_cast<uint32_t>(dy);
+    if (const int n = ++votes[key]; n > best) { best = n; d = { dx, dy }; }
+  }
+  return best >= 8;
+}
+
+// The damage if the pixels of `area` move by d first (paint() does that), and
+// that area. Ops that moved by d, inside it, need nothing; ops that stayed need
+// painting where they are and where their pixels moved to, but for a plain
+// fill's inside; all else as in diff().
+bool diff_moved(const std::vector<op>& was, const std::vector<SkIRect>& wasWhole, const std::vector<op>& now,
+                const std::vector<SkIRect>& nowWhole, SkIPoint d, const SkIRect& size, SkRegion& damage, SkIRect& area)
+{
+  std::unordered_map<uint64_t, std::vector<size_t>> byMoved, byHash;   // places in was, last first
+  for (size_t i = was.size(); i-- > 0;)
+  {
+    if (was[i].moved) byMoved[was[i].moved].push_back(i);
+    byHash[was[i].hash].push_back(i);
+  }
+  // The area: where ops that moved by d were and are.
+  SkIRect a = SkIRect::MakeEmpty();
+  for (const op& o : now)
+    if (o.moved && !o.layer)
+      if (auto it = byMoved.find(o.moved); it != byMoved.end())
+        for (size_t i : it->second)
+          if (was[i].full.makeOffset(d.fX, d.fY) == o.full) { a.join(o.bounds); a.join(was[i].bounds); break; }
+  if (!a.intersect(size)) return false;
+  area = a;
+  SkIRect core = a;
+  if (!core.intersect(a.makeOffset(d.fX, d.fY))) core.setEmpty();
+  const auto moved = [&](const op& w, const op& n) {
+    if (!n.moved || w.moved != n.moved) return false;
+    if (n.layer || w.layer) return n.layer && w.layer;
+    if (n.dither && (d.fX % 8 || d.fY % 8)) return false;
+    return w.full.makeOffset(d.fX, d.fY) == n.full;
+  };
+  const auto stayed = [](const op& w, const op& n) { return w.hash == n.hash && w.bounds == n.bounds; };
+  SkRegion out;
+  const auto add = [&](const SkIRect& r) { if (!r.isEmpty()) out.op(r, SkRegion::kUnion_Op); };
+  const auto addIn = [&](SkIRect r) { if (r.intersect(a)) add(r); };
+  const auto keep = [&](const op& o) {   // an op that stayed
+    const SkIRect b = o.bounds, bd = b.makeOffset(d.fX, d.fY);
+    if (!SkIRect::Intersects(b, a) && !SkIRect::Intersects(bd, a)) return;
+    SkRegion r(b);
+    r.op(bd, SkRegion::kUnion_Op);
+    SkIRect in = o.solid;
+    if (!in.isEmpty() && in.intersect(o.solid.makeOffset(d.fX, d.fY))) r.op(in, SkRegion::kDifference_Op);
+    r.op(a, SkRegion::kIntersect_Op);
+    out.op(r, SkRegion::kUnion_Op);
+  };
+  const auto lost = [&](const op& o) { add(o.bounds); addIn(o.bounds.makeOffset(d.fX, d.fY)); };
+  size_t i = 0;
+  for (const op& n : now)
+  {
+    // The first op of was at or after i that this one matches, moved or not.
+    size_t at = SIZE_MAX;
+    bool wasMoved = false;
+    for (auto* m : { &byMoved, &byHash })
+    {
+      const uint64_t key = m == &byMoved ? n.moved : n.hash;
+      if (m == &byMoved && !key) continue;
+      auto it = m->find(key);
+      if (it == m->end()) continue;
+      auto& places = it->second;
+      while (!places.empty() && places.back() < i) places.pop_back();
+      for (auto p = places.rbegin(); p != places.rend() && *p < at; ++p)
+        if (m == &byMoved ? moved(was[*p], n) : stayed(was[*p], n)) { at = *p; wasMoved = m == &byMoved; break; }
+    }
+    if (at == SIZE_MAX) { add(n.bounds); continue; }
+    for (; i < at; ++i) lost(was[i]);
+    const op& w = was[i];
+    ++i;
+    if (!wasMoved) { keep(n); continue; }
+    if (n.layer) continue;
+    // Where the pixels that moved don't cover it, or clips cut it differently.
+    const SkIRect wd = w.bounds.makeOffset(d.fX, d.fY);
+    if ((n.cut || w.cut) && wd != n.bounds)
+    {
+      // A cut blur or curve: its curved parts, or all of it if it has none.
+      if (n.wholeFrom == n.wholeTo || w.wholeFrom == w.wholeTo) { add(n.bounds); addIn(wd); add(w.bounds); continue; }
+      for (uint32_t k = n.wholeFrom; k < n.wholeTo; ++k) add(nowWhole[k]);
+      for (uint32_t k = w.wholeFrom; k < w.wholeTo; ++k) { add(wasWhole[k]); addIn(wasWhole[k].makeOffset(d.fX, d.fY)); }
+    }
+    if (wd == n.bounds && core.contains(n.bounds) && a.contains(w.bounds)) continue;
+    SkRegion r(n.bounds);
+    r.op(wd, SkRegion::kUnion_Op);
+    SkIRect good = n.bounds;
+    if (good.intersect(wd) && good.intersect(core)) r.op(good, SkRegion::kDifference_Op);
+    SkRegion left(w.bounds);
+    left.op(a, SkRegion::kDifference_Op);
+    r.op(left, SkRegion::kUnion_Op);
+    out.op(r, SkRegion::kUnion_Op);
+  }
+  for (; i < was.size(); ++i) lost(was[i]);
+  // What moved in from outside the area.
+  SkRegion strip(a);
+  strip.op(a.makeOffset(d.fX, d.fY), SkRegion::kDifference_Op);
+  out.op(strip, SkRegion::kUnion_Op);
+  damage = out;
+  return true;
+}
+
 // The region in parts whose bounds don't meet, at most 8.
 std::vector<SkRegion> separate(const SkRegion& region)
 {
@@ -508,12 +826,18 @@ struct glint_partial_painter::impl
   object_hashes objects;
   uint64_t serial = 0;
   std::vector<op> last;
+  std::vector<SkIRect> lastWhole;
+  picture_memo pictures;
 };
 
 glint_partial_painter::glint_partial_painter() : mImpl(std::make_unique<impl>()) {}
 glint_partial_painter::~glint_partial_painter() = default;
 
-void glint_partial_painter::invalidate(int i) { mStale[i].setRect(mSize); }
+void glint_partial_painter::invalidate(int i)
+{
+  mStale[i].setRect(mSize);
+  mMoves[i].clear();
+}
 
 bool glint_partial_painter::record(int width, int height, float scale, SkColor clear,
                                    const std::function<void(SkCanvas&)>& draw)
@@ -526,7 +850,7 @@ bool glint_partial_painter::record(int width, int height, float scale, SkColor c
   draw(*canvas);
   mPicture = recorder.finishRecordingAsPicture();
 
-  op_lister now(width, height, mImpl->objects, mImpl->serial);
+  op_lister now(width, height, mImpl->objects, mImpl->serial, mImpl->pictures);
   mPicture->playback(&now);
 
   const SkIRect size = SkIRect::MakeWH(width, height);
@@ -535,11 +859,34 @@ bool glint_partial_painter::record(int width, int height, float scale, SkColor c
   {
     mSize = size;
     for (auto& s : mStale) s.setRect(size);
+    for (auto& m : mMoves) m.clear();
     mDamage.setRect(size);
   }
   else
   {
     diff(mImpl->last, now.ops, mDamage);
+    // A scroll: move the pixels, paint what that leaves.
+    SkIPoint d;
+    SkRegion movedDamage;
+    SkIRect where;
+    if (region_area(mDamage) > 0.05 * width * height && find_move(mImpl->last, now.ops, d)
+        && diff_moved(mImpl->last, mImpl->lastWhole, now.ops, now.whole, d, size, movedDamage, where) && region_area(movedDamage) < 0.7 * region_area(mDamage))
+    {
+      mDamage = movedDamage;
+      SkIRect core = where;
+      if (!core.intersect(where.makeOffset(d.fX, d.fY))) core.setEmpty();
+      for (int i = 0; i < kBuffers; ++i)
+      {
+        // What was stale moves with the pixels.
+        SkRegion inside(mStale[i]), moved;
+        inside.op(where, SkRegion::kIntersect_Op);
+        inside.translate(d.fX, d.fY, &moved);
+        moved.op(core, SkRegion::kIntersect_Op);
+        mStale[i].op(where, SkRegion::kDifference_Op);
+        mStale[i].op(moved, SkRegion::kUnion_Op);
+        mMoves[i].push_back({ where, d });
+      }
+    }
     // Areas that can't be painted in part, such as a filter's.
     for (bool grew = true; grew;)
     {
@@ -550,7 +897,9 @@ bool glint_partial_painter::record(int width, int height, float scale, SkColor c
     for (auto& s : mStale) s.op(mDamage, SkRegion::kUnion_Op);
   }
   mImpl->last = std::move(now.ops);
+  mImpl->lastWhole = std::move(now.whole);
   mImpl->objects.sweep();
+  mImpl->pictures.sweep();
   if (!mDamage.isEmpty()) mShown = false;
   return !mShown;
 }
@@ -558,6 +907,24 @@ bool glint_partial_painter::record(int width, int height, float scale, SkColor c
 void glint_partial_painter::paint(int i, SkCanvas& canvas)
 {
   if (!mPicture) return;
+  if (!mMoves[i].empty())
+  {
+    SkPixmap px;
+    if (!canvas.peekPixels(&px) || px.info().bytesPerPixel() != 4) mStale[i].setRect(mSize);
+    else
+      for (const auto& m : mMoves[i])
+      {
+        SkIRect to = m.area;
+        if (!to.intersect(m.area.makeOffset(m.by.fX, m.by.fY)) || !to.intersect(SkIRect::MakeWH(px.width(), px.height()))) continue;
+        const size_t bytes = static_cast<size_t>(to.width()) * 4;
+        for (int k = 0; k < to.height(); ++k)
+        {
+          const int y = m.by.fY > 0 ? to.bottom() - 1 - k : to.top() + k;
+          std::memmove(px.writable_addr(to.left(), y), px.addr(to.left() - m.by.fX, y - m.by.fY), bytes);
+        }
+      }
+    mMoves[i].clear();
+  }
   if (!mStale[i].isEmpty())
   {
     // Playback runs every op that touches the bounds of the clip, blurs

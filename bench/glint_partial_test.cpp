@@ -240,7 +240,6 @@ int main()
     std::mt19937 rng(11);
     const char* classes[] = { "on", "now", "faded", "turned", "grad", "inset", "wide" };
     int worst = 0;
-    if (std::getenv("NOCACHE")) glint_element::sPaintCache = false;
     for (int frame = 0; frame < 200; ++frame)
     {
       for (int k = rng() % 3; k >= 0; --k)
@@ -282,15 +281,19 @@ int main()
     drawn();
     int most = 0, worst = 0;
     float scrolled = 0;
+    double area = 0;
     for (int frame = 0; frame < 30; ++frame)
     {
       p.doc.OnMouseWheel(100, 100, 0, frame < 20 ? 1.5f : -2.f, {}, true);
       most = std::max(most, drawn());
+      area = std::max(area, p.damaged());
       if (frame == 19) scrolled = p.doc.querySelectorAll("#s")[0]->mScrollTop;
       worst = std::max(worst, p.fromWhole(0).most);
     }
     std::printf("      scroller: %d elements, at most %d drawn a scroll frame, scrolled %g px\n", all, most, scrolled);
-    check("a scroll draws few elements and looks drawn whole", scrolled > 10 && most * 10 < all && worst <= 1);
+    check("a scroll draws few elements and looks drawn whole", scrolled > 10 && most * 10 < all && worst == 0);
+    std::printf("      a scroll frame repaints at most %.1f%%\n", 100 * area);
+    check("and moves what scrolled, repainting little", area < 0.15);
   }
   Fixture g(false);
   for (auto* c : g.doc.querySelectorAll(".c")) toggle(c, "now");
