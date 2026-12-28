@@ -1581,6 +1581,57 @@ int main()
     expect(p, "the page keeps working", "n", "15");
   }
   {
+    // var() in @keyframes takes the animated element's variables, also after they change.
+    Page p;
+    glint_html_load_string(p.doc, R"(<style>body { margin: 0 } #w { --c: #ff0000; --w: 40px; } #w.night { --c: #0000ff; --w: 70px; }
+      @keyframes flash { from, to { background-color: var(--c); width: var(--w); } }
+      div div { height: 20px; width: 10px; background-color: #00ff00; animation: flash 10s linear infinite; }</style>
+      <div id=w><div id=a></div><div id=b></div></div>)");
+    SkBitmap b;
+    b.allocN32Pixels(100, 40);
+    SkCanvas c(b);
+    const auto draw = [&] { p.doc.updateStyleAndLayout(); c.clear(SK_ColorWHITE); p.doc.DrawToCanvas(c); };
+    const auto at = [&](int x, int y) {
+      char hex[8];
+      std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
+      return std::string(hex);
+    };
+    draw();
+    const auto row = [&](int y) { return at(5, y) + " " + at(35, y) + " " + at(65, y); };
+    check(p, ("a color and a length from variables: " + row(5)).c_str(), row(5) == "ff0000 ff0000 ffffff");
+    p.js->eval("document.getElementById('w').classList.add('night')");
+    draw();
+    check(p, ("a theme switch: " + row(5)).c_str(), row(5) == "0000ff 0000ff 0000ff");
+    p.js->eval("document.getElementById('b').style.setProperty('--c', '#ffff00')");
+    draw();
+    check(p, ("a variable of its own: " + row(25)).c_str(), row(25) == "ffff00 ffff00 ffff00" && row(5) == "0000ff 0000ff 0000ff");
+    p.js->eval("document.getElementById('w').style.setProperty('--c', '#00ffff')");
+    draw();
+    check(p, ("set on the parent: " + row(5) + " " + row(25)).c_str(), row(5) == "00ffff 00ffff 00ffff" && row(25) == "ffff00 ffff00 ffff00");
+  }
+  {
+    // A flash: one 0% stop, written with the background shorthand, fades to the element's own color.
+    static auto clock = std::chrono::steady_clock::now();
+    gGlintAnimationClock = [] { return clock; };
+    Page p;
+    glint_html_load_string(p.doc, R"(<style>body { margin: 0 } #a { --c: #ff0000; width: 20px; height: 20px; background: #000000; }
+      @keyframes hit { 0% { background: var(--c); color: var(--c); } } #a.on { animation: hit 400ms linear; }</style><div id=a></div>)");
+    SkBitmap b;
+    b.allocN32Pixels(40, 40);
+    SkCanvas c(b);
+    const auto red = [&] { p.doc.updateStyleAndLayout(); c.clear(SK_ColorWHITE); p.doc.DrawToCanvas(c); return static_cast<int>(SkColorGetR(b.getColor(5, 5))); };
+    red();
+    p.js->eval("document.getElementById('a').classList.add('on')");
+    const int start = red();
+    for (int i = 0; i < 2; ++i) { clock += std::chrono::milliseconds(100); red(); }
+    const int half = red();
+    for (int i = 0; i < 3; ++i) { clock += std::chrono::milliseconds(100); red(); }
+    const int end = red();
+    check(p, ("from the stop to its own: " + std::to_string(start) + " " + std::to_string(half) + " " + std::to_string(end)).c_str(),
+          start > 230 && half > 100 && half < 155 && end == 0);
+    gGlintAnimationClock = nullptr;
+  }
+  {
     Page p;
     expect(p, "a script runs in a built document", "document.readyState", "complete");
     expect(p, "navigator: who, and no device features", "typeof navigator + ' ' + navigator.userAgent.includes('glint') + ' ' + navigator.language"

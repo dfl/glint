@@ -4168,6 +4168,44 @@ private:
       _processKeyframes(sheet);
   }
 
+  /** The animatable properties that `decls` declare, serialised. Only declared
+   *  ones, as in browsers: a default value (a background of "#00000000") would
+   *  overwrite the element's own every frame; undeclared ones fall back to the
+   *  cascade or the adjacent stop. */
+  static void _keyframeProperties(const std::vector<GlintCssDeclaration>& decls,
+                                  std::unordered_map<std::string, std::string>& out)
+  {
+    static const std::unordered_set<std::string> shorthands = { "background", "border", "border-top", "border-right",
+      "border-bottom", "border-left", "border-radius", "outline", "padding", "margin", "inset", "gap", "font" };
+    glint_style tmp;
+    GlintCssApply::apply(decls, tmp);
+    std::unordered_set<std::string> declared;
+    for (const auto& decl : decls) declared.insert(decl.property);
+    for (const auto& key : glint_animatable_keys())
+    {
+      // background-color from background, ...
+      bool set = declared.count(key) != 0;
+      for (size_t dash = key.rfind('-'); !set && dash != std::string::npos && dash > 0; dash = key.rfind('-', dash - 1))
+        set = shorthands.count(key.substr(0, dash)) && declared.count(key.substr(0, dash));
+      if (!set) continue;
+      std::string val = glint_style_get_by_name(tmp, key);
+      if (!val.empty()) out[key] = std::move(val);
+    }
+  }
+  /** A stop's var() declarations with an element's variables. */
+  static void _resolveKeyframeStop(glint_keyframe_stop& stop, const GlintCssVars* vars)
+  {
+    std::vector<GlintCssDeclaration> decls;
+    for (const auto& [property, value] : stop.dynamic)
+    {
+      GlintCssDeclaration d;
+      d.property = property;
+      d.value = value;
+      if (GlintCssValues::resolve(d.value, vars)) decls.push_back(std::move(d));
+    }
+    _keyframeProperties(decls, stop.properties);
+  }
+
   /** Scan one stylesheet for @keyframes at-rules and add them to `mKeyframeRegistry_`.
    *  Each stop's declared properties are serialised via glint_style_get_by_name()
    *  so that glint_keyframe_apply() can interpolate them using the existing lerp
@@ -4206,25 +4244,13 @@ private:
         if (child.kind != GlintCssAtRule::ChildRule::Kind::QUALIFIED || !child.qualified)
           continue;
 
-        // Resolve the declared properties into a temporary style so we can
-        // serialise them back via glint_style_get_by_name().
-        glint_style tmp;
-        GlintCssApply::apply(child.qualified->declarations, tmp);
-
-        // Build a set of the CSS property names that are EXPLICITLY declared in
-        // this keyframe stop rule.  Only these properties will be stored in the
-        // stop; un-declared properties must not appear in stop.properties because
-        // glint_keyframe_apply iterates hi->properties and writes every entry to
-        // computedStyle — if default-valued undeclared properties (e.g. the
-        // default backgroundColor "#00000000") were stored, the animation would
-        // overwrite CSS-cascaded values (e.g. the element's actual background-color)
-        // with their C++ defaults every frame, making the element visually wrong.
-        // This matches browser behaviour: only declared properties participate in
-        // keyframe interpolation; undeclared ones fall back to the underlying
-        // cascade or the adjacent stop's value at interpolation time.
-        std::unordered_set<std::string> declaredCssProps;
+        // Declarations with var() wait for the element's variables.
+        std::vector<GlintCssDeclaration> fixed;
+        std::vector<std::pair<std::string, std::string>> dynamic;
         for (const auto& decl : child.qualified->declarations)
-          declaredCssProps.insert(decl.property);
+          if (GlintCssValues::isCustom(decl.property)) continue;
+          else if (GlintCssValues::usesVars(decl.value)) dynamic.emplace_back(decl.property, decl.value);
+          else fixed.push_back(decl);
 
         // The stop selector sits in child.qualified->prelude ("from", "to", "0%", ...).
         // A single child rule may list multiple stops: "0%, 100%".
@@ -4251,19 +4277,15 @@ private:
 
           glint_keyframe_stop stop;
           stop.offset = std::max(0.f, std::min(1.f, offset));
-          for (const auto& key : glint_animatable_keys())
-          {
-            // Only store explicitly declared properties — never store default
-            // values for properties that were not listed in the CSS stop rule.
-            if (declaredCssProps.count(key) == 0) continue;
-            const std::string val = glint_style_get_by_name(tmp, key);
-            if (!val.empty())
-              stop.properties[key] = val;
-          }
+          _keyframeProperties(fixed, stop.properties);
+          stop.dynamic = dynamic;
+          if (!dynamic.empty()) kf.resolve = _resolveKeyframeStop;
           kf.stops.push_back(std::move(stop));
         }
       }
 
+      static unsigned serial = 0;
+      kf.serial = ++serial;
       // Sort stops ascending by offset.
       std::sort(kf.stops.begin(), kf.stops.end(),
         [](const glint_keyframe_stop& a, const glint_keyframe_stop& b) {

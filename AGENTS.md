@@ -60,9 +60,11 @@ for it.
 
 - `var()`, `color-mix(in srgb, ...)`, `calc()`, `min()`, `max()`, `clamp()` (also over
   `%` and `vh` together with `px`), `::before`, `::after` and `display: grid`
-  work, also `grid-template-areas` with `grid-area: name`. Limits: no `var()` in
-  `@keyframes`, no named grid lines, no `grid-auto-flow: column`, only `srgb` in
-  `color-mix()`.
+  work, also `grid-template-areas` with `grid-area: name`. Limits: no named grid
+  lines, no `grid-auto-flow: column`, only `srgb` in `color-mix()`.
+- `var()` in `@keyframes` takes the animated element's variables, also after they
+  change (a theme). A rule without a `0%` or `100%` stop runs from or to the
+  element's own value; shorthands such as `background` animate their longhands.
 - `background-size`, `-position` and `-repeat` lists apply to gradient layers one
   by one; the `background` shorthand resets them.
 - `background: url(a.png) -20px 0 / 80px auto`, also as a layer under gradients,

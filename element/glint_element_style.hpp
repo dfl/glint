@@ -44,6 +44,35 @@
    *  Null when no document registry exists (standalone element). */
   const glint_keyframe_registry* mKeyframeRegistryPtr_ = nullptr;
 
+  /** @keyframes with var(), resolved with this element's variables; again
+   *  when those or the rule change. */
+  struct resolved_keyframes
+  {
+    unsigned serial = 0;
+    std::shared_ptr<const std::map<std::string, std::string>> vars;
+    glint_keyframe_rule rule;
+  };
+  mutable std::unordered_map<std::string, resolved_keyframes> mResolvedKeyframes_;
+
+  /** The @keyframes rule an animation plays here; null when there is none. */
+  const glint_keyframe_rule* _keyframes(const std::string& name) const
+  {
+    if (!mKeyframeRegistryPtr_) return nullptr;
+    const auto it = mKeyframeRegistryPtr_->find(name);
+    if (it == mKeyframeRegistryPtr_->end()) return nullptr;
+    const auto& rule = it->second;
+    if (!rule.resolve) return &rule;
+    auto& r = mResolvedKeyframes_[name];
+    if (r.serial != rule.serial || r.vars != mVars_)
+    {
+      r.serial = rule.serial;
+      r.vars = mVars_;
+      r.rule = rule;
+      for (auto& stop : r.rule.stops) rule.resolve(stop, mVars_.get());
+    }
+    return &r.rule;
+  }
+
   /** Cached parse of the merged `animation:` string. Re-parsed on change. */
   std::string                       mLastAnimStr_;
   std::vector<glint_animation_spec>  mParsedAnimSpecs_;
@@ -307,9 +336,9 @@
       if (!mKeyframeRegistryPtr_) return false;
       for (const auto& a : mActiveAnimations_)
       {
-        const auto it = mKeyframeRegistryPtr_->find(a.spec.name);
-        if (it == mKeyframeRegistryPtr_->end()) continue;   // unknown name animates nothing
-        for (const auto& stop : it->second.stops)
+        const auto* rule = _keyframes(a.spec.name);
+        if (!rule) continue;   // unknown name animates nothing
+        for (const auto& stop : rule->stops)
           for (const auto& [key, val] : stop.properties)
             if (!paintOnly(key, val, val)) return false;
       }
@@ -331,8 +360,8 @@
       {
         if (entry.finished && !entry.spec.fillForwards) continue;
         if (entry.delayLeft > 0.f) continue;
-        glint_keyframe_apply(*mKeyframeRegistryPtr_, entry.spec.name,
-                             _animationT(entry), entry.spec.easing, target);
+        if (const auto* rule = _keyframes(entry.spec.name))
+          glint_keyframe_apply(*rule, _animationT(entry), entry.spec.easing, target);
       }
     }
     for (const auto& entry : mActiveTransitions_)
@@ -447,8 +476,8 @@
       }
 
       // ── Apply keyframe stops at the normalised t ──────────────────────────────
-      glint_keyframe_apply(*mKeyframeRegistryPtr_, entry.spec.name,
-                           _animationT(entry), entry.spec.easing, target);
+      if (const auto* rule = _keyframes(entry.spec.name))
+        glint_keyframe_apply(*rule, _animationT(entry), entry.spec.easing, target);
 
       if (!entry.finished) anyActiveAnim = true;
     }
