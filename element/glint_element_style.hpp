@@ -103,6 +103,7 @@
     }
 
     mTickFrame_ = sStyleFrame;
+    ++glint_perf().styleChecks;
 
     // Incremental style: nothing the merge reads changed since the last tick
     // merge, and computedStyle still holds that merge -> nothing to do (no
@@ -698,6 +699,18 @@
       H.f(cw); H.f(ch);
     }
     return H.h | 1ull;   // never 0 (0 = unknown)
+  }
+
+  /** Set by _requestStyleCheck(): see tickTransitionsAll(). */
+  bool mStyleCheck_ = true;
+  bool mStyleCheckSubtree_ = false;
+
+  /** Debug check for a node the tick did not look at: its inputs must be the
+   *  ones its computedStyle was merged from. */
+  void _verifyUncheckedStyle() const
+  {
+    if (!sVerifyIncrementalStyle || mComputedInputHash_ == 0) return;
+    if (_styleInputHash() != mComputedInputHash_) ++glint_perf().styleVerifyFailures;
   }
 
   /** True when computedStyle is known to equal a fresh merge (+ no animation). */

@@ -75,6 +75,7 @@ glint_html_result glint_html_append(glint_element* parent, std::string_view html
  * Make `doc` behave as a browser's window. Call it before loading a web page:
  * CSS flex defaults, a <body> that is a block (glint's windows start as a flex
  * column, which would squeeze the page into the window) and that scrolls.
+ * Styles are then written as in a page (glint_document::mStyleWritesTracked).
  */
 void glint_html_use_as_page(glint_document& doc);
 
