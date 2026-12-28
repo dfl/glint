@@ -592,7 +592,13 @@
       const char* p = v.data();
       size_t k = 0;
       for (; k + 8 <= n; k += 8) { uint64_t w; std::memcpy(&w, p + k, 8); mix(w); }
-      if (k < n) { uint64_t w = 0; std::memcpy(&w, p + k, n - k); mix(w); }
+      if (k < n)
+      {
+        // Byte by byte: a memcpy of a variable length is a library call.
+        uint64_t w = 0;
+        for (size_t i = 0; k + i < n; ++i) w |= static_cast<uint64_t>(static_cast<unsigned char>(p[k + i])) << (8 * i);
+        mix(w);
+      }
     }
     void c(const glint_color& v)
     {
@@ -633,12 +639,12 @@
     H.s(st.strokeLinecap); H.s(st.strokeLinejoin);
     H.f(st.strokeMiterlimit); H.of(st.strokeOpacity); H.f(st.strokeWidth);
     H.b(st.boxShadow.isSet);
-    if (st.boxShadow.isSet) H.s(st.boxShadow.toString());
+    if (st.boxShadow.isSet) H.s(st.boxShadow.text());
     H.b(st.shadowEnabled); H.c(st.shadowColor);
     H.f(st.shadowOffsetX); H.f(st.shadowOffsetY); H.f(st.shadowBlur);
     H.f(st.shadowSpread); H.b(st.shadowInset);
     H.l(st.fontSize); H.f(st.lineHeight); H.f(st.lineHeightPx);
-    H.s(st.fontFamily); H.s(st.fontStyle); H.s(st.letterSpacing); H.s(st.textTransform); H.s(st.textShadow); H.s(st.textOverflow); H.i(static_cast<int>(st.fontInherit)); H.s(st.boxShadow.toString()); H.of(st.fontWeight);
+    H.s(st.fontFamily); H.s(st.fontStyle); H.s(st.letterSpacing); H.s(st.textTransform); H.s(st.textShadow); H.s(st.textOverflow); H.i(static_cast<int>(st.fontInherit)); H.of(st.fontWeight);
     H.i(static_cast<int>(st.textAlign.value)); H.s(st.verticalAlign);
     H.s(st.textDecoration); H.c(st.selectionColor);
     H.side(st.paddingTop); H.side(st.paddingRight); H.side(st.paddingBottom); H.side(st.paddingLeft);
