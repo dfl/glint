@@ -407,10 +407,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   # Do not force SK_TRIVIAL_ABI in consuming TUs or ARM64 callers will return
   # sk_sp<T> in x0 while the library expects an SRET pointer in x8.
 
-  foreach(_skia_lib skia svg skshaper skparagraph skunicode_core skunicode_icu)
+  # No skunicode_icu: glint calls no ICU code, but the archive's 10 MB data
+  # table is marked no-dead-strip and would be kept in every binary.
+  # skshaper still refers to ICU from code glint never calls; dead-stripping
+  # drops that code, so the link needs no ICU.
+  foreach(_skia_lib skia svg skshaper skparagraph skunicode_core)
     target_link_libraries(glint_host_mac INTERFACE
       "${_SKIA_LIB_DIR}/lib${_skia_lib}.a")
   endforeach()
+  target_link_options(glint_host_mac INTERFACE "LINKER:-dead_strip")
 
   target_link_libraries(glint_host_mac INTERFACE
     "-framework Metal"
