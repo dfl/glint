@@ -675,8 +675,8 @@ double region_area(const SkRegion& r)
   return a;
 }
 
-// The most common whole-pixel move of ops that look the same but moved, if
-// enough did: a scroll.
+// The most common whole-pixel move of ops that look the same but moved: a
+// scroll.
 bool find_move(const std::vector<op>& was, const std::vector<op>& now, SkIPoint& d)
 {
   std::unordered_map<uint64_t, size_t> first;   // moved hash -> an op in was
@@ -697,7 +697,7 @@ bool find_move(const std::vector<op>& was, const std::vector<op>& now, SkIPoint&
     const uint64_t key = static_cast<uint64_t>(static_cast<uint32_t>(dx)) << 32 | static_cast<uint32_t>(dy);
     if (const int n = ++votes[key]; n > best) { best = n; d = { dx, dy }; }
   }
-  return best >= 8;
+  return best > 0;   // a wrong guess costs only time: it is used if it paints less
 }
 
 // The damage if the pixels of `area` move by d first (paint() does that), and

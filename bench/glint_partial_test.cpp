@@ -270,7 +270,8 @@ int main()
     for (int i = 0; i < 60; ++i)
       rows += "<div class=\"row\"><span class=\"t\">Row " + std::to_string(i) + "</span><div class=\"c on\"></div><div class=\"c now\"></div></div>";
     Fixture p(false, true, std::string(kPage).substr(0, std::string(kPage).find("</style>") + 8)
-                             + "<div id=\"s\" style=\"overflow:auto; height:260px\">" + rows + "</div>");
+                             + "<div id=\"s\" style=\"overflow:auto; height:260px\"><div style=\"margin:30px; height:500px; border-radius:30px;"
+                             " background:#456; box-shadow:0 18px 40px rgba(0,0,0,.3)\"></div>" + rows + "</div>");
     const auto drawn = [&] {
       const auto before = glint_perf().elementsDrawn;
       p.record();
@@ -304,6 +305,27 @@ int main()
   glint_shadow_cache::enabled = true;
   std::printf("      cached shadows: %d pixels differ, by up to %d\n", shadows.pixels, shadows.most);
   check("cached shadows look like Skia's", shadows.most <= 3);
+  {
+    // A box larger than the cache keeps: nine slices of a narrower one.
+    glint_document big{ glint_rect(0, 0, 700, 600), nullptr, [] {} };
+    glint_html_load_string(big, "<style>body{margin:0;background:#c84}#b{margin:40px;width:600px;height:900px;border-radius:48px 48px 40px 40px;"
+                                "background:#e96;box-shadow:0 18px 40px rgba(70,30,10,.28)}</style><div id=b></div>");
+    big.devicePixelRatio = 2.f;
+    SkBitmap a, b;
+    for (auto* x : { &a, &b }) x->allocPixels(SkImageInfo::Make(1400, 1200, kBGRA_8888_SkColorType, kPremul_SkAlphaType));
+    for (bool cached : { true, false })
+    {
+      glint_shadow_cache::enabled = cached;
+      SkCanvas c(cached ? a : b);
+      c.clear(SK_ColorBLACK);
+      c.scale(2, 2);
+      big.DrawToCanvas(c);
+    }
+    glint_shadow_cache::enabled = true;
+    const auto d = Fixture::compare(a, b);
+    std::printf("      a large cached shadow: %d pixels differ, by up to %d\n", d.pixels, d.most);
+    check("a large cached shadow looks like Skia's", d.most <= 3);
+  }
   std::printf(gFailures ? "%d failed\n" : "all passed\n", gFailures);
   return gFailures != 0;
 }
