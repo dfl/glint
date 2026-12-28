@@ -632,6 +632,12 @@ public:
    *  reflow. Any subclass is conservatively treated as a component. */
   virtual bool _isPlainElement() const { return typeid(*this) == typeid(glint_element); }
 
+  /** Laid out as a plain element: no Layout() of its own, no state but its
+   *  style and text that changes its layout. Incremental layout can skip it
+   *  when unchanged, and sizes measured in a pass stay valid after it is laid
+   *  out. Components like that say true. */
+  virtual bool _laysOutAsPlain() const { return _isPlainElement(); }
+
   /** Earliest time the next heartbeat-driven redraw should occur.
    *  Default is max() so idle nodes never wake the host timer on their own. */
   virtual std::chrono::steady_clock::time_point nextPeriodicRedrawTime() const
@@ -2850,7 +2856,7 @@ public:
    *  parent has already queried childPrefH/W with stale computedStyle. */
   virtual void tickTransitionsAll()
   {
-    mUnderComponent = mParent && (!mParent->_isPlainElement() || mParent->mUnderComponent);
+    mUnderComponent = mParent && (!mParent->_laysOutAsPlain() || mParent->mUnderComponent);
     tickTransitions();
     mSkipNextTick_ = true;
     for (auto& ch : mChildren)
