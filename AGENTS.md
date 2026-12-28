@@ -191,7 +191,7 @@ for it.
 - Boxes sit on whole pixels, so a column of fractional heights can end a few pixels
   higher or lower than in a browser.
 - Scripts get `ResizeObserver` (border box, checked after each pump, event and
-  resize), `MutationObserver` (attributes set through the DOM only; no `childList`),
+  resize once laid out: never forces a layout, waits for the frame's), `MutationObserver` (attributes set through the DOM only; no `childList`),
   `<dialog>` (`show`, `showModal`, `close`, `method="dialog"` forms, Escape; no top
   layer or `::backdrop`) and a `navigator` without device features. A script runs
   after the document is built (`document.readyState` is `'complete'`) and

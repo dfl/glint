@@ -1330,6 +1330,27 @@ int main()
     expect(p, "nor once disconnected", "log.length", "2");
   }
   {
+    // Observed sizes are read after the page's layout: a click whose listeners
+    // write the page lays out once, in its frame, not after each event.
+    Page p("<button id=a style='width:80px;height:20px'>go</button><div id=b style='width:10px;height:10px'></div><span id=t>x</span>");
+    p.js->eval("var seen = 0; var ro = new ResizeObserver(() => seen++); ro.observe(document.getElementById('b'));"
+               "var a = document.getElementById('a'), n = 0;"
+               "for (const k of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])"
+               "  a.addEventListener(k, () => { document.getElementById('t').textContent = 'x' + n++; });");
+    p.js->pump();
+    p.doc.updateStyleAndLayout();
+    const auto r = p.el("a")->mRect;
+    const auto before = glint_perf().layoutPasses;
+    p.click(r.MW(), r.MH());
+    p.doc.updateStyleAndLayout();   // the frame
+    const int layouts = static_cast<int>(glint_perf().layoutPasses - before);
+    check(p, ("a click lays out once, not per event (" + std::to_string(layouts) + ")").c_str(), layouts <= 2);
+    p.js->eval("document.getElementById('b').style.width = '30px'");
+    p.doc.updateStyleAndLayout();
+    p.js->pump();
+    expect(p, "and the observer still sees a new size after the frame", "seen", "2");
+  }
+  {
     // A stretched item's cross size is definite (Flexbox 9.8): % sizes inside resolve against it.
     // A canvas whose % height can't resolve yet takes its bitmap's aspect ratio (CSS 2.1 10.6.2),
     // so a page that sizes the bitmap from the box never grows the box.

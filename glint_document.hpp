@@ -1792,6 +1792,7 @@ public:
         if (!life.expired()) el->_runLayout(g);
     }
     mPendingLocalLayouts.clear();
+    if (onLaidOut) onLaidOut();
   }
 
   void _finishFrameStats()
@@ -2118,6 +2119,13 @@ public:
   // the old boxes, to the wrong element. Like a browser, bring style and
   // layout up to date before hit-testing; nothing to do when nothing changed.
   void layoutIfNeeded() { _layoutBeforeHitTest(); }
+  /** Whether a layout is due (reading a rect now would run one). */
+  bool layoutPending() const
+  {
+    return mLayoutDirty || !mPendingChildListRestyles.empty() || !mPendingHasChecks.empty() || !mPendingLocalLayouts.empty();
+  }
+  /** Called after each style and layout pass. */
+  std::function<void()> onLaidOut;
   void _layoutBeforeHitTest()
   {
     if (mInTickAndLayout || mNoLayoutBeforeHitTest) return;
