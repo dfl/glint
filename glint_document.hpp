@@ -3047,9 +3047,9 @@ private:
         if (which == 2 && el->mChildren.back().get() != box) el->insertBefore(box, nullptr);
         _applyCssToElement(box);
       }
-      // In a flex or grid container the text is an item among those boxes.
-      const auto display = el->mergedStyleForLayout().display;
-      if (el->innerText.empty() || !(glint_element::_isFlexDisplay(display) || glint_element::_isGridDisplay(display))) continue;
+      // The text is a run among those boxes: an item of a flex or grid
+      // container, else inline content between them.
+      if (el->innerText.empty()) continue;
       glint_element* before = nullptr;
       bool items = false;
       for (auto& c : el->mChildren)
@@ -3061,6 +3061,7 @@ private:
       if (!items) continue;
       auto* run = new glint_element();
       run->typeNameOverride = "#text";
+      run->style.display = "inline";
       run->innerText = el->innerText;
       el->innerText.clear();
       el->insertBefore(run, before);

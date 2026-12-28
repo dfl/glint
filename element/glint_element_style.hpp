@@ -751,6 +751,8 @@
 
     // Colors & opacity
     _IW_C(color);  _IW_C(backgroundColor);  _IW_OF(opacity);
+    if (style.backgroundCurrentColor) r.backgroundCurrentColor = true;
+    else if (!ceq(style.backgroundColor.value, sD.backgroundColor.value)) r.backgroundCurrentColor = false;
     // Background gradient / img
     if (!style.backgroundGradient.empty())  r.backgroundGradient = style.backgroundGradient;
     if (!style.backgroundGradient.empty() || !style.backgroundImage.empty()) r.backgroundLayers.clear();
@@ -990,6 +992,8 @@
                                          rootFontPx, viewportW, viewportH, containerW, containerH);
     }
 
+    if (r.backgroundCurrentColor) r.backgroundColor = r.color;
+    if (mPseudo && r.display.empty()) r.display = "inline";   // ::before / ::after, as in CSS
     return r;
   }
 

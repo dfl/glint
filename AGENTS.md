@@ -65,6 +65,9 @@ for it.
 - `var()` in `@keyframes` takes the animated element's variables, also after they
   change (a theme). A rule without a `0%` or `100%` stop runs from or to the
   element's own value; shorthands such as `background` animate their longhands.
+- `::before` and `::after` are inline unless their rules say otherwise, and flow on
+  a line with the element's own text. `background: currentColor` is the element's
+  color. A button's lines sit in the middle of its height.
 - `background-size`, `-position` and `-repeat` lists apply to gradient layers one
   by one; the `background` shorthand resets them.
 - `background: url(a.png) -20px 0 / 80px auto`, also as a layer under gradients,

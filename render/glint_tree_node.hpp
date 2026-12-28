@@ -57,7 +57,7 @@ inline glint_style_info glint_style_serialize(const glint_style& s)
 
     // ── Color / opacity ──────────────────────────────────────────────────────
     m["color"]            = hexColor(s.color.value);
-    m["background-color"] = hexColor(s.backgroundColor.value);
+    m["background-color"] = s.backgroundCurrentColor ? std::string("currentcolor") : hexColor(s.backgroundColor.value);
     m["opacity"]          = ftos(s.opacity);
 
     // ── Gradient background ──────────────────────────────────────────────────

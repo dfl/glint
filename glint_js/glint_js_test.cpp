@@ -1632,6 +1632,44 @@ int main()
     gGlintAnimationClock = nullptr;
   }
   {
+    // An empty inline-block ::before in currentColor, cut to a triangle, before a label in a
+    // flex column; an ::after arrow after a button's label.
+    Page p;
+    p.doc.mCanvas.style.display = "flex";   // as glint's windows start
+    p.doc.mCanvas.style.flexDirection = "column";
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, R"(<style>body { margin: 0; color: #000; font-size: 16px; }
+      .key { display: flex; flex-direction: column; align-items: center; width: 100px; padding: 0; border: 0; color: #0000ff; background: #fff; font-size: 16px; font-weight: 800; }
+      .go::before { content: ''; display: inline-block; width: .7em; height: .8em; margin-right: .4em; background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+      .toggle { display: block; width: 200px; min-height: 36px; padding: 0; border: 0; text-align: left; font-size: 16px; }
+      .toggle::after { content: " \25B2"; }</style>
+      <button class=key id=k><span class=go id=go>GO</span><span id=sub>SPACE</span></button><button class=toggle id=t>EFFECTS</button>)");
+    SkBitmap b;
+    b.allocN32Pixels(200, 120);
+    SkCanvas c(b);
+    c.clear(SK_ColorWHITE);
+    p.doc.DrawToCanvas(c);
+    const auto* go = p.el("go");
+    const glint_element* tri = nullptr;
+    const glint_element* label = nullptr;
+    for (const auto& ch : go->mChildren) (ch->mPseudo == 1 ? tri : label) = ch.get();
+    const auto r = tri ? tri->GetPaintRECT() : glint_rect();
+    const auto px = [&](float x, float y) { return b.getColor(static_cast<int>(x), static_cast<int>(y)) & 0xffffff; };
+    check(p, ("the triangle is .7em x .8em and drawn in the color: " + std::to_string(r.W()) + " " + std::to_string(r.H())).c_str(),
+          tri && std::fabs(r.W() - 11.2f) < 0.01f && std::fabs(r.H() - 12.8f) < 0.01f && px(r.L + 2, r.T + r.H() / 2) == 0x0000ff && px(r.R - 2, r.T + 2) == 0xffffff);
+    check(p, "the label follows it on its line", label && label->GetPaintRECT().L >= r.R + 6.f && label->GetPaintRECT().T <= r.T);
+    check(p, "the next line comes below", p.el("sub")->GetPaintRECT().T >= go->GetPaintRECT().B && go->GetPaintRECT().B >= r.B);
+    const auto* t = p.el("t");
+    const glint_element* arrow = nullptr;
+    const glint_element* text = nullptr;
+    for (const auto& ch : t->mChildren) (ch->mPseudo == 2 ? arrow : text) = ch.get();
+    check(p, "the arrow comes after the label, on its line", arrow && text && arrow->GetPaintRECT().L >= text->GetPaintRECT().R - 1.f
+          && arrow->GetPaintRECT().T == text->GetPaintRECT().T);
+    const auto tr = text ? text->GetPaintRECT() : glint_rect();
+    check(p, "in the middle of the button's height", std::fabs((tr.T + tr.B) * 0.5f - (t->GetPaintRECT().T + t->GetPaintRECT().B) * 0.5f) <= 1.f);
+    expect(p, "the label stays the button's text", "document.getElementById('t').textContent", "EFFECTS");
+  }
+  {
     Page p;
     expect(p, "a script runs in a built document", "document.readyState", "complete");
     expect(p, "navigator: who, and no device features", "typeof navigator + ' ' + navigator.userAgent.includes('glint') + ' ' + navigator.language"
