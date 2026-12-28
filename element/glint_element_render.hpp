@@ -164,11 +164,11 @@
                               rect.R - in + s.shadowOffsetX, rect.B - in + s.shadowOffsetY);
     const SkRRect inner = _shadowShape(border, box, rect, thin);
     const bool open = holeRect.W() > 0.f && holeRect.H() > 0.f;
-    const float far = std::abs(s.shadowOffsetX) + std::abs(s.shadowOffsetY) + 3.f * s.shadowBlur + 1.f;
+    const float reach = std::abs(s.shadowOffsetX) + std::abs(s.shadowOffsetY) + 3.f * s.shadowBlur + 1.f;
 
     SkPath shadowRing;
     shadowRing.setFillType(SkPathFillType::kEvenOdd);
-    shadowRing.addRect(SkRect::MakeLTRB(rect.L - far, rect.T - far, rect.R + far, rect.B + far));
+    shadowRing.addRect(SkRect::MakeLTRB(rect.L - reach, rect.T - reach, rect.R + reach, rect.B + reach));
     if (open) shadowRing.addRRect(_shadowShape(border, box, holeRect, thin - in));
 
     SkPaint paint;

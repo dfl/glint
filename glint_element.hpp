@@ -176,7 +176,7 @@ public:
 
   static void resetRenderTimingProfile()
   {
-    sRenderTimingProfile_ = {};
+    _renderTimingProfile() = {};
   }
 
   /** Turn per-phase / per-subtree paint profiling on or off for this thread.
@@ -190,7 +190,7 @@ public:
 
   static glint_render_timing_profile snapshotRenderTimingProfile()
   {
-    return sRenderTimingProfile_;
+    return _renderTimingProfile();
   }
 
   // ── Public fields ──────────────────────────────────────────────────────────
@@ -473,6 +473,9 @@ public:
   // is not reachable by keyboard navigation.  Defaults to true for interactive
   // controls; glint_element sets it to false during tree finalization.
   bool mTabStop = true;
+
+  /** Has a tabindex attribute: a click on its content focuses it too. */
+  bool mHasTabIndex = false;
 
   // Simple parameter value storage for host-integrated controls.
   // Populated by SetValue(); read by GetValue(). Subclasses may override both.
@@ -1069,11 +1072,21 @@ public:
       {
         if (a.second == value) return;
         a.second = std::move(value);
+        _tabIndexChanged(name, &a.second);
         _onAttributeChanged();
         return;
       }
     mAttributes.emplace_back(name, std::move(value));
+    _tabIndexChanged(name, &mAttributes.back().second);
     _onAttributeChanged();
+  }
+
+  /** 0 and up: in the Tab order (that of the tree); -1: focused by clicks and scripts only. */
+  void _tabIndexChanged(const std::string& name, const std::string* value)
+  {
+    if (name != "tabindex" || (!value && !mHasTabIndex)) return;
+    mHasTabIndex = mAcceptsFocus = value != nullptr;
+    mTabStop     = !value || std::strtol(value->c_str(), nullptr, 10) >= 0;
   }
 
   void removeAttribute(const std::string& name)
@@ -1082,6 +1095,7 @@ public:
       if (it->first == name)
       {
         mAttributes.erase(it);
+        _tabIndexChanged(name, nullptr);
         _onAttributeChanged();
         return;
       }
@@ -1907,8 +1921,11 @@ public:
     // Enable text selection on any element with innerText (unless opted out).
     if (!innerText.empty() && style.userSelect != "none")
     {
-      mAcceptsFocus = true;
-      mTabStop      = false;
+      if (!mHasTabIndex)
+      {
+        mAcceptsFocus = true;
+        mTabStop      = false;
+      }
       element.addEventListener("blur", [this](glint_event&) {
         if (mSelStart != -1 || mSelEnd != -1)
         {
@@ -2396,7 +2413,8 @@ public:
     // Focus ring — drawn inline at this element's z-order position so it never
     // paints above scene siblings with higher stacking order (e.g. open dropdowns).
     // Drawn after border, filter, mask, and scrollbars, but before siblings drawn later.
-    if (mIsFocused && mAcceptsFocus && mTabStop && _isFocusViaKeyboard() && _rootCanvas)
+    // A page's own `outline`, also none, takes its place.
+    if (mIsFocused && mAcceptsFocus && mTabStop && _isFocusViaKeyboard() && _rootCanvas && computedStyle.outline.empty())
     {
       const glint_rect _fr = GetPaintRECT();
       SkPaint _fp;
@@ -3061,31 +3079,31 @@ protected:
     switch (bucket)
     {
       case render_timing_bucket::transform_direct:
-        sRenderTimingProfile_.transformDirectMs += elapsedMs;
+        _renderTimingProfile().transformDirectMs += elapsedMs;
         break;
       case render_timing_bucket::transform_offscreen:
-        sRenderTimingProfile_.transformOffscreenMs += elapsedMs;
+        _renderTimingProfile().transformOffscreenMs += elapsedMs;
         break;
       case render_timing_bucket::filter_in_place:
-        sRenderTimingProfile_.filterInPlaceMs += elapsedMs;
+        _renderTimingProfile().filterInPlaceMs += elapsedMs;
         break;
       case render_timing_bucket::filter_offscreen:
-        sRenderTimingProfile_.filterOffscreenMs += elapsedMs;
+        _renderTimingProfile().filterOffscreenMs += elapsedMs;
         break;
       case render_timing_bucket::backdrop:
-        sRenderTimingProfile_.backdropMs += elapsedMs;
+        _renderTimingProfile().backdropMs += elapsedMs;
         break;
       case render_timing_bucket::self_paint:
-        sRenderTimingProfile_.selfPaintMs += elapsedMs;
+        _renderTimingProfile().selfPaintMs += elapsedMs;
         break;
       case render_timing_bucket::content:
-        sRenderTimingProfile_.contentMs += elapsedMs;
+        _renderTimingProfile().contentMs += elapsedMs;
         break;
       case render_timing_bucket::children:
-        sRenderTimingProfile_.childrenMs += elapsedMs;
+        _renderTimingProfile().childrenMs += elapsedMs;
         break;
       case render_timing_bucket::mask:
-        sRenderTimingProfile_.maskMs += elapsedMs;
+        _renderTimingProfile().maskMs += elapsedMs;
         break;
     }
   }
@@ -3093,7 +3111,7 @@ protected:
   static void _recordChildSubtreeTiming(const glint_element* node, double elapsedMs)
   {
     if (!node || elapsedMs <= 0.0) return;
-    sRenderTimingProfile_.childSubtreeMs[_describeRenderNode(node)] += elapsedMs;
+    _renderTimingProfile().childSubtreeMs[_describeRenderNode(node)] += elapsedMs;
   }
 
   #include "element/glint_element_style.hpp"
@@ -3187,7 +3205,13 @@ protected:
     return s;
   }
 
-  static inline thread_local glint_render_timing_profile sRenderTimingProfile_;
+  // Not a static member: with hidden symbols (plugins), each file's code to
+  // initialize one is a duplicate symbol on macOS.
+  static glint_render_timing_profile& _renderTimingProfile()
+  {
+    static thread_local glint_render_timing_profile profile;
+    return profile;
+  }
   static inline thread_local bool sRenderTimingEnabled_ = false;
   mutable uint32_t   mPaintBoundsFrame_ = 0;   // sStyleFrame of the memo below
   mutable bool       mPaintBoundsValid_ = false;

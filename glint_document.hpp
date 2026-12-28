@@ -2000,8 +2000,12 @@ public:
     // clicking anything else (including nothing) blurs the current focused node.
     // Mouse clicks suppress the focus ring (:focus-visible semantics — ring only shows for keyboard focus).
     _setFocusViaKeyboard(false);
-    if (hit && hit->mAcceptsFocus)
-      SetFocus(hit);
+    // Text and pictures inside an element with a tabindex focus that one.
+    auto* focus = hit;
+    while (focus && !focus->mHasTabIndex && !(focus->mAcceptsFocus && focus->mTabStop)) focus = focus->mParent;
+    if (!focus || !focus->mHasTabIndex) focus = hit;
+    if (focus && focus->mAcceptsFocus)
+      SetFocus(focus);
     else if (mFocusedNode)
       SetFocus(nullptr);
 

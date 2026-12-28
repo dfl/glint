@@ -189,11 +189,13 @@ public:
     if (!mSurface || w != mW || h != mH)
     {
       mSurface.reset();
+#if defined(GLINT_RENDER_GPU) && GLINT_RENDER_GPU && defined(GLINT_ENABLE_D3D12) && GLINT_ENABLE_D3D12 && defined(SK_DIRECT3D)
       // GPU: RGBA like a window's swapchain, so the same pipelines are used
       // (a captured shader pack then holds what windows need).
       if (GrDirectContext* ctx = context())
         mSurface = SkSurfaces::RenderTarget(ctx, skgpu::Budgeted::kNo,
                                             SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kPremul_SkAlphaType));
+#endif
       if (!mSurface) mSurface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(w, h));
       mW = w; mH = h;
     }
@@ -203,13 +205,13 @@ public:
   /** Finishes the frame (waits for the GPU). */
   void end()
   {
+#if defined(GLINT_RENDER_GPU) && GLINT_RENDER_GPU && defined(GLINT_ENABLE_D3D12) && GLINT_ENABLE_D3D12 && defined(SK_DIRECT3D)
     if (GrDirectContext* ctx = context())
     {
       ctx->flushAndSubmit(mSurface.get(), GrSyncCpu::kYes);
-#if defined(GLINT_RENDER_GPU) && GLINT_RENDER_GPU && defined(GLINT_ENABLE_D3D12) && GLINT_ENABLE_D3D12 && defined(SK_DIRECT3D)
       mBudget.afterFrame(*ctx);
-#endif
     }
+#endif
   }
 
   bool readPixels(SkBitmap& out)
@@ -221,19 +223,21 @@ public:
   /** As a window's renderer when it goes idle. */
   void trimIdle()
   {
+#if defined(GLINT_RENDER_GPU) && GLINT_RENDER_GPU && defined(GLINT_ENABLE_D3D12) && GLINT_ENABLE_D3D12 && defined(SK_DIRECT3D)
     if (GrDirectContext* ctx = context())
     {
       ctx->performDeferredCleanup(std::chrono::seconds(3));
-#if defined(GLINT_RENDER_GPU) && GLINT_RENDER_GPU && defined(GLINT_ENABLE_D3D12) && GLINT_ENABLE_D3D12 && defined(SK_DIRECT3D)
       mBudget.afterIdleCleanup(*ctx);
-#endif
     }
+#endif
   }
 
   size_t gpuCacheBytes() const
   {
     size_t bytes = 0;
+#if defined(GLINT_RENDER_GPU) && GLINT_RENDER_GPU && defined(GLINT_ENABLE_D3D12) && GLINT_ENABLE_D3D12 && defined(SK_DIRECT3D)
     if (GrDirectContext* ctx = context()) ctx->getResourceCacheUsage(nullptr, &bytes);
+#endif
     return bytes;
   }
 

@@ -1,0 +1,17 @@
+--- a/IPlug/Extras/WebView/IPlugWebView_linux.cpp
++++ b/IPlug/Extras/WebView/IPlugWebView_linux.cpp
+@@ -166,7 +166,14 @@
+         g_signal_handlers_disconnect_by_data(pManager, this);
+       }
+ 
++      // The host may destroy the parent window, and ours with it, at any moment.
++      // GDK aborts the whole process on an X error, so ignore those of the
++      // teardown, and have it done before the host goes on.
++      GdkDisplay* pDisplay = gtk_widget_get_display(mPlug);
++      gdk_x11_display_error_trap_push(pDisplay);
+       gtk_widget_destroy(mPlug);
++      XSync(gdk_x11_display_get_xdisplay(pDisplay), False);
++      gdk_x11_display_error_trap_pop_ignored(pDisplay);
+       mPlug = nullptr;
+       mView = nullptr;
+     }
