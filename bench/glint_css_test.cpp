@@ -309,6 +309,25 @@ int main()
     check(p, "vh follows the window", p.el("v")->mRect.H() == 400.f);
     glint_style::sCssFlexDefaults = false;
   }
+  {
+    // A scroll repaints only, unless something fixed to the window shows.
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, "<style>div { height: 900px; } #f { position: fixed; top: 0; height: 20px; display: none; } #f.on { display: block; }</style>"
+                                  "<div></div><div></div><section id=f></section>");
+    p.doc.updateStyleAndLayout();
+    const auto layoutsForScroll = [&] {
+      const auto before = glint_perf().layoutPasses;
+      p.doc.OnMouseWheel(400, 300, 0.f, 40.f, glint_mouse_mod{});
+      p.doc.updateStyleAndLayout();
+      return static_cast<int>(glint_perf().layoutPasses - before);
+    };
+    check(p, "a scroll with a hidden fixed box lays out nothing", layoutsForScroll() == 0);
+    p.doc.setClass(*p.el("f"), "on");
+    p.doc.updateStyleAndLayout();
+    const int shown = layoutsForScroll();
+    check(p, "with a fixed box showing it lays out", shown > 0 && p.el("f")->mRect.T == static_cast<float>(p.doc.mCanvas.scrollTop));
+  }
   std::printf("%d/%d checks passed\n", gChecks - gFailures, gChecks);
   return gFailures ? 1 : 0;
 }

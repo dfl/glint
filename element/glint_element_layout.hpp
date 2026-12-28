@@ -1201,7 +1201,9 @@
       if (_isScrollbarPart(c.get())) continue;   // positioned by _layoutScroll itself
       comp  = comp || !c->_isPlainElement() || c->mSubtreeHasComponent;
       const std::string& pos = c->computedStyle.position;
-      fixed = fixed || pos == "fixed" || c->mSubtreeHasFixed;
+      // A hidden fixed box (a closed dialog, a phone-only view) has no place
+      // to keep against the window.
+      fixed = fixed || (c->computedStyle.display != "none" && (pos == "fixed" || c->mSubtreeHasFixed));
       // An absolute child (or an escaping one deeper down) resolves against
       // this node when it is positioned, else against something above it.
       if (!positioned) esc = esc || pos == "absolute" || c->mSubtreeEscapingAbs;
