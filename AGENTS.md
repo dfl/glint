@@ -149,6 +149,8 @@ for it.
   layer or `::backdrop`) and a `navigator` without device features. A script runs
   after the document is built (`document.readyState` is `'complete'`) and
   `DOMContentLoaded` never fires: start at once unless `readyState` is `'loading'`.
+- There are no text nodes: `nextSibling` and `previousSibling` are the elements
+  beside it, so `insertBefore(el, saved.nextSibling)` puts an element back.
 - Not there yet: `unicodeRange` of a FontFace, selects as wide as their options,
   `getBoundingClientRect` of most svg shapes.
 - A number field has up and down arrows at its end; they step by `step` within

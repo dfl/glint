@@ -796,6 +796,15 @@ int main()
     at("a fixed row", "t3", "0,80 100x20");
   }
   {
+    // Siblings: a page puts an element back where it was.
+    Page p("<div id=box><i id=a></i><i id=b></i><i id=c></i></div><div id=away></div>");
+    expect(p, "next and previous", "const id = (e) => e ? e.id : 'null'; const b = document.getElementById('b');"
+           "[id(b.nextSibling), id(b.previousSibling), id(b.nextElementSibling), id(b.previousElementSibling),"
+           " id(document.getElementById('c').nextSibling), id(document.getElementById('a').previousSibling)].join()", "c,a,c,a,null,null");
+    expect(p, "moved and back", "const next = b.nextSibling; document.getElementById('away').append(b);"
+           "document.getElementById('box').insertBefore(b, next); [...document.getElementById('box').children].map((e) => e.id).join()", "a,b,c");
+  }
+  {
     // Named grid areas.
     Page p(R"(<style>body { margin: 0; } div { display: grid; width: 200px; grid-template-columns: 30px minmax(0, 1fr) 40px; gap: 10px;
         grid-template-areas: "switch set clear" "modes modes modes" "band band band"; }
