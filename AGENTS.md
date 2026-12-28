@@ -127,8 +127,13 @@ for it.
   narrower it stays left, or in the middle with `margin: 0 auto`.
 - Not there yet: `unicodeRange` of a FontFace, the arrows of number fields,
   selects as wide as their options, `:focus-visible` on a text field after a
-  click, screen readers.
+  click.
 - Tab stops at elements with `tabindex="0"`, in the order of the tree. Plain buttons
   need it too; then Enter and Space click them.
+- Screen readers get the page's controls in an embedded view, on macOS and Windows: role,
+  name (`aria-label`, a label, the text) and value (`aria-valuenow`, `aria-valuetext`).
+  A slider of your own is stepped with arrow keys, so listen for them. Text in a
+  text field is read whole, without the caret; standalone windows and popups have nothing.
+  `bench/glint_ax_test.cpp` shows what comes out of which markup.
 - `examples/iplug2-typescript` is a whole plugin with a page, and
   `adapters/iplug2` the part to reuse.

@@ -263,7 +263,7 @@ if(APPLE AND GLINT_OBJC_PREFIX)
     message(FATAL_ERROR "GLINT_OBJC_PREFIX is not an identifier: ${GLINT_OBJC_PREFIX}")
   endif()
   foreach(_class GlintMacView GlintCoreCursor GlintPopupPanel GlintWindowMacNSView
-                 GlintWindowMacDelegate GlintWindowMacTimerTarget _GlintMenuTracker)
+                 GlintWindowMacDelegate GlintWindowMacTimerTarget _GlintMenuTracker GlintAxHost GlintAxElement)
     target_compile_definitions(glint_core INTERFACE "${_class}=${GLINT_OBJC_PREFIX}${_class}")
   endforeach()
 endif()
@@ -335,7 +335,8 @@ if(WIN32)
     "${CMAKE_CURRENT_LIST_DIR}/components/input/month/glint_month_input_bridge.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/components/input/week/glint_week_input_bridge.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/components/input/time/glint_time_input_bridge.cpp"
-    "${CMAKE_CURRENT_LIST_DIR}/components/input/color/glint_input_colorpicker_bridge.cpp")
+    "${CMAKE_CURRENT_LIST_DIR}/components/input/color/glint_input_colorpicker_bridge.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/platform/win32/glint_accessibility_win32.cpp")
   set_property(TARGET glint_host_win32_support PROPERTY
     MSVC_RUNTIME_LIBRARY "${GLINT_MSVC_RUNTIME_LIBRARY_EXPR}")
   target_link_libraries(glint_host_win32_support PRIVATE glint::host)
@@ -351,6 +352,8 @@ target_link_libraries(glint_host_win32 INTERFACE
   advapi32
   comdlg32
   windowscodecs
+  uiautomationcore
+  oleaut32
   dwrite
   dxgi
   usp10
@@ -371,6 +374,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_cursor_mac.mm"
     "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_window_mac.mm"
     "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_view_mac.mm"
+    "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_accessibility_mac.mm"
     "${CMAKE_CURRENT_LIST_DIR}/render/glint_partial_paint.cpp")
   set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/render/glint_partial_paint.cpp"
     PROPERTIES COMPILE_FLAGS "-fno-rtti")
@@ -378,6 +382,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_cursor_mac.mm"
     "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_window_mac.mm"
     "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_view_mac.mm"
+    "${CMAKE_CURRENT_LIST_DIR}/platform/mac/glint_accessibility_mac.mm"
     PROPERTIES COMPILE_FLAGS "-x objective-c++")
   target_link_libraries(glint_host_mac_support PRIVATE glint::core)
 

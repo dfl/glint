@@ -3,7 +3,9 @@
 #include "glint_page.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -44,14 +46,60 @@ static void press(glint_page& page, char kind)   // u: arrow up, t: Tab, s: Spac
     modifierFlags:kind == 'u' ? NSEventModifierFlagFunction : 0 timestamp:0 windowNumber:gWindow.windowNumber context:nil
     characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:kind == 'u' ? 126 : kind == 't' ? 48 : 49]];
 }
+
+// As VoiceOver sees it: "role value", "" when there is none of that name
+static id axFind(id in, NSString* name)
+{
+  for (id e in [in accessibilityChildren])
+  {
+    if ([[e accessibilityLabel] isEqual:name]) return e;
+    if (id found = axFind(e, name)) return found;
+  }
+  return nil;
+}
+static id axNamed(glint_page& page, const char* name) { return axFind((__bridge NSView*) page.nativeView(), @(name)); }
+static std::string axSee(glint_page& page, const char* name)
+{
+  id e = axNamed(page, name);
+  if (!e) return {};
+  NSString* role = [e accessibilityRole];
+  if ([role isEqual:NSAccessibilitySliderRole]) return "slider " + std::string([[e accessibilityValueDescription] UTF8String]);
+  const std::string state = [[e accessibilityValue] isEqual:@1] ? "on" : "off";
+  if ([role isEqual:NSAccessibilityRadioButtonRole]) return "radio " + state;
+  if ([role isEqual:NSAccessibilityCheckBoxRole]) return "toggle " + state;
+  return [role UTF8String];
+}
+static bool axDo(glint_page& page, const char* name, char what)   // p: press, u: up, f: focus
+{
+  id e = axNamed(page, name);
+  if (what == 'p') return [e accessibilityPerformPress];
+  if (what == 'u') return [e accessibilityPerformIncrement];
+  [e setAccessibilityFocused:YES];
+  return [e isAccessibilityFocused] && [(__bridge NSView*) page.nativeView() accessibilityFocusedUIElement] == e;
+}
+static bool axPlace(glint_page& page, const char* name, double& x, double& y)
+{
+  NSView* view = (__bridge NSView*) page.nativeView();
+  id e = axNamed(page, name);
+  const NSRect r = [e accessibilityFrame];
+  const NSPoint middle = NSMakePoint(NSMidX(r), NSMidY(r));
+  const NSPoint p = [view convertPoint:[gWindow convertPointFromScreen:middle] fromView:nil];
+  x = p.x; y = p.y;
+  return e && [view accessibilityHitTest:middle] == e;
+}
 #else
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <uiautomation.h>
+#include <atomic>
 #include <cmath>
+#include <functional>
+#include <thread>
 static void* makeParent(int w, int h)
 {
+  ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);   // as hosts do
   // Not visible
   return ::CreateWindowExW(0, L"STATIC", L"page_test", WS_OVERLAPPEDWINDOW, 0, 0, w + 40, h + 60, nullptr, nullptr,
                            ::GetModuleHandleW(nullptr), nullptr);
@@ -73,6 +121,121 @@ static void mouse(glint_page& page, char kind, int x, int y)
 static void press(glint_page& page, char kind)   // u: arrow up, t: Tab, s: Space
 {
   ::SendMessageW(static_cast<HWND>(page.nativeView()), WM_KEYDOWN, kind == 'u' ? VK_UP : kind == 't' ? VK_TAB : VK_SPACE, 0);
+}
+#endif
+
+#ifndef __APPLE__
+// As Narrator sees it, from a thread of its own: "role value", "" when there is none of that name
+static bool axWith(glint_page& page, const char* name, const std::function<bool(IUIAutomationElement*)>& fn)
+{
+  const auto view = static_cast<HWND>(page.nativeView());
+  std::atomic<bool> done{ false };
+  bool ok = false;
+  std::thread client([&] {
+    ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+      IUIAutomation* uia = nullptr;
+      IUIAutomationElement *root = nullptr, *e = nullptr;
+      IUIAutomationCondition* named = nullptr;
+      VARIANT v;
+      v.vt = VT_BSTR;
+      v.bstrVal = ::SysAllocString(std::wstring(name, name + std::strlen(name)).c_str());
+      if (SUCCEEDED(::CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), reinterpret_cast<void**>(&uia)))
+          && SUCCEEDED(uia->ElementFromHandle(view, &root)) && root
+          && SUCCEEDED(uia->CreatePropertyCondition(UIA_NamePropertyId, v, &named))
+          && SUCCEEDED(root->FindFirst(TreeScope_Descendants, named, &e)) && e)
+        ok = fn(e);
+      ::VariantClear(&v);
+      for (IUnknown* p : { static_cast<IUnknown*>(e), static_cast<IUnknown*>(named), static_cast<IUnknown*>(root), static_cast<IUnknown*>(uia) })
+        if (p) p->Release();
+    }
+    ::CoUninitialize();
+    done = true;
+  });
+  while (!done) runOnce();
+  client.join();
+  return ok;
+}
+template <class P> static P* axPattern(IUIAutomationElement* e, PATTERNID id)
+{
+  P* p = nullptr;
+  return SUCCEEDED(e->GetCurrentPatternAs(id, __uuidof(P), reinterpret_cast<void**>(&p))) ? p : nullptr;
+}
+static std::string axSee(glint_page& page, const char* name)
+{
+  std::string seen;
+  axWith(page, name, [&](IUIAutomationElement* e) {
+    CONTROLTYPEID type = 0;
+    e->get_CurrentControlType(&type);
+    seen = std::to_string(type);
+    if (type == UIA_ImageControlTypeId) seen = "AXImage";
+    else if (auto* range = type == UIA_SliderControlTypeId ? axPattern<IUIAutomationRangeValuePattern>(e, UIA_RangeValuePatternId) : nullptr)
+    {
+      range->Release();
+      seen = "slider ";
+      if (auto* value = axPattern<IUIAutomationValuePattern>(e, UIA_ValuePatternId))
+      {
+        BSTR s = nullptr;
+        value->get_CurrentValue(&s);
+        for (const wchar_t* c = s; c && *c; ++c) seen += static_cast<char>(*c);
+        ::SysFreeString(s);
+        value->Release();
+      }
+    }
+    else if (auto* toggle = axPattern<IUIAutomationTogglePattern>(e, UIA_TogglePatternId))
+    {
+      ToggleState on = ToggleState_Off;
+      toggle->get_CurrentToggleState(&on);
+      seen = on == ToggleState_On ? "toggle on" : "toggle off";
+      toggle->Release();
+    }
+    else if (auto* item = axPattern<IUIAutomationSelectionItemPattern>(e, UIA_SelectionItemPatternId))
+    {
+      BOOL on = FALSE;
+      item->get_CurrentIsSelected(&on);
+      seen = on ? "radio on" : "radio off";
+      item->Release();
+    }
+    return true;
+  });
+  return seen;
+}
+static bool axDo(glint_page& page, const char* name, char what)   // p: press, u: up, f: focus
+{
+  return axWith(page, name, [&](IUIAutomationElement* e) {
+    bool ok = false;
+    if (what == 'f')
+    {
+      e->SetFocus();   // the window isn't shown: no keyboard focus to ask about
+      return true;
+    }
+    if (what == 'u')
+    {
+      if (auto* range = axPattern<IUIAutomationRangeValuePattern>(e, UIA_RangeValuePatternId))
+      {
+        double now = 0, step = 0;
+        range->get_CurrentValue(&now);
+        range->get_CurrentSmallChange(&step);
+        ok = SUCCEEDED(range->SetValue(now + step));
+        range->Release();
+      }
+      return ok;
+    }
+    if (auto* item = axPattern<IUIAutomationSelectionItemPattern>(e, UIA_SelectionItemPatternId)) { ok = SUCCEEDED(item->Select()); item->Release(); }
+    else if (auto* toggle = axPattern<IUIAutomationTogglePattern>(e, UIA_TogglePatternId)) { ok = SUCCEEDED(toggle->Toggle()); toggle->Release(); }
+    return ok;
+  });
+}
+static bool axPlace(glint_page& page, const char* name, double& x, double& y)
+{
+  RECT r{};
+  const bool ok = axWith(page, name, [&](IUIAutomationElement* e) { return SUCCEEDED(e->get_CurrentBoundingRectangle(&r)); });
+  POINT at{};
+  ::ClientToScreen(static_cast<HWND>(page.nativeView()), &at);
+  const double scale = std::stod(page.eval("String(window.devicePixelRatio)"));
+  x = ((r.left + r.right) / 2.0 - at.x) / scale;
+  y = ((r.top + r.bottom) / 2.0 - at.y) / scale;
+  return ok;
 }
 #endif
 
@@ -151,6 +314,24 @@ int main(int argc, char** argv)
   press(*page, 's');
   check(waitFor([&] { return sent.size() == 3; }) && sent[1] == R"({"msg":"SPVFUI","paramIdx":5,"value":0.5})", "Tab and Space press the next one",
         sent.size() > 1 ? sent[1] : "nothing");
+
+  // A screen reader
+  check(axSee(*page, "Scope") == "AXImage", "screen reader: the scope has a name", axSee(*page, "Scope"));
+  check(axSee(*page, "Drive") == "slider " + text("#knob-0 .value"), "screen reader: a knob and its value", axSee(*page, "Drive"));
+  check(axSee(*page, "Clip") == "radio on" && axSee(*page, "Fold") == "radio off", "screen reader: the modes", axSee(*page, "Clip"));
+  check(axSee(*page, "Test tone") == "toggle off", "screen reader: the tone", axSee(*page, "Test tone"));
+  double ax = 0, ay = 0;
+  middle("#knob-0", x, y);
+  check(axPlace(*page, "Drive", ax, ay) && std::abs(ax - x) <= 1 && std::abs(ay - y) <= 1, "screen reader: a knob's place",
+        std::to_string(ax) + " " + std::to_string(ay));
+  sent.clear();
+  const auto before = text("#knob-0 .value");
+  check(axDo(*page, "Drive", 'u') && waitFor([&] { return sent.size() == 3; }) && text("#knob-0 .value") > before,
+        "screen reader: turns a knob, as one gesture", before + " to " + text("#knob-0 .value") + ", " + std::to_string(sent.size()));
+  check(axSee(*page, "Drive") == "slider " + text("#knob-0 .value"), "screen reader: and hears its new value", axSee(*page, "Drive"));
+  check(axDo(*page, "Test tone", 'p') && axSee(*page, "Test tone") == "toggle on", "screen reader: presses a button", axSee(*page, "Test tone"));
+  check(axDo(*page, "Soft", 'p') && axSee(*page, "Soft") == "radio on" && axSee(*page, "Clip") == "radio off", "screen reader: chooses a mode");
+  check(axDo(*page, "Mix", 'f') && page->eval("document.activeElement.id") == "knob-3", "screen reader: moves the focus", page->eval("document.activeElement.id"));
 
   // The scope is drawn in an animation frame: the page's timers run
   page->eval("{ const a = new Float32Array(256).fill(0.5); let s = ''; for (const b of new Uint8Array(a.buffer)) s += String.fromCharCode(b); SAMFD(0, 1024, btoa(s)); }");

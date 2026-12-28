@@ -67,5 +67,6 @@ stylesheet changes. `npm run build` checks the types and bundles the page into `
 
 ## Accessibility
 
-Every control works with the keyboard and has a role, a name and a readable value. glint
-doesn't pass those to screen readers yet; a WebView does.
+Every control works with the keyboard and has a role, a name and a readable value, which
+glint passes to VoiceOver on macOS and to Narrator, NVDA and JAWS on Windows. The window
+test checks it with the system's own accessibility interface.
