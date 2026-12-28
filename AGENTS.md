@@ -149,6 +149,10 @@ for it.
   `glint_shot PAGE.html OUT.png 1100 720 2 mock.js index.js`. It prints errors, the JS
   heap and the number of layouts. A script can click with
   `host.mouse("down X Y")`, `"move X Y"`, `"up X Y"` and `"wheel 0 DY"`.
+- `devicePixelRatio` can be fractional (125% or 150% scaling on Windows, zoom), as in
+  browsers. Size a canvas with `Math.round(el.clientWidth * devicePixelRatio)`, and the
+  height alike: otherwise `ImageData` indexes `(y * w + x) * 4` are fractional, write
+  nothing, and a picture built from pixels comes out transparent.
 - Fill or clip long paths (a waveform's outline) once, into a canvas of their own,
   and copy that each frame. Clipping to one per frame took a quarter of the CPU in a
   real page.
