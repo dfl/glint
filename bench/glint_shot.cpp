@@ -2,8 +2,12 @@
 // glint draws it, to put beside a browser's screenshot. With scripts (glint::js),
 // after they ran for a second. Among those, @page runs the page's own scripts
 // at its place in the list, and @dark, given first, asks for the dark colours.
+// @frames=N then times N frames as a window draws them (scripts, record and
+// partial repaint), idle and while the wheel scrolls at the middle; with
+// @click=X,Y also while clicking there every other frame.
 #include "glint/glint_standalone.hpp"
 #include "glint/glint_html_parser/glint_html.hpp"
+#include "glint/render/glint_partial_paint.hpp"
 #ifdef GLINT_SHOT_JS
 #include "glint/glint_js/glint_js.hpp"
 #endif
@@ -19,6 +23,10 @@
 #include <regex>
 #include <string>
 #include <thread>
+#ifdef __APPLE__
+#include <libproc.h>
+#include <unistd.h>
+#endif
 
 int main(int argc, char** argv)
 {
@@ -83,6 +91,70 @@ int main(int argc, char** argv)
     std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(std::clamp(js.nextDelayMs(), 1.0, 20.0)));
   }
   if (argc > 6) std::fprintf(stderr, "JS heap %.1f MB, %d layouts\n", js.memoryUsed() / 1048576.0, static_cast<int>(glint_perf().layoutPasses));
+  int frames = 0;
+  for (int i = 6; i < argc; ++i)
+    if (std::string(argv[i]).compare(0, 8, "@frames=") == 0) frames = std::atoi(argv[i] + 8);
+  if (frames > 0)
+  {
+    const int pw = static_cast<int>(w * scale), ph = static_cast<int>(h * scale);
+    glint_partial_painter painter;
+    SkBitmap buffer;
+    buffer.allocPixels(SkImageInfo::MakeN32Premul(pw, ph));
+    using ms = std::chrono::duration<double, std::milli>;
+    // Instructions: unlike times, they don't depend on the core the frame ran on.
+    auto instructions = [] {
+#ifdef __APPLE__
+      rusage_info_v4 ri{};
+      if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&ri)) == 0) return static_cast<double>(ri.ri_instructions);
+#endif
+      return 0.0;
+    };
+    auto run = [&](const char* what, float wheel, float clickX = 0.f, float clickY = 0.f) {
+      double total = 0, scripts = 0, record = 0, instr = 0;
+      auto& perf = glint_perf();
+      const auto layouts = perf.layoutPasses;
+      const double styles = perf.tickMs, layout = perf.layoutMs;
+      for (int f = 0; f < frames; ++f)
+      {
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        const double i0 = instructions();
+        const auto t0 = std::chrono::steady_clock::now();
+        if (wheel != 0.f) doc.OnMouseWheel(w * 0.5f, h * 0.5f, 0.f, wheel, glint_mouse_mod{});
+        if (clickX > 0.f && f % 2 == 0)
+        {
+          glint_mouse_mod m{};
+          m.L = true;
+          doc.OnMouseOver(clickX, clickY, glint_mouse_mod{});
+          doc.OnMouseDown(clickX, clickY, m);
+          doc.OnMouseUp(clickX, clickY, m);
+        }
+        js.pump();
+        const auto t1 = std::chrono::steady_clock::now();
+        const bool changed = painter.record(pw, ph, scale, SK_ColorWHITE, [&](SkCanvas& c) { doc.DrawToCanvas(c); });
+        const auto t2 = std::chrono::steady_clock::now();
+        if (changed)
+        {
+          SkCanvas c(buffer);
+          painter.paint(0, c);
+        }
+        scripts += ms(t1 - t0).count();
+        record += ms(t2 - t1).count();
+        total += ms(std::chrono::steady_clock::now() - t0).count();
+        instr += instructions() - i0;
+      }
+      const int laidOut = static_cast<int>(perf.layoutPasses - layouts);
+      std::printf("%s: %.2f ms/frame, %.1f M instructions (events and scripts %.2f, record %.2f, paint %.2f; styles %.2f), %d layouts of %.1f ms\n",
+                  what, total / frames, instr / frames / 1e6, scripts / frames, record / frames, (total - scripts - record) / frames,
+                  (perf.tickMs - styles) / frames, laidOut, laidOut ? (perf.layoutMs - layout) / laidOut : 0.0);
+    };
+    run("idle", 0.f);
+    run("scroll", 1.f);
+    for (int i = 6; i < argc; ++i)
+    {
+      float x = 0, y = 0;
+      if (std::sscanf(argv[i], "@click=%f,%f", &x, &y) == 2) run("click", 0.f, x, y);
+    }
+  }
 #endif
   SkBitmap shot;
   shot.allocPixels(SkImageInfo::Make(static_cast<int>(w * scale), static_cast<int>(h * scale), kN32_SkColorType, kPremul_SkAlphaType));
