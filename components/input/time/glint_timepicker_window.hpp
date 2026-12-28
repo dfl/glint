@@ -482,10 +482,10 @@ public:
     return &sInstance;
   }
 
-  static void _registerActive(glint_timepicker_window*, glint_element*) {
+  static void _registerActive(glint_timepicker_window* w, glint_element*) {
     glint_picker_registry<glint_timepicker_window>::setActive(w);
   }
-  static void _unregisterActive(glint_timepicker_window*) {
+  static void _unregisterActive(glint_timepicker_window* w) {
     glint_picker_registry<glint_timepicker_window>::clearActive(w);
   }
 

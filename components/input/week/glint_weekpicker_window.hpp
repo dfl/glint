@@ -409,10 +409,10 @@ public:
     return &sInstance;
   }
 
-  static void _registerActive(glint_weekpicker_window*, glint_element*) {
+  static void _registerActive(glint_weekpicker_window* w, glint_element*) {
     glint_picker_registry<glint_weekpicker_window>::setActive(w);
   }
-  static void _unregisterActive(glint_weekpicker_window*) {
+  static void _unregisterActive(glint_weekpicker_window* w) {
     glint_picker_registry<glint_weekpicker_window>::clearActive(w);
   }
 
