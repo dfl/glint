@@ -1550,35 +1550,38 @@ int main()
     }
     const bool wasAsync = gGlintAsyncImageDecode;
     gGlintAsyncImageDecode = false;
-    Page p;
-    glint_html_load_string(p.doc, R"(<style>body { margin: 0 } div { position: absolute; left: 0; width: 100px; height: 60px; }
-      #a { top: 0; background-image: url(img.png); background-position: 0 0; }
-      #b { top: 70px; background: url(img.png) -20px 0 / 80px auto no-repeat; }
-      #c { top: 140px; background-image: url(img.png); background-size: 80px auto; background-position: -20px 0; }
-      #d { top: 210px; background: linear-gradient(transparent, transparent), url('/img.png') -20px 0 / 80px auto no-repeat #0f0; }</style>
-      <div id=a></div><div id=b></div><div id=c></div><div id=d></div>)", nullptr, (dir / "page.html").string());
-    p.doc.updateStyleAndLayout();
-    SkBitmap b;
-    b.allocN32Pixels(200, 280);
-    SkCanvas c(b);
-    c.clear(SK_ColorWHITE);
-    p.doc.DrawToCanvas(c);
-    const auto at = [&](int x, int y) {
-      char hex[8];
-      std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
-      return std::string(hex);
-    };
-    check(p, ("background-image: url() draws: " + at(10, 10) + " " + at(30, 10) + " " + at(60, 10)).c_str(),
-          at(10, 10) == "ff0000" && at(30, 10) == "0000ff" && at(60, 10) == "ffffff");
-    for (const int top : { 70, 140, 210 })
-    {
-      const std::string after = top == 210 ? "00ff00" : "ffffff";
-      const std::string got = at(10, top + 10) + " " + at(40, top + 30) + " " + at(70, top + 10) + " " + at(40, top + 50);
-      check(p, ("placed at -20px 0, 80px wide, its own height (" + std::to_string(top) + "): " + got).c_str(),
-            got == "ff0000 0000ff " + after + " " + after);
+    {   // the page lets go of img.png before it is removed (Windows deletes no open file)
+      Page p;
+      glint_html_load_string(p.doc, R"(<style>body { margin: 0 } div { position: absolute; left: 0; width: 100px; height: 60px; }
+        #a { top: 0; background-image: url(img.png); background-position: 0 0; }
+        #b { top: 70px; background: url(img.png) -20px 0 / 80px auto no-repeat; }
+        #c { top: 140px; background-image: url(img.png); background-size: 80px auto; background-position: -20px 0; }
+        #d { top: 210px; background: linear-gradient(transparent, transparent), url('/img.png') -20px 0 / 80px auto no-repeat #0f0; }</style>
+        <div id=a></div><div id=b></div><div id=c></div><div id=d></div>)", nullptr, (dir / "page.html").string());
+      p.doc.updateStyleAndLayout();
+      SkBitmap b;
+      b.allocN32Pixels(200, 280);
+      SkCanvas c(b);
+      c.clear(SK_ColorWHITE);
+      p.doc.DrawToCanvas(c);
+      const auto at = [&](int x, int y) {
+        char hex[8];
+        std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
+        return std::string(hex);
+      };
+      check(p, ("background-image: url() draws: " + at(10, 10) + " " + at(30, 10) + " " + at(60, 10)).c_str(),
+            at(10, 10) == "ff0000" && at(30, 10) == "0000ff" && at(60, 10) == "ffffff");
+      for (const int top : { 70, 140, 210 })
+      {
+        const std::string after = top == 210 ? "00ff00" : "ffffff";
+        const std::string got = at(10, top + 10) + " " + at(40, top + 30) + " " + at(70, top + 10) + " " + at(40, top + 50);
+        check(p, ("placed at -20px 0, 80px wide, its own height (" + std::to_string(top) + "): " + got).c_str(),
+              got == "ff0000 0000ff " + after + " " + after);
+      }
     }
     gGlintAsyncImageDecode = wasAsync;
-    std::filesystem::remove_all(dir);
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
   }
   {
     // A rejection nobody handles is reported once, with its stack; one handled
