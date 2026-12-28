@@ -114,11 +114,10 @@
   {
     if (!node) return;
     GLINT_PERF_INC(refreshLayoutStyle);
-    if (!node->_isPlainElement()) _bumpLayoutPass();
     // Nothing writes a plain node's style between this frame's tick and its
     // layout unless a component ancestor's Layout() does: the tick result
     // (merge + animation overrides) is final.
-    if (sIncrementalStyle && !sVerifyIncrementalStyle && node->_isPlainElement()
+    if (sIncrementalStyle && !sVerifyIncrementalStyle && node->_laysOutAsPlain()
         && !node->mUnderComponent && node->mTickFrame_ == sStyleFrame
         && node->mComputedInputHash_ != 0)
     {
@@ -136,6 +135,9 @@
     }
     node->computedStyle = node->mergedStyleForLayout();
     node->_markSubtreeLayoutDirty();
+    // A style that changed mid-pass (a component's Layout() rewrote it):
+    // sizes measured for it so far are out of date.
+    if (!node->_laysOutAsPlain() || node->mUnderComponent) node->_forgetMeasuredSizes(false);
     if (node->_isAnimating())
     {
       node->_applyAnimationOverrides(node->computedStyle);
@@ -1199,9 +1201,11 @@
     for (const auto& c : mChildren)
     {
       if (_isScrollbarPart(c.get())) continue;   // positioned by _layoutScroll itself
-      comp  = comp || !c->_isPlainElement() || c->mSubtreeHasComponent;
+      comp  = comp || !c->_laysOutAsPlain() || c->mSubtreeHasComponent;
       const std::string& pos = c->computedStyle.position;
-      fixed = fixed || pos == "fixed" || c->mSubtreeHasFixed;
+      // A hidden fixed box (a closed dialog, a phone-only view) has no place
+      // to keep against the window.
+      fixed = fixed || (c->computedStyle.display != "none" && (pos == "fixed" || c->mSubtreeHasFixed));
       // An absolute child (or an escaping one deeper down) resolves against
       // this node when it is positioned, else against something above it.
       if (!positioned) esc = esc || pos == "absolute" || c->mSubtreeEscapingAbs;
@@ -1214,9 +1218,9 @@
   bool _canSkipChildLayout(const glint_element* child) const
   {
     return sIncrementalLayout && sIncrementalStyle && !sLayoutSkipsDisabled
-        && _isPlainElement() && !mUnderComponent
+        && _laysOutAsPlain() && !mUnderComponent
         && child->mHasLaidOut && !child->mSubtreeLayoutDirty
-        && child->_isPlainElement()
+        && child->_laysOutAsPlain()
         && !child->mSubtreeHasComponent && !child->mSubtreeEscapingAbs && !child->mSubtreeHasFixed
         && child->mRect.L == child->mLastLayoutRect.L && child->mRect.T == child->mLastLayoutRect.T
         && child->mRect.R == child->mLastLayoutRect.R && child->mRect.B == child->mLastLayoutRect.B
@@ -1237,6 +1241,8 @@
     }
     const glint_rect rect = child->mRect, paintRect = child->mPaintRECT;
     child->Layout(g);
+    // A component's Layout() may rewrite its children's styles.
+    if (!child->_laysOutAsPlain()) child->_forgetMeasuredSizes(true);
     child->mLastLayoutRect      = rect;
     child->mLastLayoutPaintRect = paintRect;
     child->mHasLaidOut          = true;
@@ -1251,9 +1257,11 @@
   //
   // Not memoized (marked volatile, propagated up the recursion): results that
   // fell back to the element's previous rect, which changes when it is laid out.
-  // A new pass id starts at every root layout, every scroll-container probe
-  // (same children, different width), and before a component's style refresh
-  // (its Layout() may rewrite its children's styles mid-pass).
+  // A new pass id starts at every root layout and every scroll-container probe
+  // (same children, different width). After a component's Layout() (it may
+  // rewrite its children's styles mid-pass), and when a refresh finds a style
+  // changed, only that element's subtree and ancestors forget their sizes:
+  // a rack of sliders is not measured again after each slider.
   struct _MeasureMemoEntry
   {
     uint32_t pass = 0;          // 0 = empty
@@ -1272,6 +1280,21 @@
   static void _bumpLayoutPass()
   {
     if (++sLayoutPassId == 0) sLayoutPassId = 1;
+  }
+
+  /** This node's style changed mid-pass: forget the sizes measured for it and
+   *  its ancestors (and, with `subtree`, its descendants). Siblings keep theirs. */
+  void _forgetMeasuredSizes(bool subtree)
+  {
+    for (glint_element* n = mParent; n; n = n->mParent)
+      for (auto& e : n->mMeasureMemo) e.pass = 0;
+    _forgetMeasuredSizesBelow(subtree);
+  }
+  void _forgetMeasuredSizesBelow(bool subtree)
+  {
+    for (auto& e : mMeasureMemo) e.pass = 0;
+    if (subtree)
+      for (auto& c : mChildren) c->_forgetMeasuredSizesBelow(true);
   }
 
   const float* _memoFind(uint8_t kind, float a, float b, bool definite) const
@@ -1528,7 +1551,8 @@
         // preferredW() returns the *content* width — add padding so the returned
         // total width matches what measureIntrinsicW() does for non-leaf nodes.
         const float pref = c.preferredW();
-        if (pref > 0.f)
+        // Text measured to nothing (a space between inline boxes) is 0 wide.
+        if (pref > 0.f || (c._isPlainElement() && !c.innerText.empty()))
         {
           const float padL = static_cast<float>(c.computedStyle.paddingLeft);
           const float padR = static_cast<float>(c.computedStyle.paddingRight);

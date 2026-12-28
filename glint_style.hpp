@@ -1422,6 +1422,13 @@ public:
     return isSet ? _raw : std::string{};
   }
 
+  /** toString() without a copy. */
+  const std::string& text() const
+  {
+    static const std::string sNone;
+    return isSet ? _raw : sNone;
+  }
+
   void clear()
   {
     isSet = false;
@@ -1498,11 +1505,52 @@ private:
     return trim(out);
   }
 
+  /** Same as parsing `value` into the fields; each text is parsed once per
+   *  thread, as styles are copied (and so applied) in every style merge. */
   void apply(const std::string& value)
   {
     if (!_enabled || !_color || !_offsetX || !_offsetY || !_blur || !_spread || !_inset)
       return;
+    struct parsed
+    {
+      bool set = false, enabled = false, inset = false, hasColor = false;
+      float x = 0.f, y = 0.f, blur = 0.f, spread = 0.f;
+      sk_color color;
+      std::string raw;
+    };
+    static thread_local std::unordered_map<std::string, parsed> sParsed;
+    auto it = sParsed.find(value);
+    if (it == sParsed.end())
+    {
+      if (sParsed.size() >= 1024) sParsed.clear();   // bound memory for generated values
+      parsed p;
+      glint_box_shadow_proxy scratch(&p.enabled, &p.color, &p.x, &p.y, &p.blur, &p.spread, &p.inset);
+      scratch._parse(value);
+      p.set = scratch.isSet;
+      p.hasColor = scratch._sawColor;
+      p.raw = scratch._raw;
+      it = sParsed.emplace(value, std::move(p)).first;
+    }
+    const parsed& p = it->second;
+    if (!p.set)
+    {
+      clear();
+      return;
+    }
+    isSet = true;
+    _raw = p.raw;
+    *_enabled = p.enabled;
+    *_inset = p.inset;
+    *_offsetX = p.x;
+    *_offsetY = p.y;
+    *_blur = p.blur;
+    *_spread = p.spread;
+    if (p.hasColor) *_color = p.color;   // without a colour token the colour stays
+  }
 
+  void _parse(const std::string& value)
+  {
+    _sawColor = false;
     const std::string normalized = trim(value);
     if (normalized.empty())
     {
@@ -1563,6 +1611,7 @@ private:
     if (lengths.size() >= 3) *_blur = lengths[2];
     if (lengths.size() >= 4) *_spread = lengths[3];
     if (!colorToken.empty()) *_color = colorToken.c_str();
+    _sawColor = !colorToken.empty();
   }
 
   void resetShadowFieldsToDefaults()
@@ -1587,6 +1636,7 @@ private:
   float* _spread = nullptr;
   bool* _inset = nullptr;
   std::string _raw;
+  bool _sawColor = false;   // the last _parse() set the colour
 };
 
 // ── CSS blend mode → SkBlendMode ────────────────────────────────────────────

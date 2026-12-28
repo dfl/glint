@@ -58,6 +58,9 @@ public:
 
   const char* typeName() const override { return "button"; }
 
+  // No Layout() of its own; subclasses may have one.
+  bool _laysOutAsPlain() const override { return typeid(*this) == typeid(glint_button); }
+
   // ── Mouse events ───────────────────────────────────────────────────────────
 
   void OnMouseOver(float /*x*/, float /*y*/, const glint_mouse_mod& /*mod*/) override
