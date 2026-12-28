@@ -63,6 +63,8 @@ for it.
   work, also `grid-template-areas` with `grid-area: name`. Limits: no `var()` in
   `@keyframes`, no named grid lines, no `grid-auto-flow: column`, only `srgb` in
   `color-mix()`.
+- `background-size`, `-position` and `-repeat` lists apply to gradient layers one
+  by one; the `background` shorthand resets them.
 - `background: url(a.png) -20px 0 / 80px auto`, also as a layer under gradients,
   draws the picture. A root-relative `url(/a.png)` in a page loaded from disk is
   `a.png` in the page's folder. `clip-path` takes `inset()`, `polygon()` (with
@@ -120,6 +122,10 @@ for it.
 - A fieldset's `<legend>` sits on its top border, as in browsers. Give the legend
   `float: left` to keep it inside the frame. Browsers can still draw that one on
   the border when the fieldset is a flex container.
+- A range input with `appearance: none` takes `::-webkit-slider-thumb` and
+  `::-webkit-slider-runnable-track` (size, background, border, radius, shadow); its
+  own box is the track. Without it, the slider keeps Glint's look. `-moz-` rules are
+  ignored, as in Chrome.
 - `accent-color` colors checkboxes, radios and the filled part of sliders. The
   boxes themselves keep Glint's look.
 - `float` does nothing else.
