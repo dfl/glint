@@ -22,6 +22,11 @@ for it.
 - A `<canvas>` or image is compared in columns 32 pixels wide, and only the changed
   ones are painted. Redrawing a wide waveform to move a playhead is fine.
 - Toggle a class on the elements that change. Don't rebuild a list on each step.
+- In a page, a frame draws only the elements that changed (and their ancestors);
+  the rest replays its last recording, also after a scroll by whole device pixels.
+  Components other than buttons, animations, background images and
+  `backdrop-filter` are drawn each frame, so keep them out of large static areas.
+  `glint_element::sPaintCache = false` turns this off.
 
 ## Canvas
 
@@ -149,6 +154,10 @@ for it.
   `glint_shot PAGE.html OUT.png 1100 720 2 mock.js index.js`. It prints errors, the JS
   heap and the number of layouts. A script can click with
   `host.mouse("down X Y")`, `"move X Y"`, `"up X Y"` and `"wheel 0 DY"`.
+- `devicePixelRatio` can be fractional (125% or 150% scaling on Windows, zoom), as in
+  browsers. Size a canvas with `Math.round(el.clientWidth * devicePixelRatio)`, and the
+  height alike: otherwise `ImageData` indexes `(y * w + x) * 4` are fractional, write
+  nothing, and a picture built from pixels comes out transparent.
 - Fill or clip long paths (a waveform's outline) once, into a canvas of their own,
   and copy that each frame. Clipping to one per frame took a quarter of the CPU in a
   real page.

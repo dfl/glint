@@ -45,6 +45,8 @@
 #include "render/glint_filter.hpp"
 #include "render/glint_mask.hpp"
 #include "include/core/SkBlurTypes.h"
+#include "include/core/SkPicture.h"
+#include "include/core/SkPictureRecorder.h"
 #include "include/core/SkFont.h"
 #include "include/core/SkFontMetrics.h"
 #include "include/core/SkFontMgr.h"
@@ -617,6 +619,7 @@ public:
   /** A repaint for a change that is not a style (a scroll offset). */
   void _requestRepaint()
   {
+    ++mPaintSerial_;
     if (mRequestRedrawDetailed) mRequestRedrawDetailed(this);
     if (mRequestRedraw) mRequestRedraw();
   }
@@ -2881,6 +2884,7 @@ public:
       const uint64_t before = mComputedInputHash_;
       tickTransitions();
       changed = changed || mComputedInputHash_ != before || mComputedInputHash_ == 0;
+      if (changed) ++mPaintSerial_;
     }
     else
     {
@@ -2906,7 +2910,105 @@ public:
   void _requestStyleCheck(bool subtree)
   {
     mStyleCheck_ = true;
+    ++mPaintSerial_;
     if (subtree) mStyleCheckSubtree_ = true;
+  }
+
+  // ── Paint cache ────────────────────────────────────────────────────────────
+  // In a page (sSelectiveStyle), a subtree whose drawing can't have changed is
+  // replayed from the recording of the frame before instead of drawn again:
+  // its paint serials and rects (_updatePaintSerials) and matrix (up to whole
+  // device pixels of translation) are the same, and no pointer or key input (selection, focus) came in between.
+  // Components other than plain-like ones, animations, background images
+  // (they decode later) and periodic redraws are never cached.
+  static inline bool sPaintCache = true;
+  static inline thread_local bool sPaintCacheFrame = false;   // set by the document for its draw
+  static inline thread_local uint64_t sPaintEpoch = 1;
+  uint64_t mPaintSerial_ = 1;          // bumped when what it draws may have changed
+  uint64_t mSubtreePaintSerial_ = 0;   // of the subtree, at the last tick
+  bool     mSubtreePaintCacheable_ = false;
+  struct paint_cache
+  {
+    sk_sp<SkPicture> picture;
+    uint64_t serial = 0, epoch = 0;
+    SkM44 matrix;   // without whole device pixels of translation
+  };
+  std::unique_ptr<paint_cache> mPaintCache_;
+
+  bool _paintCacheableSelf() const
+  {
+    const auto none = [](const std::string& v) { return v.empty() || v == "none"; };
+    return _laysOutAsPlain() && !_isAnimating() && !wantsPeriodicRedraw()
+        && computedStyle.backgroundImage.empty() && none(computedStyle.mask) && none(computedStyle.backdropFilter);
+  }
+
+  /** After layout, before drawing: fingerprint each subtree's paint serials and rects. */
+  void _updatePaintSerials()
+  {
+    // Drawing pads a filter's rect first; after a layout it is tight again.
+    if (computedStyle.display != "none") EnsureFilterPad();
+    const auto f = [](float v) { uint32_t u; std::memcpy(&u, &v, 4); return uint64_t(u); };
+    uint64_t h = mPaintSerial_ * 0x9E3779B97F4A7C15ull;
+    for (float v : { mRect.L, mRect.T, mRect.R, mRect.B, mPaintRECT.L, mPaintRECT.T, mPaintRECT.R, mPaintRECT.B,
+                     mScrollLeft, mScrollTop })
+      h = (h ^ f(v)) * 0x100000001B3ull;
+    bool cacheable = _paintCacheableSelf();
+    for (const auto& c : mChildren)
+    {
+      c->_updatePaintSerials();
+      h = (h ^ c->mSubtreePaintSerial_) * 0x100000001B3ull + 1;
+      cacheable = cacheable && c->mSubtreePaintCacheable_;
+    }
+    mSubtreePaintSerial_ = h;
+    mSubtreePaintCacheable_ = cacheable;
+    if (!cacheable) mPaintCache_.reset();
+  }
+
+  /** Draw `child`, or replay its subtree's last recording (see sPaintCache). */
+  static void _drawChildCached(glint_element* child, SkCanvas* canvas)
+  {
+    // Only into a recording: Skia drops a layer around a single draw from a
+    // picture, which into pixels (an offscreen) would blend a little differently.
+    if (!sPaintCache || !sPaintCacheFrame || !child->mSubtreePaintCacheable_
+        || canvas->imageInfo().colorType() != kUnknown_SkColorType)
+    {
+      child->DrawToCanvas(canvas);
+      return;
+    }
+    // Recorded with the whole-pixel part of the translation left out, so a
+    // subtree that only moved by whole device pixels (scrolling) replays.
+    SkM44 matrix = canvas->getLocalToDevice();
+    SkMatrix whole;
+    const SkMatrix m = matrix.asM33();
+    if (m.isScaleTranslate() || (!m.hasPerspective() && matrix.rc(2, 0) == 0 && matrix.rc(2, 1) == 0
+                                 && matrix.rc(0, 2) == 0 && matrix.rc(1, 2) == 0 && matrix.rc(2, 2) == 1 && matrix.rc(2, 3) == 0))
+    {
+      const float tx = std::floor(matrix.rc(0, 3)), ty = std::floor(matrix.rc(1, 3));
+      matrix.setRC(0, 3, matrix.rc(0, 3) - tx);
+      matrix.setRC(1, 3, matrix.rc(1, 3) - ty);
+      whole.setTranslate(tx, ty);
+    }
+    auto& c = child->mPaintCache_;
+    if (!(c && c->serial == child->mSubtreePaintSerial_ && c->epoch == sPaintEpoch && c->matrix == matrix))
+    {
+      if (!c) c = std::make_unique<paint_cache>();
+      // The whole subtree, not just what this frame shows: no clip but its own.
+      glint_rect b;
+      SkRect bounds = SkRect::MakeLTRB(-1e6f, -1e6f, 1e6f, 1e6f);
+      if (child->_paintBounds(b)) bounds = matrix.asM33().mapRect(SkRect::MakeLTRB(b.L, b.T, b.R, b.B)).makeOutset(2, 2);
+      SkPictureRecorder recorder;
+      SkCanvas* rc = recorder.beginRecording(bounds);
+      rc->setMatrix(matrix);
+      child->DrawToCanvas(rc);
+      c->picture = recorder.finishRecordingAsPicture();
+      c->serial = child->mSubtreePaintSerial_;
+      c->epoch = sPaintEpoch;
+      c->matrix = matrix;
+    }
+    canvas->save();
+    canvas->setMatrix(whole);
+    canvas->drawPicture(c->picture);
+    canvas->restore();
   }
 
   bool _isNonStaticPositioned() const
@@ -3139,11 +3241,11 @@ protected:
     }
     if (!sRenderTimingEnabled_)
     {
-      child->DrawToCanvas(canvas);
+      _drawChildCached(child, canvas);
       return;
     }
     const auto start = std::chrono::steady_clock::now();
-    child->DrawToCanvas(canvas);
+    _drawChildCached(child, canvas);
     _recordChildSubtreeTiming(
       child, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
   }
