@@ -86,7 +86,7 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then SHOW=(xvfb-run -a -s "-screen 0 1024x768x24"); else SHOW=(); fi
           for t in $TESTS; do
             echo "== $t"
-            ${SHOW[@]+"${SHOW[@]}"} "$(find build-tests -name $t -type f -o -name $t.exe | head -1)" || rc=1
+            ${SHOW[@]+"${SHOW[@]}"} "$(find build-tests -name $t -type f -o -name $t.exe | head -1)" || { echo "exit $?"; rc=1; }
           done
           exit $rc
 

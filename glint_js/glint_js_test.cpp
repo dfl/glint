@@ -82,6 +82,7 @@ void check(Page& p, const char* what, bool ok)
 
 int main()
 {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);   // a crash keeps what came before it
   {
     // A page's own scripts: in order, sharing their global names; modules last.
     const std::string dir = "/tmp/glint_js_test_page/";
@@ -1253,10 +1254,16 @@ int main()
   }
   {
     // A line with an emoji is as tall as the emoji font's line, as in browsers.
-    Page p("<style>body { margin: 0; } b { display: block; font: 20px Arial; line-height: normal; }</style><b id=t>Ab</b><b id=e>\xF0\x9F\x8E\xB2</b><b id=m>A\xF0\x9F\x8E\xB2</b>");
-    p.doc.updateStyleAndLayout();
-    const float t = p.el("t")->mRect.H(), e = p.el("e")->mRect.H(), m = p.el("m")->mRect.H();
-    check(p, "an emoji's line is taller", e > t + 2.f && m == e);
+    const auto mgr = glint_font_registry::systemFontMgr();
+    const auto emoji = mgr ? sk_sp<SkTypeface>(mgr->matchFamilyStyleCharacter(nullptr, SkFontStyle(), nullptr, 0, 0x1F3B2)) : nullptr;
+    if (!emoji) std::printf("skipped  an emoji's line: no font has an emoji here\n");
+    else
+    {
+      Page p("<style>body { margin: 0; } b { display: block; font: 20px Arial; line-height: normal; }</style><b id=t>Ab</b><b id=e>\xF0\x9F\x8E\xB2</b><b id=m>A\xF0\x9F\x8E\xB2</b>");
+      p.doc.updateStyleAndLayout();
+      const float t = p.el("t")->mRect.H(), e = p.el("e")->mRect.H(), m = p.el("m")->mRect.H();
+      check(p, "an emoji's line is taller", e > t + 2.f && m == e);
+    }
   }
   {
     // position: fixed: out of the flow, against the window, and stays there when the page scrolls.
