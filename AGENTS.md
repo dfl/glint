@@ -68,6 +68,8 @@ for it.
   `a.png` in the page's folder. `clip-path` takes `inset()`, `polygon()` (with
   `evenodd`), `circle()`, `ellipse()` and `path()` (SVG path data in px from the box's
   corner) of the border box; it clips painting only, not hit testing.
+- `env(name, fallback)` is the fallback, else `0px` (the safe-area insets of a
+  desktop window).
 - `position: fixed` is out of the flow and placed against the window; it stays put
   when the page scrolls (a scroll lays out again). Transforms take `calc()`, `min()`,
   `max()` and `clamp()`, as in `translateY(calc(100% - 64px))`.

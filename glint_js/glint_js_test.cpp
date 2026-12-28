@@ -805,6 +805,14 @@ int main()
     check(p, "a grid's tracks at their least", p.el("n")->mRect.W() == 170.f);
   }
   {
+    // env(): the safe-area insets are 0 here; else the fallback.
+    Page p(R"(<style>body { margin: 0; } div { position: absolute; top: 0; left: 0; width: 100px; height: 10px; }
+      #e { padding: max(10px, env(safe-area-inset-top)) env(safe-area-inset-right) 0 env(unknown, 7px); })</style><div id=e><i id=in></i></div>)");
+    const auto& r = p.el("e")->mRect;
+    const auto c = p.el("e")->getContent();
+    check(p, "env() in padding", c.T - r.T == 10.f && c.L - r.L == 7.f && r.R - c.R == 0.f);
+  }
+  {
     // Siblings: a page puts an element back where it was.
     Page p("<div id=box><i id=a></i><i id=b></i><i id=c></i></div><div id=away></div>");
     expect(p, "next and previous", "const id = (e) => e ? e.id : 'null'; const b = document.getElementById('b');"
