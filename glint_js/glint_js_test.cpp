@@ -1496,9 +1496,13 @@ int main()
       ".t > * { font-size: 13px; padding: 7px 12px; border: none; white-space: nowrap } .n { font-size: 11px; margin-left: 4px }"
       "#wide { width: 2000px }</style><div class=t id=narrow>" + items + "</div><div class=t id=wide>" + items + "</div>");
     p.doc.updateStyleAndLayout();
+    // Heights only show that nothing wrapped: each box's edges are rounded on
+    // their own, so the two rows' heights can differ by a pixel.
     expect(p, "nowrap flex items keep their size in a narrow scroller",
-           "const ws = (id) => [...document.getElementById(id).children].map((e) => { const r = e.getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height) }).join();"
-           "ws('narrow') === ws('wide') ? 'same' : ws('narrow') + ' vs ' + ws('wide')", "same");
+           "const rs = (id) => [...document.getElementById(id).children].map((e) => e.getBoundingClientRect());"
+           "const n = rs('narrow'), w = rs('wide');"
+           "n.every((r, i) => r.width === w[i].width && Math.abs(r.height - w[i].height) <= 1) ? 'same'"
+           ": n.map((r) => r.width + 'x' + r.height).join() + ' vs ' + w.map((r) => r.width + 'x' + r.height).join()", "same");
   }
   {
     // Margins of inline boxes push the runs beside them apart, in blocks and buttons.
