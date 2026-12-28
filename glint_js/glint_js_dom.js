@@ -134,6 +134,10 @@
 
     getAttribute(k) { return N.getAttr(this._h, k); }
     setAttribute(k, v) { N.setAttr(this._h, k, String(v)); }
+    // Not in browsers. A shader that `filter: shader(id, name)` gave the element: its params (a number, [x, y] or a
+    // colour), and whether it draws frames by itself. False when the element has no shader by that id.
+    setShaderParam(id, name, value) { return N.shaderParam(this._h, String(id), String(name), value); }
+    setShaderAnimated(id, on) { return N.shaderAnimated(this._h, String(id), !!on); }
     removeAttribute(k) { N.removeAttr(this._h, k); }
     hasAttribute(k) { return this.getAttribute(k) !== null; }
     toggleAttribute(k, on = !this.hasAttribute(k)) { if (on) this.setAttribute(k, ''); else this.removeAttribute(k); return on; }
