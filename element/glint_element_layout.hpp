@@ -1109,8 +1109,10 @@
       for (const auto& child : c.mChildren)
         if (child->computedStyle.display == "inline" && !glint_out_of_flow(child->computedStyle.position))
         { hasInline = true; break; }
+      // Whole pixels: the box is snapped to them, and less than its runs
+      // would break their line.
       if (hasInline)
-        return insetL + _measureInlineMaxContentW(c, contentRefW, refWDefinite) + insetR;
+        return insetL + std::ceil(_measureInlineMaxContentW(c, contentRefW, refWDefinite) - 0.01f) + insetR;
     }
 
     float result = 0.f;
@@ -2824,6 +2826,23 @@
     }
   }
 
+  /** A button's lines sit in the middle of its height, as in browsers. */
+  void _centerButtonContent(const glint_rect& rect)
+  {
+    if (std::string_view(tagName()) != "button") return;
+    float top = rect.B, bottom = rect.T;
+    for (const auto& ch : mChildren)
+    {
+      if (ch->computedStyle.display == "none" || glint_out_of_flow(ch->computedStyle.position)) continue;
+      top = std::min(top, ch->mRect.T);
+      bottom = std::max(bottom, ch->mRect.B);
+    }
+    const float dy = std::floor(rect.T + (rect.H() - (bottom - top)) * 0.5f - top);
+    if (bottom <= top || dy <= 0.f) return;
+    for (auto& ch : mChildren)
+      if (ch->computedStyle.display != "none" && !glint_out_of_flow(ch->computedStyle.position)) _translateSubtree(ch.get(), 0.f, dy);
+  }
+
   void layoutBlock(glint_canvas* g, const glint_rect& rect, float rW, float rH)
   {
     // Note: text-line caches on children are NOT cleared here. _buildRenderLines
@@ -2840,7 +2859,7 @@
       _refreshLayoutStyle(ch.get());
       if (ch->computedStyle.display == "none" || glint_out_of_flow(ch->computedStyle.position) || _isBorderLegend(*ch)) continue;
       if (ch->computedStyle.display == "inline")
-      { layoutInline(g, rect, rW, rH); return; }
+      { layoutInline(g, rect, rW, rH); _centerButtonContent(rect); return; }
     }
 
     // Every child's style was refreshed by the loop above (it only exits early

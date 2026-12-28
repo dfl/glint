@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -962,6 +963,108 @@ int main()
     expect(p, "also when a child stops the pointerup", "log.join()", "lost false,up,lost false,lost false");
   }
   {
+    // A capture taken away (the OS, a modal) cancels the pointer.
+    Page p("<style>body { margin: 0; } div { width: 50px; height: 50px; }</style><div id=a></div>");
+    p.js->eval(R"(var log = []; const a = document.getElementById('a');
+      a.addEventListener('pointerdown', (e) => a.setPointerCapture(e.pointerId));
+      for (const t of ['pointercancel', 'lostpointercapture']) a.addEventListener(t, (e) => log.push(t + ' ' + e.pointerId));)");
+    glint_mouse_mod mod{};
+    mod.L = true;
+    p.doc.OnMouseDown(10, 10, mod);
+    p.doc.OnMouseCaptureLost();
+    expect(p, "pointercancel, then lostpointercapture", "log.join()", "pointercancel 1,lostpointercapture 1");
+  }
+  {
+    // offsetX/Y from the padding box of the target; detail counts the clicks.
+    Page p(R"(<style>body { margin: 0; } #a { margin: 20px 0 0 30px; width: 60px; height: 40px; border: 5px solid; padding: 3px; }
+      #s { overflow: auto; height: 100px; } #s div { height: 300px; }</style>
+      <div id=a tabindex=0></div><button id=b tabindex=0>b</button><div id=s><div id=in></div></div>)");
+    p.js->eval(R"(var log = []; const a = document.getElementById('a');
+      a.addEventListener('mousedown', (e) => log.push('down ' + e.offsetX + ' ' + e.offsetY));
+      for (const t of ['click', 'dblclick']) a.addEventListener(t, (e) => log.push(t + ' ' + e.detail + ' ' + e.offsetX));
+      document.getElementById('b').addEventListener('click', (e) => log.push('b ' + e.detail));
+      document.getElementById('in').addEventListener('click', (e) => log.push('in ' + e.offsetY));)");
+    p.click(40, 30);
+    p.click(40, 30);
+    expect(p, "offsets and detail", "log.join()", "down 5 5,click 1 5,down 5 5,click 2 5,dblclick 2 5");
+    p.js->eval("log = []; document.getElementById('b').click(); document.getElementById('b').focus();");
+    glint_key_press enter;
+    enter.vk = 0x0D;
+    p.doc.OnKeyDown(enter);
+    expect(p, "0 from a script and from the keyboard", "log.join()", "b 0,b 0");
+    p.js->eval("log = []; document.getElementById('s').scrollTop = 50;");
+    const float top = p.el("s")->GetPaintRECT().T;
+    p.click(10, top + 10);
+    expect(p, "in a scrolled box", "log.join()", "in 60");
+  }
+  {
+    // Right-click (ctrl-click on macOS) says contextmenu, not click; it can be cancelled.
+    Page p("<style>body { margin: 0; } div { width: 50px; height: 50px; }</style><div id=a></div>");
+    p.js->eval(R"(var log = [], stop = false; const a = document.getElementById('a');
+      for (const t of ['mousedown', 'mouseup', 'click', 'contextmenu'])
+        a.addEventListener(t, (e) => { log.push(t + ' ' + e.button + (e.cancelable ? '' : ' fixed')); if (stop && t === 'contextmenu') e.preventDefault(); });)");
+    glint_mouse_mod right{};
+    right.R = true;
+    p.doc.OnMouseDown(10, 10, right);
+    right.R = false;   // macOS says which button went up only by its call
+    p.doc.OnMouseUp(10, 10, right);
+    expect(p, "right-click", "log.join()", "mousedown 2,contextmenu 2,mouseup 2");
+#ifdef __APPLE__
+    p.js->eval("log = []; stop = true");
+    glint_mouse_mod ctrl{};
+    ctrl.L = ctrl.C = true;
+    p.doc.OnMouseDown(10, 10, ctrl);
+    p.doc.OnMouseUp(10, 10, ctrl);
+    expect(p, "ctrl-click on macOS", "log.join()", "mousedown 0,contextmenu 2,mouseup 0");
+#endif
+    p.js->eval("log = []");
+    p.click(10, 10);
+    expect(p, "a left click after it", "log.join()", "mousedown 0,mouseup 0,click 0");
+  }
+  {
+    // keypress for keys that type and for Enter, after keydown, unless that was prevented.
+    Page p("<input id=i type=text>");
+    p.js->eval(R"(var log = [];
+      window.addEventListener('keydown', (e) => { if (e.key === 'x') e.preventDefault(); });
+      window.addEventListener('keypress', (e) => { log.push(e.key + ' ' + e.target.tagName); if (e.key === 'q') e.preventDefault(); });)");
+    const auto press = [&](int vk, const char* text, bool ctrl = false) {
+      glint_key_press k;
+      k.vk = vk;
+      k.ctrl = ctrl;
+      std::snprintf(k.key, sizeof k.key, "%s", text);
+      p.doc.OnKeyDown(k);
+      if (p.doc.mKeyPrevented) return;
+      glint_key_press t;
+      std::snprintf(t.utf8, sizeof t.utf8, "%s", text);
+      t.textOnly = true;
+      p.doc.OnKeyDown(t);
+    };
+    press('A', "a");
+    press(0x0D, "\r");
+    press(0x25, "");
+    press('X', "x");
+    press('C', "c", true);
+    expect(p, "keys that type, and Enter", "log.join()", "a BODY,Enter BODY");
+    p.js->eval("log = []; document.getElementById('i').focus();");
+    press('B', "b");
+    press('Q', "q");
+    expect(p, "in a field; preventDefault keeps the text out", "log.join() + ' ' + document.getElementById('i').value", "b INPUT,q INPUT b");
+  }
+  {
+    // window resize when the view's size changes.
+    Page p;
+    p.js->eval("var log = []; window.addEventListener('resize', () => log.push(innerWidth + 'x' + innerHeight));");
+    p.js->mediaChanged();
+    const glint_rect r(0, 0, 640.f, 480.f);
+    p.doc.mCanvas.mRect = p.doc.mCanvas.mPaintRECT = r;
+    p.doc.mCanvas.mParentW = 640.f;
+    p.doc.mCanvas.mParentH = 480.f;
+    p.doc.mLayoutDirty = true;
+    p.js->mediaChanged();
+    p.js->mediaChanged();
+    expect(p, "resize, once per size", "log.join()", "640x480");
+  }
+  {
     // macOS sends a key, then its text. A page gets one keydown with both.
     Page p("<input id=i type=text>");
     p.js->eval(R"(var log = [], stop = false;
@@ -1472,6 +1575,132 @@ int main()
     }
     gGlintAsyncImageDecode = wasAsync;
     std::filesystem::remove_all(dir);
+  }
+  {
+    // A rejection nobody handles is reported once, with its stack; one handled
+    // before the jobs run out is not.
+    Page p;
+    const auto taken = [&] { return std::exchange(p.errors, {}); };
+    p.js->eval("async function init() { throw new Error('no init'); } init();");
+    { const auto e = taken(); check(p, "an async function that throws", e.find("no init") != std::string::npos && e.find("init") != e.rfind("init")); }
+    p.js->eval("Promise.reject(new Error('once'))");
+    p.js->pump();
+    { const auto e = taken(); check(p, "once", e.find("once") != std::string::npos && e.find("once") == e.rfind("once")); }
+    p.js->eval("Promise.reject(1).catch(() => {}); const later = Promise.reject(2); Promise.resolve().then(() => later.catch(() => {}));");
+    check(p, "handled ones are not", true);
+    p.js->eval("setTimeout(() => Promise.reject(new Error('from a timer')), 0)");
+    p.runFor(5);
+    { const auto e = taken(); check(p, "from a timer", e.find("from a timer") != std::string::npos); }
+  }
+  {
+    // A script that runs too long is stopped, and the page goes on.
+    Page p("<div id=b style='width:50px;height:50px'></div>");
+    const auto taken = [&] { return std::exchange(p.errors, {}); };
+    p.js->scriptBudgetMs = 50;
+    p.js->eval("var n = 0; while (true) {}");
+    { const auto e = taken(); check(p, "an endless loop stops", e.find("script ran too long") != std::string::npos); }
+    p.js->eval("document.getElementById('b').addEventListener('click', () => { if (n++ === 0) for (;;) {} });"
+               "setTimeout(() => { for (;;) {} }, 0); try { for (;;) {} } catch (e) { n = 100 }");
+    { const auto e = taken(); check(p, "a try block can't keep it", e.find("script ran too long") != std::string::npos); }
+    p.runFor(5);
+    { const auto e = taken(); check(p, "in a timer", e.find("script ran too long") != std::string::npos); }
+    p.click(10, 10);
+    { const auto e = taken(); check(p, "in a listener", e.find("script ran too long") != std::string::npos); }
+    p.js->eval("const again = () => Promise.resolve().then(again); again();");
+    { const auto e = taken(); check(p, "an endless chain of promise jobs", e.find("script ran too long") != std::string::npos); }
+    p.click(10, 10);
+    p.js->eval("setTimeout(() => n += 10, 0); for (let i = 0; i < 3; i++) Promise.resolve().then(() => n++)");
+    p.runFor(5);
+    expect(p, "the page keeps working", "n", "15");
+  }
+  {
+    // var() in @keyframes takes the animated element's variables, also after they change.
+    Page p;
+    glint_html_load_string(p.doc, R"(<style>body { margin: 0 } #w { --c: #ff0000; --w: 40px; } #w.night { --c: #0000ff; --w: 70px; }
+      @keyframes flash { from, to { background-color: var(--c); width: var(--w); } }
+      div div { height: 20px; width: 10px; background-color: #00ff00; animation: flash 10s linear infinite; }</style>
+      <div id=w><div id=a></div><div id=b></div></div>)");
+    SkBitmap b;
+    b.allocN32Pixels(100, 40);
+    SkCanvas c(b);
+    const auto draw = [&] { p.doc.updateStyleAndLayout(); c.clear(SK_ColorWHITE); p.doc.DrawToCanvas(c); };
+    const auto at = [&](int x, int y) {
+      char hex[8];
+      std::snprintf(hex, sizeof hex, "%06x", b.getColor(x, y) & 0xffffff);
+      return std::string(hex);
+    };
+    draw();
+    const auto row = [&](int y) { return at(5, y) + " " + at(35, y) + " " + at(65, y); };
+    check(p, ("a color and a length from variables: " + row(5)).c_str(), row(5) == "ff0000 ff0000 ffffff");
+    p.js->eval("document.getElementById('w').classList.add('night')");
+    draw();
+    check(p, ("a theme switch: " + row(5)).c_str(), row(5) == "0000ff 0000ff 0000ff");
+    p.js->eval("document.getElementById('b').style.setProperty('--c', '#ffff00')");
+    draw();
+    check(p, ("a variable of its own: " + row(25)).c_str(), row(25) == "ffff00 ffff00 ffff00" && row(5) == "0000ff 0000ff 0000ff");
+    p.js->eval("document.getElementById('w').style.setProperty('--c', '#00ffff')");
+    draw();
+    check(p, ("set on the parent: " + row(5) + " " + row(25)).c_str(), row(5) == "00ffff 00ffff 00ffff" && row(25) == "ffff00 ffff00 ffff00");
+  }
+  {
+    // A flash: one 0% stop, written with the background shorthand, fades to the element's own color.
+    static auto clock = std::chrono::steady_clock::now();
+    gGlintAnimationClock = [] { return clock; };
+    Page p;
+    glint_html_load_string(p.doc, R"(<style>body { margin: 0 } #a { --c: #ff0000; width: 20px; height: 20px; background: #000000; }
+      @keyframes hit { 0% { background: var(--c); color: var(--c); } } #a.on { animation: hit 400ms linear; }</style><div id=a></div>)");
+    SkBitmap b;
+    b.allocN32Pixels(40, 40);
+    SkCanvas c(b);
+    const auto red = [&] { p.doc.updateStyleAndLayout(); c.clear(SK_ColorWHITE); p.doc.DrawToCanvas(c); return static_cast<int>(SkColorGetR(b.getColor(5, 5))); };
+    red();
+    p.js->eval("document.getElementById('a').classList.add('on')");
+    const int start = red();
+    for (int i = 0; i < 2; ++i) { clock += std::chrono::milliseconds(100); red(); }
+    const int half = red();
+    for (int i = 0; i < 3; ++i) { clock += std::chrono::milliseconds(100); red(); }
+    const int end = red();
+    check(p, ("from the stop to its own: " + std::to_string(start) + " " + std::to_string(half) + " " + std::to_string(end)).c_str(),
+          start > 230 && half > 100 && half < 155 && end == 0);
+    gGlintAnimationClock = nullptr;
+  }
+  {
+    // An empty inline-block ::before in currentColor, cut to a triangle, before a label in a
+    // flex column; an ::after arrow after a button's label.
+    Page p;
+    p.doc.mCanvas.style.display = "flex";   // as glint's windows start
+    p.doc.mCanvas.style.flexDirection = "column";
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, R"(<style>body { margin: 0; color: #000; font-size: 16px; }
+      .key { display: flex; flex-direction: column; align-items: center; width: 100px; padding: 0; border: 0; color: #0000ff; background: #fff; font-size: 16px; font-weight: 800; }
+      .go::before { content: ''; display: inline-block; width: .7em; height: .8em; margin-right: .4em; background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+      .toggle { display: block; width: 200px; min-height: 36px; padding: 0; border: 0; text-align: left; font-size: 16px; }
+      .toggle::after { content: " \25B2"; }</style>
+      <button class=key id=k><span class=go id=go>GO</span><span id=sub>SPACE</span></button><button class=toggle id=t>EFFECTS</button>)");
+    SkBitmap b;
+    b.allocN32Pixels(200, 120);
+    SkCanvas c(b);
+    c.clear(SK_ColorWHITE);
+    p.doc.DrawToCanvas(c);
+    const auto* go = p.el("go");
+    const glint_element* tri = nullptr;
+    const glint_element* label = nullptr;
+    for (const auto& ch : go->mChildren) (ch->mPseudo == 1 ? tri : label) = ch.get();
+    const auto r = tri ? tri->GetPaintRECT() : glint_rect();
+    const auto px = [&](float x, float y) { return b.getColor(static_cast<int>(x), static_cast<int>(y)) & 0xffffff; };
+    check(p, ("the triangle is .7em x .8em and drawn in the color: " + std::to_string(r.W()) + " " + std::to_string(r.H())).c_str(),
+          tri && std::fabs(r.W() - 11.2f) < 0.01f && std::fabs(r.H() - 12.8f) < 0.01f && px(r.L + 2, r.T + r.H() / 2) == 0x0000ff && px(r.R - 2, r.T + 2) == 0xffffff);
+    check(p, "the label follows it on its line", label && label->GetPaintRECT().L >= r.R + 6.f && label->GetPaintRECT().T <= r.T);
+    check(p, "the next line comes below", p.el("sub")->GetPaintRECT().T >= go->GetPaintRECT().B && go->GetPaintRECT().B >= r.B);
+    const auto* t = p.el("t");
+    const glint_element* arrow = nullptr;
+    const glint_element* text = nullptr;
+    for (const auto& ch : t->mChildren) (ch->mPseudo == 2 ? arrow : text) = ch.get();
+    check(p, "the arrow comes after the label, on its line", arrow && text && arrow->GetPaintRECT().L >= text->GetPaintRECT().R - 1.f
+          && arrow->GetPaintRECT().T == text->GetPaintRECT().T);
+    const auto tr = text ? text->GetPaintRECT() : glint_rect();
+    check(p, "in the middle of the button's height", std::fabs((tr.T + tr.B) * 0.5f - (t->GetPaintRECT().T + t->GetPaintRECT().B) * 0.5f) <= 1.f);
+    expect(p, "the label stays the button's text", "document.getElementById('t').textContent", "EFFECTS");
   }
   {
     Page p;

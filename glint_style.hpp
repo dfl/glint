@@ -1961,6 +1961,7 @@ struct glint_style
 
   // Background — transparent by default, just like CSS
   sk_color backgroundColor = glint_color(0, 0, 0, 0);
+  bool backgroundCurrentColor = false;   // background-color: currentColor, the element's color
   glint_optional_float opacity{1.f}; // 0.0 – 1.0  (isSet = true when set inline)
 
   // Gradient background — takes priority over backgroundColor when non-empty.
@@ -2827,7 +2828,7 @@ struct glint_style
   {}
 
   glint_style(const glint_style& o)
-    : color(o.color), backgroundColor(o.backgroundColor), opacity(o.opacity)
+    : color(o.color), backgroundColor(o.backgroundColor), backgroundCurrentColor(o.backgroundCurrentColor), opacity(o.opacity)
     , backgroundGradient(o.backgroundGradient)
     , backgroundGradientType(o.backgroundGradientType)
     , backgroundGradientAngle(o.backgroundGradientAngle)
@@ -2938,6 +2939,7 @@ struct glint_style
     backgroundSize           = o.backgroundSize;
     backgroundPosition       = o.backgroundPosition;
     backgroundRepeat         = o.backgroundRepeat;
+    backgroundCurrentColor   = o.backgroundCurrentColor;
     backgroundLayerSize      = o.backgroundLayerSize;
     backgroundLayerPosition  = o.backgroundLayerPosition;
     backgroundLayerRepeat    = o.backgroundLayerRepeat;

@@ -1275,9 +1275,11 @@ public:
     e.repeat    = key.repeat;
     if (!mFocusedNode)
     {
-      _keyTargetWithoutFocus()->dispatchDOMEvent(e);
-      mKeyPrevented = e.defaultPrevented;
-      return e.defaultPrevented;
+      auto* target = _keyTargetWithoutFocus();
+      const auto life = target->lifeToken();
+      target->dispatchDOMEvent(e);
+      mKeyPrevented = e.defaultPrevented || (!life.expired() && !_keypress(*target, key));
+      return mKeyPrevented;
     }
     mFocusedNode->dispatchDOMEvent(e);
     mKeyPrevented = e.defaultPrevented;
@@ -1285,12 +1287,31 @@ public:
     // A listener that destroyed the focused node (nulled by
     // _onComponentDestroyed) has handled the key.
     if (!mFocusedNode) return true;
+    if (!_keypress(*mFocusedNode, key)) { mKeyPrevented = true; return true; }
+    if (!mFocusedNode) return true;
     if (_buttonFocused() && (key.vk == 0x0D || key.vk == ' ') && !key.ctrl && !key.alt)
     {
       if (key.vk == 0x0D && !key.repeat && !key.textOnly) click(mFocusedNode);
       return true;
     }
     return mFocusedNode->OnKeyDown(key);
+  }
+
+  /** keypress after a keydown that types (no Ctrl or Cmd) or is Enter. False
+   *  when a listener prevented it. */
+  bool _keypress(glint_element& target, const glint_key_press& key)
+  {
+    const char* text = key.utf8[0] ? key.utf8 : key.key;
+    const auto c = static_cast<unsigned char>(text[0]);
+    if (key.textOnly || key.ctrl || key.meta || (key.vk != 0x0D && (c < 0x20 || c == 0x7F))) return true;
+    glint_keyboard_event e;
+    e.type       = "keypress";
+    e.bubbles    = true;
+    e.cancelable = true;
+    e.key        = key;
+    e.repeat     = key.repeat;
+    target.dispatchDOMEvent(e);
+    return !e.defaultPrevented;
   }
 
   bool OnKeyUp(const glint_key_press& key)
@@ -2151,6 +2172,12 @@ public:
     }
 
     mMouseDownNode = hit;
+    mRightPress = mod.R;
+#ifdef __APPLE__
+    mContextPress = mod.R || (mod.L && mod.C);
+#else
+    mContextPress = mod.R;
+#endif
     if (hit)
     {
       // Set :active on the hit element AND every ancestor — CSS spec: :active
@@ -2165,8 +2192,18 @@ public:
       auto e = makeME("mousedown", ex, ey, mod, 0.f, 0.f, /*bubbles=*/true);
       const auto hitLife = hit->lifeToken();
       hit->dispatchDOMEvent(e);
+      // As in browsers on macOS: contextmenu follows the press; cancelled,
+      // the element shows no menu of its own.
+      bool menuTaken = false;
+      if (mContextPress && !hitLife.expired())
+      {
+        auto ec = makeME("contextmenu", ex, ey, mod, 0.f, 0.f, /*bubbles=*/true);
+        ec.button = 2;
+        hit->dispatchDOMEvent(ec);
+        menuTaken = ec.defaultPrevented;
+      }
       // A mousedown listener may have destroyed `hit` (e.g. closing a menu).
-      if (!hitLife.expired())
+      if (!hitLife.expired() && !menuTaken)
       {
         hit->OnMouseDown(ex, ey, mod);
         for (auto& [_sid, _s] : hit->shaders)
@@ -2197,18 +2234,16 @@ public:
       float ex = x, ey = y;
       scrollAdjusted(mMouseDownNode, ex, ey);
       auto eu = makeME("mouseup", ex, ey, mod, 0.f, 0.f, /*bubbles=*/true);
+      if (mRightPress) eu.button = 2;   // macOS: the button is gone by now
       mMouseDownNode->dispatchDOMEvent(eu);
       // Listeners may destroy the pressed node; _onComponentDestroyed then
       // nulls mMouseDownNode, so re-check after every dispatch.
       if (mMouseDownNode) mMouseDownNode->OnMouseUp(ex, ey, mod);
 
-      glint_element* upNode = mMouseDownNode ? hitTest(x, y) : nullptr;
+      // A context press says contextmenu instead of click.
+      glint_element* upNode = mMouseDownNode && !mContextPress ? hitTest(x, y) : nullptr;
       if (upNode && upNode == mMouseDownNode)
       {
-        auto ec = makeME("click", ex, ey, mod, 0.f, 0.f, /*bubbles=*/true);
-        mMouseDownNode->dispatchDOMEvent(ec);
-        if (mMouseDownNode && !ec.defaultPrevented && !mod.R && !mod.Mid) activate(mMouseDownNode);
-
         // dblclick — browser sequence: mousedown→mouseup→click→…→click→dblclick
         // DOM spec §17.1: dblclick fires on the nearest common ancestor of the
         // two click targets, so composite elements (e.g. a knob whose child
@@ -2222,15 +2257,22 @@ public:
 #endif
         auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                            now - mLastClickTime).count();
+        const bool second = mLastClickNode && elapsedMs <= dblMs;
+
+        auto ec = makeME("click", ex, ey, mod, 0.f, 0.f, /*bubbles=*/true);
+        ec.detail = second ? 2 : 1;
+        mMouseDownNode->dispatchDOMEvent(ec);
+        if (mMouseDownNode && !ec.defaultPrevented && !mod.R && !mod.Mid) activate(mMouseDownNode);
 
         // The click listener may have destroyed the pressed node (mMouseDownNode
         // is then null); that ends the double-click sequence.
-        if (mLastClickNode && mMouseDownNode && elapsedMs <= dblMs)
+        if (second && mMouseDownNode)
         {
           glint_element* dblTarget = _nearestCommonAncestor(mLastClickNode, mMouseDownNode);
           if (dblTarget)
           {
             auto ed = makeME("dblclick", ex, ey, mod, 0.f, 0.f, /*bubbles=*/true);
+            ed.detail = 2;
             dblTarget->dispatchDOMEvent(ed);
           }
           mLastClickNode = nullptr;
@@ -2245,6 +2287,7 @@ public:
 
       mMouseDownNode = nullptr;
     }
+    mContextPress = mRightPress = false;
     setDirty(false);
   }
 
@@ -2263,6 +2306,10 @@ public:
 
     float ex = mPointerX, ey = mPointerY;
     scrollAdjusted(mMouseDownNode, ex, ey);
+    auto ep = makeME("pointercancel", ex, ey, mPointerMod, 0.f, 0.f, /*bubbles=*/true);
+    ep.cancelable = false;
+    mMouseDownNode->dispatchDOMEvent(ep);
+    if (!mMouseDownNode) return;
     auto eu = makeME("mouseup", ex, ey, mPointerMod, 0.f, 0.f, /*bubbles=*/true);
     mMouseDownNode->dispatchDOMEvent(eu);
     // Nulled by _onComponentDestroyed if a listener destroyed it.
@@ -2270,6 +2317,7 @@ public:
 
     mMouseDownNode = nullptr;
     mLastClickNode = nullptr;
+    mContextPress = mRightPress = false;
     setDirty(false);
   }
 
@@ -3014,9 +3062,9 @@ private:
         if (which == 2 && el->mChildren.back().get() != box) el->insertBefore(box, nullptr);
         _applyCssToElement(box);
       }
-      // In a flex or grid container the text is an item among those boxes.
-      const auto display = el->mergedStyleForLayout().display;
-      if (el->innerText.empty() || !(glint_element::_isFlexDisplay(display) || glint_element::_isGridDisplay(display))) continue;
+      // The text is a run among those boxes: an item of a flex or grid
+      // container, else inline content between them.
+      if (el->innerText.empty()) continue;
       glint_element* before = nullptr;
       bool items = false;
       for (auto& c : el->mChildren)
@@ -3028,6 +3076,7 @@ private:
       if (!items) continue;
       auto* run = new glint_element();
       run->typeNameOverride = "#text";
+      run->style.display = "inline";
       run->innerText = el->innerText;
       el->innerText.clear();
       el->insertBefore(run, before);
@@ -4135,6 +4184,44 @@ private:
       _processKeyframes(sheet);
   }
 
+  /** The animatable properties that `decls` declare, serialised. Only declared
+   *  ones, as in browsers: a default value (a background of "#00000000") would
+   *  overwrite the element's own every frame; undeclared ones fall back to the
+   *  cascade or the adjacent stop. */
+  static void _keyframeProperties(const std::vector<GlintCssDeclaration>& decls,
+                                  std::unordered_map<std::string, std::string>& out)
+  {
+    static const std::unordered_set<std::string> shorthands = { "background", "border", "border-top", "border-right",
+      "border-bottom", "border-left", "border-radius", "outline", "padding", "margin", "inset", "gap", "font" };
+    glint_style tmp;
+    GlintCssApply::apply(decls, tmp);
+    std::unordered_set<std::string> declared;
+    for (const auto& decl : decls) declared.insert(decl.property);
+    for (const auto& key : glint_animatable_keys())
+    {
+      // background-color from background, ...
+      bool set = declared.count(key) != 0;
+      for (size_t dash = key.rfind('-'); !set && dash != std::string::npos && dash > 0; dash = key.rfind('-', dash - 1))
+        set = shorthands.count(key.substr(0, dash)) && declared.count(key.substr(0, dash));
+      if (!set) continue;
+      std::string val = glint_style_get_by_name(tmp, key);
+      if (!val.empty()) out[key] = std::move(val);
+    }
+  }
+  /** A stop's var() declarations with an element's variables. */
+  static void _resolveKeyframeStop(glint_keyframe_stop& stop, const GlintCssVars* vars)
+  {
+    std::vector<GlintCssDeclaration> decls;
+    for (const auto& [property, value] : stop.dynamic)
+    {
+      GlintCssDeclaration d;
+      d.property = property;
+      d.value = value;
+      if (GlintCssValues::resolve(d.value, vars)) decls.push_back(std::move(d));
+    }
+    _keyframeProperties(decls, stop.properties);
+  }
+
   /** Scan one stylesheet for @keyframes at-rules and add them to `mKeyframeRegistry_`.
    *  Each stop's declared properties are serialised via glint_style_get_by_name()
    *  so that glint_keyframe_apply() can interpolate them using the existing lerp
@@ -4173,25 +4260,13 @@ private:
         if (child.kind != GlintCssAtRule::ChildRule::Kind::QUALIFIED || !child.qualified)
           continue;
 
-        // Resolve the declared properties into a temporary style so we can
-        // serialise them back via glint_style_get_by_name().
-        glint_style tmp;
-        GlintCssApply::apply(child.qualified->declarations, tmp);
-
-        // Build a set of the CSS property names that are EXPLICITLY declared in
-        // this keyframe stop rule.  Only these properties will be stored in the
-        // stop; un-declared properties must not appear in stop.properties because
-        // glint_keyframe_apply iterates hi->properties and writes every entry to
-        // computedStyle — if default-valued undeclared properties (e.g. the
-        // default backgroundColor "#00000000") were stored, the animation would
-        // overwrite CSS-cascaded values (e.g. the element's actual background-color)
-        // with their C++ defaults every frame, making the element visually wrong.
-        // This matches browser behaviour: only declared properties participate in
-        // keyframe interpolation; undeclared ones fall back to the underlying
-        // cascade or the adjacent stop's value at interpolation time.
-        std::unordered_set<std::string> declaredCssProps;
+        // Declarations with var() wait for the element's variables.
+        std::vector<GlintCssDeclaration> fixed;
+        std::vector<std::pair<std::string, std::string>> dynamic;
         for (const auto& decl : child.qualified->declarations)
-          declaredCssProps.insert(decl.property);
+          if (GlintCssValues::isCustom(decl.property)) continue;
+          else if (GlintCssValues::usesVars(decl.value)) dynamic.emplace_back(decl.property, decl.value);
+          else fixed.push_back(decl);
 
         // The stop selector sits in child.qualified->prelude ("from", "to", "0%", ...).
         // A single child rule may list multiple stops: "0%, 100%".
@@ -4218,19 +4293,15 @@ private:
 
           glint_keyframe_stop stop;
           stop.offset = std::max(0.f, std::min(1.f, offset));
-          for (const auto& key : glint_animatable_keys())
-          {
-            // Only store explicitly declared properties — never store default
-            // values for properties that were not listed in the CSS stop rule.
-            if (declaredCssProps.count(key) == 0) continue;
-            const std::string val = glint_style_get_by_name(tmp, key);
-            if (!val.empty())
-              stop.properties[key] = val;
-          }
+          _keyframeProperties(fixed, stop.properties);
+          stop.dynamic = dynamic;
+          if (!dynamic.empty()) kf.resolve = _resolveKeyframeStop;
           kf.stops.push_back(std::move(stop));
         }
       }
 
+      static unsigned serial = 0;
+      kf.serial = ++serial;
       // Sort stops ascending by offset.
       std::sort(kf.stops.begin(), kf.stops.end(),
         [](const glint_keyframe_stop& a, const glint_keyframe_stop& b) {
@@ -4601,6 +4672,8 @@ private:
 
   glint_element* mLastClickNode = nullptr;
   std::chrono::steady_clock::time_point mLastClickTime{};
+  bool mContextPress = false;   // the press opens a context menu: right button, ctrl on macOS
+  bool mRightPress = false;
 
   // ── Inspector state (see setInspectorHighlight) ─────────────────────────────
   glint_element* mInspHovered  = nullptr;   // faint box-model overlay

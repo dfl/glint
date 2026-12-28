@@ -62,6 +62,10 @@ struct glint_js_runtime::impl
   int nextHandle = 1;
   int body = 0;
   std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+  std::vector<std::pair<JSValue, JSValue>> rejected;   // promise, reason: not handled yet
+  int depth = 0;                                         // entries into JS under way
+  std::chrono::steady_clock::time_point deadline;
+  bool tooLong = false;
 
   impl(glint_js_runtime& a, glint_document& d) : api(a), doc(d), docLife(d.documentLifeToken()) {}
 
@@ -127,6 +131,8 @@ struct glint_js_runtime::impl
   {
     JSValue e = JS_GetException(ctx);
     std::string text = str(ctx, e);
+    if (std::exchange(tooLong, false) && JS_IsUncatchableError(e))
+      text = "script ran too long (" + std::to_string(static_cast<int>(api.scriptBudgetMs)) + " ms), stopped";
     JSValue stack = JS_GetPropertyStr(ctx, e, "stack");
     if (JS_IsString(stack)) text += "\n" + str(ctx, stack);
     JS_FreeValue(ctx, stack);
@@ -134,12 +140,67 @@ struct glint_js_runtime::impl
     log("error", text);
   }
 
+  // The promise jobs share the budget of the entry that queued them, so that
+  // an endless chain of them is stopped too.
   void jobs()
   {
     JSContext* c = nullptr;
     int r;
     while ((r = JS_ExecutePendingJob(rt, &c)) != 0)
       if (r < 0) logException();
+    reportRejections();
+  }
+
+  // QuickJS says a rejection is handled when a handler comes later; what is
+  // left once the jobs have run is reported, as an uncaught error.
+  static void tracker(JSContext* c, JSValueConst promise, JSValueConst reason, bool handled, void*)
+  {
+    auto& m = *of(c);
+    if (!handled)
+    {
+      m.rejected.emplace_back(JS_DupValue(c, promise), JS_DupValue(c, reason));
+      return;
+    }
+    for (auto it = m.rejected.begin(); it != m.rejected.end(); ++it)
+      if (JS_VALUE_GET_PTR(it->first) == JS_VALUE_GET_PTR(promise))
+      {
+        JS_FreeValue(c, it->first);
+        JS_FreeValue(c, it->second);
+        m.rejected.erase(it);
+        return;
+      }
+  }
+  void reportRejections()
+  {
+    for (auto& [promise, reason] : std::exchange(rejected, {}))
+    {
+      std::string text = "Uncaught (in promise) " + str(ctx, reason);
+      JSValue stack = JS_IsObject(reason) ? JS_GetPropertyStr(ctx, reason, "stack") : JS_UNDEFINED;
+      if (JS_IsString(stack)) text += "\n" + str(ctx, stack);
+      JS_FreeValue(ctx, stack);
+      JS_FreeValue(ctx, promise);
+      JS_FreeValue(ctx, reason);
+      log("error", text);
+    }
+  }
+
+  // One entry into the page's code; the outermost one sets the deadline.
+  struct entry
+  {
+    impl& m;
+    explicit entry(impl& i) : m(i) { if (m.depth++ == 0) m.restart(); }
+    ~entry() { --m.depth; }
+  };
+  void restart()
+  {
+    deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(static_cast<int64_t>(api.scriptBudgetMs * 1000.0));
+  }
+  static int interrupt(JSContext*, void* opaque)
+  {
+    auto& m = *static_cast<impl*>(opaque);
+    if (m.depth == 0 || m.api.scriptBudgetMs <= 0 || std::chrono::steady_clock::now() < m.deadline) return 0;
+    m.tooLong = true;
+    return 1;
   }
 
   static std::string str(JSContext* c, JSValueConst v)
@@ -178,6 +239,7 @@ struct glint_js_runtime::impl
   void dispatch(int h, const std::string& type, glint_event& e)
   {
     if (auto* k = dynamic_cast<glint_keyboard_event*>(&e); k && k->key.textOnly) return;   // its key came before
+    entry in(*this);
     JSValue f = JS_NewObject(ctx);
     auto num = [&](const char* k, double v) { JS_SetPropertyStr(ctx, f, k, JS_NewFloat64(ctx, v)); };
     auto flag = [&](const char* k, bool v) { JS_SetPropertyStr(ctx, f, k, JS_NewBool(ctx, v)); };
@@ -190,8 +252,18 @@ struct glint_js_runtime::impl
       float sx = 0.f, sy = 0.f;
       for (const auto* p = e.target ? e.target->mParent : nullptr; p; p = p->mParent) { sx += p->mScrollLeft; sy += p->mScrollTop; }
       num("clientX", m->clientX - sx); num("clientY", m->clientY - sy);
+      // From the padding box of the element the page sees as the target.
+      auto* t = visible(e.target);
+      if (t && t->mPseudo) t = t->mParent;
+      if (t)
+      {
+        float tx = 0.f, ty = 0.f;
+        for (const auto* p = t->mParent; p; p = p->mParent) { tx += p->mScrollLeft; ty += p->mScrollTop; }
+        const auto box = t->GetPaddingBox();
+        num("offsetX", m->clientX - sx - (box.L - tx)); num("offsetY", m->clientY - sy - (box.T - ty));
+      }
       num("movementX", m->movementX); num("movementY", m->movementY);
-      num("button", m->button); num("buttons", m->buttons);
+      num("button", m->button); num("buttons", m->buttons); num("detail", m->detail);
       flag("shiftKey", m->shiftKey); flag("ctrlKey", m->ctrlKey);
       flag("altKey", m->altKey); flag("metaKey", m->metaKey);
       if (auto* w = dynamic_cast<glint_wheel_event*>(&e))
@@ -827,7 +899,10 @@ struct glint_js_runtime::impl
   GLINT_JS_FN(log_) { of(c)->log(str(c, a[0]), str(c, a[1])); return JS_UNDEFINED; }
   GLINT_JS_FN(now_) { return JS_NewFloat64(c, of(c)->now()); }
   GLINT_JS_FN(pixelRatio) { return JS_NewFloat64(c, of(c)->doc.devicePixelRatio); }
+  GLINT_JS_FN(viewport) { const auto& r = of(c)->doc.mCanvas.mRect; return jstr(c, std::to_string(r.W()) + "x" + std::to_string(r.H())); }
   GLINT_JS_FN(schedule) { if (of(c)->api.onSchedule) of(c)->api.onSchedule(); return JS_UNDEFINED; }
+  // Each timer and animation frame has a budget of its own.
+  GLINT_JS_FN(restart_) { if (of(c)->depth == 1) of(c)->restart(); return JS_UNDEFINED; }
 
   static JSValue callHost(JSContext* c, JSValueConst, int argc, JSValueConst* a, int magic)
   {
@@ -909,6 +984,8 @@ glint_js_runtime::glint_js_runtime(glint_document& doc, glint_element* body)
   m.rt = JS_NewRuntime();
   m.ctx = JS_NewContext(m.rt);
   JS_SetContextOpaque(m.ctx, &m);
+  JS_SetHostPromiseRejectionTracker(m.rt, impl::tracker, nullptr);
+  JS_SetInterruptHandler(m.rt, impl::interrupt, &m);
   m.body = m.handle(body ? body : &doc.mCanvas);
 
   JSValue n = JS_NewObject(m.ctx);
@@ -924,8 +1001,8 @@ glint_js_runtime::glint_js_runtime(glint_document& doc, glint_element* body)
     { "scroll", impl::scroll, 3 }, { "hit", impl::hit, 2 }, { "addFont", impl::addFont, 2 }, { "insert", impl::insert, 3 }, { "detach", impl::detach, 1 },
     { "query", impl::query, 3 }, { "matches", impl::matches, 2 }, { "rect", impl::rect, 1 },
     { "focus", impl::focus, 2 }, { "listen", impl::listen, 3 }, { "log", impl::log_, 2 },
-    { "now", impl::now_, 0 }, { "schedule", impl::schedule, 0 },
-    { "pixelRatio", impl::pixelRatio, 0 }, { "selectText", impl::selectText, 1 }, { "activate", impl::activate, 1 },
+    { "now", impl::now_, 0 }, { "schedule", impl::schedule, 0 }, { "restart", impl::restart_, 0 },
+    { "pixelRatio", impl::pixelRatio, 0 }, { "viewport", impl::viewport, 0 }, { "selectText", impl::selectText, 1 }, { "activate", impl::activate, 1 },
     { "hasFocus", impl::hasFocus, 0 }, { "media", impl::media, 1 }, { "stored", impl::stored, 1 }, { "store", impl::store, 2 },
     { "utf8", impl::utf8, 1 }, { "fromUtf8", impl::fromUtf8, 1 },
   };
@@ -961,6 +1038,7 @@ glint_js_runtime::~glint_js_runtime()
   m.life.reset();
   m.doc.onMediaChange = nullptr;
   for (JSValue v : { m.onNative, m.pumpFn, m.delayFn, m.dropFn, m.mediaFn, m.host }) JS_FreeValue(m.ctx, v);
+  for (auto& r : m.rejected) { JS_FreeValue(m.ctx, r.first); JS_FreeValue(m.ctx, r.second); }
   for (auto& s : m.shares) JS_FreeValue(m.ctx, s.second.buffer);
   for (auto* cache : { &m.getters, &m.setters })
     for (auto& f : *cache) JS_FreeValue(m.ctx, f.second);
@@ -971,6 +1049,7 @@ glint_js_runtime::~glint_js_runtime()
 bool glint_js_runtime::eval(std::string_view source, const std::string& name)
 {
   const std::string s(source);   // QuickJS wants a terminating NUL
+  impl::entry in(*mImpl);
   const bool ok = mImpl->finish(JS_Eval(mImpl->ctx, s.c_str(), s.size(), name.c_str(), JS_EVAL_TYPE_GLOBAL));
   mImpl->jobs();
   return ok;
@@ -991,6 +1070,7 @@ bool glint_js_runtime::runScripts(const glint_html_result& page)
 
 void glint_js_runtime::mediaChanged()
 {
+  impl::entry in(*mImpl);
   mImpl->finish(JS_Call(mImpl->ctx, mImpl->mediaFn, JS_UNDEFINED, 0, nullptr));
   mImpl->jobs();
 }
@@ -998,6 +1078,7 @@ void glint_js_runtime::mediaChanged()
 std::string glint_js_runtime::evalToString(std::string_view source)
 {
   const std::string s(source);
+  impl::entry in(*mImpl);
   JSValue v = JS_Eval(mImpl->ctx, s.c_str(), s.size(), "eval", JS_EVAL_TYPE_GLOBAL);
   if (JS_IsException(v)) { mImpl->logException(); return {}; }
   std::string out = impl::str(mImpl->ctx, v);
@@ -1008,6 +1089,7 @@ std::string glint_js_runtime::evalToString(std::string_view source)
 
 void glint_js_runtime::pump()
 {
+  impl::entry in(*mImpl);
   mImpl->finish(JS_Call(mImpl->ctx, mImpl->pumpFn, JS_UNDEFINED, 0, nullptr));
   mImpl->jobs();
   mImpl->sweep();
@@ -1087,6 +1169,7 @@ std::optional<glint_js_runtime::value> glint_js_runtime::getValue(const std::str
   auto& m = *mImpl;
   JSValueConst f = m.access(m.getters, path, "(() => (", "))");
   if (JS_IsUndefined(f)) return std::nullopt;
+  impl::entry in(m);
   JSValue r = JS_Call(m.ctx, f, JS_UNDEFINED, 0, nullptr);
   if (JS_IsException(r)) { JS_FreeValue(m.ctx, JS_GetException(m.ctx)); return std::nullopt; }
   auto v = impl::fromJs(m.ctx, r);
@@ -1101,6 +1184,7 @@ bool glint_js_runtime::setValue(const std::string& path, const value& v)
   if (JS_IsUndefined(f)) { m.log("error", "cannot assign to " + path); return false; }
   JSValue arg = impl::toJs(m.ctx, v);
   JSValueConst args[1] = { arg };
+  impl::entry in(m);
   const bool ok = m.finish(JS_Call(m.ctx, f, JS_UNDEFINED, 1, args));
   JS_FreeValue(m.ctx, arg);
   m.jobs();

@@ -143,11 +143,14 @@ protected:
       return;
 
     const glint_rect bounds(0.f, 0.f, static_cast<float>(mW), static_cast<float>(mH));
+    const bool resized = mDocument->mCanvas.mRect.W() != bounds.W() || mDocument->mCanvas.mRect.H() != bounds.H();
     mDocument->mCanvas.mRect = bounds;
     mDocument->mCanvas.mPaintRECT = bounds;
     mDocument->mCanvas.mParentW = static_cast<float>(mW);
     mDocument->mCanvas.mParentH = static_cast<float>(mH);
     mDocument->mLayoutDirty = true;
+    // Media queries and window resize listeners
+    if (resized && mDocument->onMediaChange) mDocument->onMediaChange();
   }
 
   glint_backend preferredBackend() const

@@ -142,6 +142,14 @@ public:
 
     // ── COLOR / BACKGROUND ───────────────────────────────────────────────────
     if (prop == "color")               { style.color = val.c_str(); return; }
+    if (prop == "background-color" || prop == "background")
+    {
+      // currentColor is the element's color, known once the styles merge.
+      std::string low = val;
+      for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      style.backgroundCurrentColor = low == "currentcolor";
+      if (style.backgroundCurrentColor) { if (prop == "background") style.background = "none"; return; }
+    }
     if (prop == "background-color")    { style.backgroundColor = val.c_str(); return; }
     if (prop == "opacity")             { style.opacity = toFloat(val); return; }
     if (prop == "background")

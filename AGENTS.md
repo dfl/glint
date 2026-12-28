@@ -60,9 +60,14 @@ for it.
 
 - `var()`, `color-mix(in srgb, ...)`, `calc()`, `min()`, `max()`, `clamp()` (also over
   `%` and `vh` together with `px`), `::before`, `::after` and `display: grid`
-  work, also `grid-template-areas` with `grid-area: name`. Limits: no `var()` in
-  `@keyframes`, no named grid lines, no `grid-auto-flow: column`, only `srgb` in
-  `color-mix()`.
+  work, also `grid-template-areas` with `grid-area: name`. Limits: no named grid
+  lines, no `grid-auto-flow: column`, only `srgb` in `color-mix()`.
+- `var()` in `@keyframes` takes the animated element's variables, also after they
+  change (a theme). A rule without a `0%` or `100%` stop runs from or to the
+  element's own value; shorthands such as `background` animate their longhands.
+- `::before` and `::after` are inline unless their rules say otherwise, and flow on
+  a line with the element's own text. `background: currentColor` is the element's
+  color. A button's lines sit in the middle of its height.
 - `background-size`, `-position` and `-repeat` lists apply to gradient layers one
   by one; the `background` shorthand resets them.
 - `background: url(a.png) -20px 0 / 80px auto`, also as a layer under gradients,
@@ -143,6 +148,15 @@ for it.
   after a click.
 - A body with a width in px keeps it: wider than the window it scrolls sideways,
   narrower it stays left, or in the middle with `margin: 0 auto`.
+- Uncaught errors and promise rejections nobody handles (an `async init()` that
+  throws) go to `onLog` as errors, with their stack. Code that runs longer than
+  `scriptBudgetMs` (5 s) in one go (a script, an event, a timer, a frame) is stopped
+  as "script ran too long"; the page goes on.
+- Events as in browsers: `contextmenu` on a right-click (ctrl-click on macOS),
+  instead of `click`; cancelled, no menu of glint's own. `keypress` after a keydown
+  that types or is Enter. `pointercancel` when the OS takes the mouse away mid-press,
+  window `resize` when the view's size changes. Mouse events have `offsetX/Y` (from
+  the padding box); `detail` of a click is 1 or 2, 0 from the keyboard or `.click()`.
 - `glint_js_runtime::runScripts(result)` runs the `<script>`s of a loaded page. The
   host keeps `localStorage`: fill `storage` before, save in `onStorage`. `@page` after
   SCALE does so in `glint_shot`; `@dark` draws by night, `js:CODE` prints a result.
