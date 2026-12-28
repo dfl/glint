@@ -214,7 +214,9 @@ private:
   bool mAnchored = false;
   SkIPoint mAnchor{ 0, 0 };
   SkIRect mSolidRect = SkIRect::MakeEmpty();   // set by a solid rectangle for add()
-  struct saved { uint64_t context, contextMoved; bool slanted, anchored; SkIPoint anchor; };
+  bool mInFilter = false;   // inside a layer with a filter
+  bool mFixed = false;      // the op being listed can't move
+  struct saved { uint64_t context, contextMoved; bool slanted, anchored, inFilter; SkIPoint anchor; };
   std::vector<saved> mSaved;
 
   SkIPoint whole_pixels() const
@@ -237,7 +239,7 @@ private:
     t.pod(m);
     if (mAnchored) { t.word(static_cast<uint32_t>(w.fX - mAnchor.fX)); t.word(static_cast<uint32_t>(w.fY - mAnchor.fY)); }
   }
-  void save_state() { mSaved.push_back({ mContext, mContextMoved, mSlanted, mAnchored, mAnchor }); }
+  void save_state() { mSaved.push_back({ mContext, mContextMoved, mSlanted, mAnchored, mInFilter, mAnchor }); }
   void enter(hasher& h, bool anchors = false)
   {
     hasher t = h;
@@ -260,6 +262,7 @@ private:
       // falls: such an op moves only if what is cut off moves with it.
       mCutMatters = mCutMatters || paint->getMaskFilter() || paint->getImageFilter();
       mDither = paint->isDither();
+      if (paint->getShader() && paint->getShader()->isAImage()) mFixed = true;   // sampled, as an image
       SkRect storage;
       if (!paint->canComputeFastBounds()) local = nullptr;
       else if (local) local = &paint->computeFastBounds(*local, &storage);
@@ -292,7 +295,7 @@ private:
     o.wholeFrom = static_cast<uint32_t>(mWholeFrom);
     o.wholeTo = static_cast<uint32_t>(whole.size());
     mCutMatters = false;
-    if (mMovable)
+    if (mMovable && !mInFilter && !mFixed)
     {
       hash_moved(t);
       t.word(mContextMoved);
@@ -360,8 +363,14 @@ private:
   {
     if (SkIRect::Intersects(part, clip) && !clip.contains(part)) mCutMatters = true;
   }
+  /** A filtered image: Skia samples it a little differently where it moved. */
+  void filtered(const SkSamplingOptions& s)
+  {
+    if (s.useCubic || s.filter != SkFilterMode::kNearest || s.mipmap != SkMipmapMode::kNone) mFixed = true;
+  }
   hasher start(uint64_t kind)
   {
+    mFixed = false;
     mCutMatters = false;
     mDither = false;
     mWholeFrom = whole.size();
@@ -385,12 +394,15 @@ private:
     {
       op o{ h.h ^ mContext, clip };
       o.full = clip;
-      if (!rec.fBackdrop) { hasher t = h; hash_moved(t); o.moved = (t.h ^ mContextMoved) | 1; }
-      o.layer = !rec.fBackdrop && !(rec.fPaint && rec.fPaint->getImageFilter());
+      const bool filtered = rec.fBackdrop || (rec.fPaint && rec.fPaint->getImageFilter());
+      if (!filtered && !mInFilter) { hasher t = h; hash_moved(t); o.moved = (t.h ^ mContextMoved) | 1; }
+      o.layer = !filtered;
       ops.push_back(o);
       if (rec.fBackdrop || (rec.fPaint && rec.fPaint->getImageFilter())) whole.push_back(clip);
     }
     enter(h);
+    // Skia's filters don't give quite the same pixels for what moved.
+    if (rec.fBackdrop || (rec.fPaint && rec.fPaint->getImageFilter())) mInFilter = true;
     return kNoLayer_SaveLayerStrategy;
   }
   bool onDoSaveBehind(const SkRect*) override { save_state(); unknown(); return false; }
@@ -402,6 +414,7 @@ private:
     mContextMoved = b.contextMoved;
     mSlanted = b.slanted;
     mAnchored = b.anchored;
+    mInFilter = b.inFilter;
     mAnchor = b.anchor;
     mSaved.pop_back();
   }
@@ -545,12 +558,14 @@ private:
   void onDrawImage2(const SkImage* i, SkScalar x, SkScalar y, const SkSamplingOptions& s, const SkPaint* p) override
   {
     auto h = start(30); h.word(mObjects.of(i)); h.pod(x); h.pod(y); hash(h, s);
+    filtered(s);
     const SkRect b = SkRect::MakeXYWH(x, y, i->width(), i->height());
     add(h, &b, p);
   }
   void onDrawImageRect2(const SkImage* i, const SkRect& src, const SkRect& dst, const SkSamplingOptions& s,
                         const SkPaint* p, SrcRectConstraint c) override
   {
+    filtered(s);
     // A wide picture, such as a canvas with a waveform, usually changes in a
     // few places: compare it column by column.
     if (getTotalMatrix().isScaleTranslate() && getTotalMatrix().getScaleX() > 0 && src.width() > 0
