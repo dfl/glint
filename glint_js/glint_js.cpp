@@ -436,6 +436,57 @@ struct glint_js_runtime::impl
     n.el->setDirty(false);
   }
 
+  // A shader the element has by its filter: shader(id, name). False when it has none by that id.
+  static glint_shader_base* shaderOf(node& n, const std::string& id)
+  {
+    auto it = n.el->shaders.find(id);
+    return it == n.el->shaders.end() ? nullptr : it->second.get();
+  }
+  // A number, a pair [x, y] or a CSS colour, as the shader's uniform float, float2 or half4
+  GLINT_JS_FN(shaderParam)
+  {
+    GLINT_JS_NODE(n, a[0]);
+    auto* s = shaderOf(*n, str(c, a[1]));
+    if (!s) return JS_FALSE;
+    sk_shader_param v;
+    double x = 0, y = 0;
+    if (JS_IsNumber(a[3])) { JS_ToFloat64(c, &x, a[3]); v = float(x); }
+    else if (JS_IsArray(a[3]))
+    {
+      JSValue l = JS_GetPropertyStr(c, a[3], "length");
+      int32_t len = 0;
+      JS_ToInt32(c, &len, l);
+      JS_FreeValue(c, l);
+      JSValue px = JS_GetPropertyUint32(c, a[3], 0), py = JS_GetPropertyUint32(c, a[3], 1);
+      const bool ok = len == 2 && JS_IsNumber(px) && JS_IsNumber(py);
+      if (ok) { JS_ToFloat64(c, &x, px); JS_ToFloat64(c, &y, py); }
+      JS_FreeValue(c, px);
+      JS_FreeValue(c, py);
+      if (!ok) return JS_ThrowTypeError(c, "setShaderParam: a pair is [x, y]");
+      v = SkV2{ float(x), float(y) };
+    }
+    else if (JS_IsString(a[3]))
+    {
+      const auto t = str(c, a[3]);
+      if (t.empty() || !GlintCssValues::looksLikeColor(t)) return JS_ThrowTypeError(c, "setShaderParam: not a colour: %s", t.c_str());
+      v = sk_color(t.c_str()).value;
+    }
+    else return JS_ThrowTypeError(c, "setShaderParam: a number, [x, y] or a colour");
+    s->params[str(c, a[2])] = v;
+    n->el->setPaintOnlyDirty();   // a uniform moves pixels, not boxes
+    return JS_TRUE;
+  }
+  // Animated, the element draws a frame after each one; still, only when something changes
+  GLINT_JS_FN(shaderAnimated)
+  {
+    GLINT_JS_NODE(n, a[0]);
+    auto* s = shaderOf(*n, str(c, a[1]));
+    if (!s) return JS_FALSE;
+    s->animated = JS_ToBool(c, a[2]);
+    n->el->setPaintOnlyDirty();
+    return JS_TRUE;
+  }
+
   GLINT_JS_FN(setStyle)
   {
     GLINT_JS_NODE(n, a[0]);
@@ -1018,6 +1069,7 @@ glint_js_runtime::glint_js_runtime(glint_document& doc, glint_element* body)
     { "pixelRatio", impl::pixelRatio, 0 }, { "layoutPending", impl::layoutPending, 0 }, { "viewport", impl::viewport, 0 }, { "selectText", impl::selectText, 1 }, { "activate", impl::activate, 1 },
     { "hasFocus", impl::hasFocus, 0 }, { "media", impl::media, 1 }, { "stored", impl::stored, 1 }, { "store", impl::store, 2 },
     { "utf8", impl::utf8, 1 }, { "fromUtf8", impl::fromUtf8, 1 },
+    { "shaderParam", impl::shaderParam, 4 }, { "shaderAnimated", impl::shaderAnimated, 3 },
   };
   for (const auto& f : fns) JS_SetPropertyStr(m.ctx, n, f.name, JS_NewCFunction(m.ctx, f.fn, f.name, f.args));
   JS_SetPropertyStr(m.ctx, n, "body", JS_NewInt32(m.ctx, m.body));

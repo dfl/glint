@@ -3,6 +3,7 @@
 #include "glint/glint_standalone.hpp"
 #include "glint/glint_html_parser/glint_html.hpp"
 #include "glint/render/glint_partial_paint.hpp"
+#include "glint/shaders/glint_shader_registry.hpp"
 
 #include "include/core/SkBitmap.h"
 #include "include/core/SkImage.h"
@@ -118,6 +119,15 @@ struct Fixture
     return a / (W * scale * H * scale);
   }
 };
+
+// A procedural shader as grey as its param "level": what a page sets, the frame shows
+struct level_fill : glint_shader_base
+{
+  level_fill() { isBackdrop = false; }
+  const char* sksl() const override { return "uniform float level; half4 main(float2 p) { return half4(half3(level), 1); }"; }
+  void setUniforms(SkRuntimeShaderBuilder& b, float, float, float) override { b.uniform("level") = getFloat("level"); }
+};
+static bool gLevelFill = glint_shader_registry::add("level_fill", [] { return std::make_unique<level_fill>(); });
 
 static void toggle(glint_element* e, const std::string& cls)
 {
@@ -354,6 +364,31 @@ int main()
     check("changed controls look drawn whole", worst == 0 && glint_perf().styleVerifyFailures == failures);
     glint_element::sVerifyIncrementalStyle = false;
   }
+  {
+    // A shader's param is a change like any other: repainted when it is new, not when it is the same
+    Fixture s(false);
+    auto* box = s.doc.querySelectorAll(".c")[0];
+    box->style.filter = "shader(lv, level_fill)";
+    box->notifyStyleChanged();
+    s.record();
+    s.paint(0);
+    auto* sh = box->shaders.count("lv") ? box->shaders["lv"].get() : nullptr;
+    check("a shader in filter is made", sh != nullptr);
+    if (sh)
+    {
+      sh->params["level"] = 0.f;
+      s.record();
+      s.paint(0);
+      check("the same param again needs no paint", !s.record());
+      sh->params["level"] = 0.5f;
+      const bool painted = s.record();
+      s.paint(0);
+      const double area = s.damaged();
+      std::printf("      a new param: %.1f%% repainted\n", area * 100);
+      check("a new param repaints the shader's box, and only that", painted && area > 0 && area < 0.5 && s.fromDirect(0).most <= 1);
+    }
+  }
+
   Fixture g(false);
   for (auto* c : g.doc.querySelectorAll(".c")) toggle(c, "now");
   g.record();

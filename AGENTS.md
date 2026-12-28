@@ -121,6 +121,14 @@ for it.
 - `backdrop-filter: blur()` with a radius of 6px or more is worked out at a smaller
   size. It is still the dearest thing to have under something that changes.
 
+## Shaders
+
+- Set a shader's params from JS with `el.setShaderParam(id, name, value)`. On the CPU
+  backend a new value repaints only the shader's box (1% of the frame in
+  `glint_partial_test`), the same value nothing.
+- Keep a shader still (`setShaderAnimated(id, false)`) unless it moves by itself: animated,
+  it draws every frame. Turn it on for a movement and off when it ends.
+
 ## Not supported yet
 
 - Canvas: composite operations, shadows, patterns, filters.
