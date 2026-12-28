@@ -73,7 +73,7 @@ jobs:
           rc=0
           for t in glint_html_test glint_css_test glint_js_test glint_ax_test; do
             echo "== $t"
-            "$(find build-tests -name $t -type f -o -name $t.exe | head -1)" || rc=1
+            "$(find build-tests -name $t -type f -o -name $t.exe | head -1)" || { echo "exit $?"; rc=1; }
           done
           exit $rc
 
