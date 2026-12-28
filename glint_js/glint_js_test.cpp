@@ -17,6 +17,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -1439,6 +1440,43 @@ int main()
     }
     gGlintAsyncImageDecode = wasAsync;
     std::filesystem::remove_all(dir);
+  }
+  {
+    // A rejection nobody handles is reported once, with its stack; one handled
+    // before the jobs run out is not.
+    Page p;
+    const auto taken = [&] { return std::exchange(p.errors, {}); };
+    p.js->eval("async function init() { throw new Error('no init'); } init();");
+    { const auto e = taken(); check(p, "an async function that throws", e.find("no init") != std::string::npos && e.find("init") != e.rfind("init")); }
+    p.js->eval("Promise.reject(new Error('once'))");
+    p.js->pump();
+    { const auto e = taken(); check(p, "once", e.find("once") != std::string::npos && e.find("once") == e.rfind("once")); }
+    p.js->eval("Promise.reject(1).catch(() => {}); const later = Promise.reject(2); Promise.resolve().then(() => later.catch(() => {}));");
+    check(p, "handled ones are not", true);
+    p.js->eval("setTimeout(() => Promise.reject(new Error('from a timer')), 0)");
+    p.runFor(5);
+    { const auto e = taken(); check(p, "from a timer", e.find("from a timer") != std::string::npos); }
+  }
+  {
+    // A script that runs too long is stopped, and the page goes on.
+    Page p("<div id=b style='width:50px;height:50px'></div>");
+    const auto taken = [&] { return std::exchange(p.errors, {}); };
+    p.js->scriptBudgetMs = 50;
+    p.js->eval("var n = 0; while (true) {}");
+    { const auto e = taken(); check(p, "an endless loop stops", e.find("script ran too long") != std::string::npos); }
+    p.js->eval("document.getElementById('b').addEventListener('click', () => { if (n++ === 0) for (;;) {} });"
+               "setTimeout(() => { for (;;) {} }, 0); try { for (;;) {} } catch (e) { n = 100 }");
+    { const auto e = taken(); check(p, "a try block can't keep it", e.find("script ran too long") != std::string::npos); }
+    p.runFor(5);
+    { const auto e = taken(); check(p, "in a timer", e.find("script ran too long") != std::string::npos); }
+    p.click(10, 10);
+    { const auto e = taken(); check(p, "in a listener", e.find("script ran too long") != std::string::npos); }
+    p.js->eval("const again = () => Promise.resolve().then(again); again();");
+    { const auto e = taken(); check(p, "an endless chain of promise jobs", e.find("script ran too long") != std::string::npos); }
+    p.click(10, 10);
+    p.js->eval("setTimeout(() => n += 10, 0); for (let i = 0; i < 3; i++) Promise.resolve().then(() => n++)");
+    p.runFor(5);
+    expect(p, "the page keeps working", "n", "15");
   }
   {
     Page p;

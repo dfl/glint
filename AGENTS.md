@@ -143,6 +143,10 @@ for it.
   after a click.
 - A body with a width in px keeps it: wider than the window it scrolls sideways,
   narrower it stays left, or in the middle with `margin: 0 auto`.
+- Uncaught errors and promise rejections nobody handles (an `async init()` that
+  throws) go to `onLog` as errors, with their stack. Code that runs longer than
+  `scriptBudgetMs` (5 s) in one go (a script, an event, a timer, a frame) is stopped
+  as "script ran too long"; the page goes on.
 - `glint_js_runtime::runScripts(result)` runs the `<script>`s of a loaded page. The
   host keeps `localStorage`: fill `storage` before, save in `onStorage`. `@page` after
   SCALE does so in `glint_shot`; `@dark` draws by night, `js:CODE` prints a result.

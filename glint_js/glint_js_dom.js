@@ -479,7 +479,7 @@
     N.schedule();
     return nextId++;
   };
-  const call = (fn, ...args) => { try { fn(...args); } catch (e) { report(e); } };
+  const call = (fn, ...args) => { N.restart(); try { fn(...args); } catch (e) { report(e); } };
   const FRAME_MS = 1000 / 60;
   let lastFrame = -Infinity;
   const pump = () => {

@@ -135,6 +135,11 @@ public:
   std::function<void(const std::string& level, const std::string& text)> onLog;
   std::function<void()> onSchedule;
 
+  /** How long one entry into the page's code may run (a script, an event's
+   *  listeners, a timer, an animation frame, with the promise jobs after it)
+   *  before it is stopped as "script ran too long". 0: no limit. */
+  double scriptBudgetMs = 5000;
+
   struct impl;
 
 private:
