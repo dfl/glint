@@ -64,7 +64,9 @@ if(NOT GLINT_DEPS_DIR)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-  if(CMAKE_OSX_SYSROOT MATCHES "iphonesimulator")
+  # CMake turns "iphonesimulator" into the SDK's path, .../iPhoneSimulator<ver>.sdk
+  string(TOLOWER "${CMAKE_OSX_SYSROOT}" _glint_osx_sysroot)
+  if(_glint_osx_sysroot MATCHES "iphonesimulator")
     set(_GLINT_SKIA_PLATFORM "ios-simulator")
   else()
     set(_GLINT_SKIA_PLATFORM "ios-device")
