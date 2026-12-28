@@ -43,6 +43,7 @@ struct glint_js_runtime::impl
   std::shared_ptr<char> life = std::make_shared<char>(0);   // for listeners left on elements
   JSRuntime* rt = nullptr;
   JSContext* ctx = nullptr;
+  bool waitingForLayout = false;
   JSValue onNative = JS_UNDEFINED, pumpFn = JS_UNDEFINED, delayFn = JS_UNDEFINED, dropFn = JS_UNDEFINED, mediaFn = JS_UNDEFINED;
   JSValue host = JS_UNDEFINED;
   std::unordered_map<int, node> nodes;
@@ -899,6 +900,13 @@ struct glint_js_runtime::impl
   GLINT_JS_FN(log_) { of(c)->log(str(c, a[0]), str(c, a[1])); return JS_UNDEFINED; }
   GLINT_JS_FN(now_) { return JS_NewFloat64(c, of(c)->now()); }
   GLINT_JS_FN(pixelRatio) { return JS_NewFloat64(c, of(c)->doc.devicePixelRatio); }
+  // A layout is due: the page is told when it ran (onLaidOut).
+  GLINT_JS_FN(layoutPending)
+  {
+    const bool due = of(c)->doc.layoutPending();
+    if (due) of(c)->waitingForLayout = true;
+    return JS_NewBool(c, due);
+  }
   GLINT_JS_FN(viewport) { const auto& r = of(c)->doc.mCanvas.mRect; return jstr(c, std::to_string(r.W()) + "x" + std::to_string(r.H())); }
   GLINT_JS_FN(schedule) { if (of(c)->api.onSchedule) of(c)->api.onSchedule(); return JS_UNDEFINED; }
   // Each timer and animation frame has a budget of its own.
@@ -981,6 +989,11 @@ glint_js_runtime::glint_js_runtime(glint_document& doc, glint_element* body)
 {
   auto& m = *mImpl;
   doc.onMediaChange = [this] { mediaChanged(); };
+  doc.onLaidOut = [this] {
+    if (!mImpl->waitingForLayout) return;
+    mImpl->waitingForLayout = false;
+    if (onSchedule) onSchedule();
+  };
   m.rt = JS_NewRuntime();
   m.ctx = JS_NewContext(m.rt);
   JS_SetContextOpaque(m.ctx, &m);
@@ -1002,7 +1015,7 @@ glint_js_runtime::glint_js_runtime(glint_document& doc, glint_element* body)
     { "query", impl::query, 3 }, { "matches", impl::matches, 2 }, { "rect", impl::rect, 1 },
     { "focus", impl::focus, 2 }, { "listen", impl::listen, 3 }, { "log", impl::log_, 2 },
     { "now", impl::now_, 0 }, { "schedule", impl::schedule, 0 }, { "restart", impl::restart_, 0 },
-    { "pixelRatio", impl::pixelRatio, 0 }, { "viewport", impl::viewport, 0 }, { "selectText", impl::selectText, 1 }, { "activate", impl::activate, 1 },
+    { "pixelRatio", impl::pixelRatio, 0 }, { "layoutPending", impl::layoutPending, 0 }, { "viewport", impl::viewport, 0 }, { "selectText", impl::selectText, 1 }, { "activate", impl::activate, 1 },
     { "hasFocus", impl::hasFocus, 0 }, { "media", impl::media, 1 }, { "stored", impl::stored, 1 }, { "store", impl::store, 2 },
     { "utf8", impl::utf8, 1 }, { "fromUtf8", impl::fromUtf8, 1 },
   };
@@ -1037,6 +1050,7 @@ glint_js_runtime::~glint_js_runtime()
   auto& m = *mImpl;
   m.life.reset();
   m.doc.onMediaChange = nullptr;
+  m.doc.onLaidOut = nullptr;
   for (JSValue v : { m.onNative, m.pumpFn, m.delayFn, m.dropFn, m.mediaFn, m.host }) JS_FreeValue(m.ctx, v);
   for (auto& r : m.rejected) { JS_FreeValue(m.ctx, r.first); JS_FreeValue(m.ctx, r.second); }
   for (auto& s : m.shares) JS_FreeValue(m.ctx, s.second.buffer);

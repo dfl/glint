@@ -1132,6 +1132,7 @@ public:
   {
     if (mFocusedNode == node) return;
     mScriptFocus = false;
+    ++glint_element::sPaintEpoch;   // focus rings
 
     // A blur listener may destroy the node we're about to focus.
     const std::weak_ptr<void> nodeLife = node ? node->lifeToken() : std::weak_ptr<void>{};
@@ -1803,9 +1804,10 @@ public:
       auto pending = std::move(mPendingLocalLayouts);
       glint_element::_bumpLayoutPass();
       for (auto& [el, life] : pending)
-        if (!life.expired()) el->Layout(g);
+        if (!life.expired()) el->_runLayout(g);
     }
     mPendingLocalLayouts.clear();
+    if (onLaidOut) onLaidOut();
   }
 
   void _finishFrameStats()
@@ -2132,6 +2134,13 @@ public:
   // the old boxes, to the wrong element. Like a browser, bring style and
   // layout up to date before hit-testing; nothing to do when nothing changed.
   void layoutIfNeeded() { _layoutBeforeHitTest(); }
+  /** Whether a layout is due (reading a rect now would run one). */
+  bool layoutPending() const
+  {
+    return mLayoutDirty || !mPendingChildListRestyles.empty() || !mPendingHasChecks.empty() || !mPendingLocalLayouts.empty();
+  }
+  /** Called after each style and layout pass. */
+  std::function<void()> onLaidOut;
   void _layoutBeforeHitTest()
   {
     if (mInTickAndLayout || mNoLayoutBeforeHitTest) return;
@@ -2491,6 +2500,7 @@ public:
         if (!inChain(newChain, node))
         {
           node->mIsHovered = false;
+          node->_requestRepaint();
           restyle(node);
         }
       // Set :hover on nodes entering the chain (shallowest-first so ancestors cascade before children).
@@ -2501,6 +2511,7 @@ public:
         for (int i = static_cast<int>(toEnter.size()) - 1; i >= 0; --i)
         {
           toEnter[i]->mIsHovered = true;
+          toEnter[i]->_requestRepaint();
           restyle(toEnter[i]);
         }
       }
@@ -2610,6 +2621,7 @@ public:
       for (glint_element* node = mHoveredNode; node; node = node->mParent)
       {
         node->mIsHovered = false;
+        node->_requestRepaint();
         _applyCssToElement(node);
         _restyleDependents(node, hoverDeps);
         _hasStateChanged(node, "hover");
@@ -5337,8 +5349,8 @@ inline void glint_element::_onScrollOffsetChanged()
       }
     }
   }
-  if (mScrollbarV) mScrollbarV->Layout(nullptr);
-  if (mScrollbarH) mScrollbarH->Layout(nullptr);
+  if (mScrollbarV) mScrollbarV->_runLayout(nullptr);
+  if (mScrollbarH) mScrollbarH->_runLayout(nullptr);
   _requestRepaint();   // no style changed
 }
 

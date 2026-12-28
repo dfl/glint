@@ -24,8 +24,11 @@ for it.
 - Toggle a class on the elements that change. Don't rebuild a list on each step.
 - In a page, a frame draws only the elements that changed (and their ancestors);
   the rest replays its last recording, also after a scroll by whole device pixels.
-  Components other than buttons, animations, background images and
-  `backdrop-filter` are drawn each frame, so keep them out of large static areas.
+  Sliders, inputs, checkboxes, selects and buttons replay too (a focused text
+  field doesn't); animations, background images and `backdrop-filter` are drawn
+  each frame, so keep them out of large static areas. A component that draws
+  from its own state says so with setDirty(), and its parts' styles are only
+  checked after it was flagged or laid out (`_paintCacheable()`).
   `glint_element::sPaintCache = false` turns this off.
 - A scroll by whole device pixels moves the pixels already painted and paints only
   what came into view. A large blur (`box-shadow`, `filter`) or a non-rectangular
@@ -188,7 +191,7 @@ for it.
 - Boxes sit on whole pixels, so a column of fractional heights can end a few pixels
   higher or lower than in a browser.
 - Scripts get `ResizeObserver` (border box, checked after each pump, event and
-  resize), `MutationObserver` (attributes set through the DOM only; no `childList`),
+  resize once laid out: never forces a layout, waits for the frame's), `MutationObserver` (attributes set through the DOM only; no `childList`),
   `<dialog>` (`show`, `showModal`, `close`, `method="dialog"` forms, Escape; no top
   layer or `::backdrop`) and a `navigator` without device features. A script runs
   after the document is built (`document.readyState` is `'complete'`) and

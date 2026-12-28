@@ -1117,6 +1117,7 @@ private:
 class glint_input : public glint_element
 {
 public:
+  bool _paintCacheable() const override { return true; }
   // ── Configuration ─────────────────────────────────────────────────────────
 
   /** Input type: text-like values plus range, checkbox, radio, hidden, button, submit, and reset. */

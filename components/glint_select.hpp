@@ -54,6 +54,7 @@
 class glint_select : public glint_element
 {
 public:
+  bool _paintCacheable() const override { return !mListState->open.load(); }
   // ── Public fields — set in the builder callback ───────────────────────────
   std::vector<std::string>                    options;
   std::vector<std::string>                    optionValues;         // <option value>, one per option; empty: the options themselves

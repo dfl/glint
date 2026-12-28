@@ -2876,8 +2876,11 @@ public:
     // Only styles that may have changed are fingerprinted (see
     // _requestStyleCheck()); components and what is under them write their
     // children's styles on their own, so they always are.
+    // Under a component, only after it may have written them: it was
+    // checked, laid out, or keeps no account of its writes.
+    const bool written = mParent && mParent->mWritesChildren_;
     const bool check = !sSelectiveStyle || mStyleCheck_ || mStyleCheckSubtree_ || !sIncrementalStyle || mTickFrame_ == 0
-                    || !_laysOutAsPlain() || mUnderComponent || _isAnimating();
+                    || !_paintCacheable() || written || _isAnimating();
     bool changed = mStyleCheckSubtree_;
     if (check)
     {
@@ -2893,6 +2896,8 @@ public:
     }
     mStyleCheck_ = false;
     mSkipNextTick_ = true;
+    mWritesChildren_ = written || (!_laysOutAsPlain() && (!_paintCacheable() || check || mLaidOutSinceTick_));
+    mLaidOutSinceTick_ = false;
     for (auto& ch : mChildren)
     {
       // A new merge here can change what the children inherit.
@@ -2935,10 +2940,22 @@ public:
   };
   std::unique_ptr<paint_cache> mPaintCache_;
 
+  /** Its drawing follows its style, its rect and what setDirty() reports, and
+   *  its Layout() is what writes its parts' styles (components opt in): its
+   *  subtree is kept in the paint cache and restyled only when flagged. */
+  virtual bool _paintCacheable() const { return _laysOutAsPlain(); }
+
+  /** Run Layout(); a component's may write its parts' styles. */
+  void _runLayout(glint_canvas* g)
+  {
+    Layout(g);
+    mLaidOutSinceTick_ = true;
+  }
+
   bool _paintCacheableSelf() const
   {
     const auto none = [](const std::string& v) { return v.empty() || v == "none"; };
-    return _laysOutAsPlain() && !_isAnimating() && !wantsPeriodicRedraw()
+    return _paintCacheable() && !_isAnimating() && !wantsPeriodicRedraw()
         && computedStyle.backgroundImage.empty() && none(computedStyle.mask) && none(computedStyle.backdropFilter);
   }
 
@@ -2948,7 +2965,9 @@ public:
     // Drawing pads a filter's rect first; after a layout it is tight again.
     if (computedStyle.display != "none") EnsureFilterPad();
     const auto f = [](float v) { uint32_t u; std::memcpy(&u, &v, 4); return uint64_t(u); };
-    uint64_t h = mPaintSerial_ * 0x9E3779B97F4A7C15ull;
+    // A component's parts draw from its state too.
+    mOwnerSerial_ = mUnderComponent && mParent ? (mParent->mOwnerSerial_ * 31 + mParent->mPaintSerial_) : 0;
+    uint64_t h = (mPaintSerial_ + mOwnerSerial_ * 0x2545F4914F6CDD1Dull) * 0x9E3779B97F4A7C15ull;
     for (float v : { mRect.L, mRect.T, mRect.R, mRect.B, mPaintRECT.L, mPaintRECT.T, mPaintRECT.R, mPaintRECT.B,
                      mScrollLeft, mScrollTop })
       h = (h ^ f(v)) * 0x100000001B3ull;
