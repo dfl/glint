@@ -147,6 +147,11 @@ for it.
   throws) go to `onLog` as errors, with their stack. Code that runs longer than
   `scriptBudgetMs` (5 s) in one go (a script, an event, a timer, a frame) is stopped
   as "script ran too long"; the page goes on.
+- Events as in browsers: `contextmenu` on a right-click (ctrl-click on macOS),
+  instead of `click`; cancelled, no menu of glint's own. `keypress` after a keydown
+  that types or is Enter. `pointercancel` when the OS takes the mouse away mid-press,
+  window `resize` when the view's size changes. Mouse events have `offsetX/Y` (from
+  the padding box); `detail` of a click is 1 or 2, 0 from the keyboard or `.click()`.
 - `glint_js_runtime::runScripts(result)` runs the `<script>`s of a loaded page. The
   host keeps `localStorage`: fill `storage` before, save in `onStorage`. `@page` after
   SCALE does so in `glint_shot`; `@dark` draws by night, `js:CODE` prints a result.

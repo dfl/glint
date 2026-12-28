@@ -118,6 +118,11 @@ int main()
     [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
     expect(js, "the system goes dark", "take()", "dark ");
 
+    js.eval("window.addEventListener('resize', () => { log += 'resize ' + innerWidth + ' '; })");
+    view->resize(320, 200);
+    view->resize(320, 200);
+    expect(js, "the view's new size", "take()", "resize 320 ");
+
     auto tip = [&](double x, double y, NSString* want, const char* what) {
       NSEvent* e = [NSEvent mouseEventWithType:NSEventTypeMouseMoved location:[v convertPoint:NSMakePoint(x, y) toView:nil]
         modifierFlags:0 timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:0 pressure:0];

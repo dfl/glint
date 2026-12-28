@@ -962,6 +962,108 @@ int main()
     expect(p, "also when a child stops the pointerup", "log.join()", "lost false,up,lost false,lost false");
   }
   {
+    // A capture taken away (the OS, a modal) cancels the pointer.
+    Page p("<style>body { margin: 0; } div { width: 50px; height: 50px; }</style><div id=a></div>");
+    p.js->eval(R"(var log = []; const a = document.getElementById('a');
+      a.addEventListener('pointerdown', (e) => a.setPointerCapture(e.pointerId));
+      for (const t of ['pointercancel', 'lostpointercapture']) a.addEventListener(t, (e) => log.push(t + ' ' + e.pointerId));)");
+    glint_mouse_mod mod{};
+    mod.L = true;
+    p.doc.OnMouseDown(10, 10, mod);
+    p.doc.OnMouseCaptureLost();
+    expect(p, "pointercancel, then lostpointercapture", "log.join()", "pointercancel 1,lostpointercapture 1");
+  }
+  {
+    // offsetX/Y from the padding box of the target; detail counts the clicks.
+    Page p(R"(<style>body { margin: 0; } #a { margin: 20px 0 0 30px; width: 60px; height: 40px; border: 5px solid; padding: 3px; }
+      #s { overflow: auto; height: 100px; } #s div { height: 300px; }</style>
+      <div id=a tabindex=0></div><button id=b tabindex=0>b</button><div id=s><div id=in></div></div>)");
+    p.js->eval(R"(var log = []; const a = document.getElementById('a');
+      a.addEventListener('mousedown', (e) => log.push('down ' + e.offsetX + ' ' + e.offsetY));
+      for (const t of ['click', 'dblclick']) a.addEventListener(t, (e) => log.push(t + ' ' + e.detail + ' ' + e.offsetX));
+      document.getElementById('b').addEventListener('click', (e) => log.push('b ' + e.detail));
+      document.getElementById('in').addEventListener('click', (e) => log.push('in ' + e.offsetY));)");
+    p.click(40, 30);
+    p.click(40, 30);
+    expect(p, "offsets and detail", "log.join()", "down 5 5,click 1 5,down 5 5,click 2 5,dblclick 2 5");
+    p.js->eval("log = []; document.getElementById('b').click(); document.getElementById('b').focus();");
+    glint_key_press enter;
+    enter.vk = 0x0D;
+    p.doc.OnKeyDown(enter);
+    expect(p, "0 from a script and from the keyboard", "log.join()", "b 0,b 0");
+    p.js->eval("log = []; document.getElementById('s').scrollTop = 50;");
+    const float top = p.el("s")->GetPaintRECT().T;
+    p.click(10, top + 10);
+    expect(p, "in a scrolled box", "log.join()", "in 60");
+  }
+  {
+    // Right-click (ctrl-click on macOS) says contextmenu, not click; it can be cancelled.
+    Page p("<style>body { margin: 0; } div { width: 50px; height: 50px; }</style><div id=a></div>");
+    p.js->eval(R"(var log = [], stop = false; const a = document.getElementById('a');
+      for (const t of ['mousedown', 'mouseup', 'click', 'contextmenu'])
+        a.addEventListener(t, (e) => { log.push(t + ' ' + e.button + (e.cancelable ? '' : ' fixed')); if (stop && t === 'contextmenu') e.preventDefault(); });)");
+    glint_mouse_mod right{};
+    right.R = true;
+    p.doc.OnMouseDown(10, 10, right);
+    right.R = false;   // macOS says which button went up only by its call
+    p.doc.OnMouseUp(10, 10, right);
+    expect(p, "right-click", "log.join()", "mousedown 2,contextmenu 2,mouseup 2");
+#ifdef __APPLE__
+    p.js->eval("log = []; stop = true");
+    glint_mouse_mod ctrl{};
+    ctrl.L = ctrl.C = true;
+    p.doc.OnMouseDown(10, 10, ctrl);
+    p.doc.OnMouseUp(10, 10, ctrl);
+    expect(p, "ctrl-click on macOS", "log.join()", "mousedown 0,contextmenu 2,mouseup 0");
+#endif
+    p.js->eval("log = []");
+    p.click(10, 10);
+    expect(p, "a left click after it", "log.join()", "mousedown 0,mouseup 0,click 0");
+  }
+  {
+    // keypress for keys that type and for Enter, after keydown, unless that was prevented.
+    Page p("<input id=i type=text>");
+    p.js->eval(R"(var log = [];
+      window.addEventListener('keydown', (e) => { if (e.key === 'x') e.preventDefault(); });
+      window.addEventListener('keypress', (e) => { log.push(e.key + ' ' + e.target.tagName); if (e.key === 'q') e.preventDefault(); });)");
+    const auto press = [&](int vk, const char* text, bool ctrl = false) {
+      glint_key_press k;
+      k.vk = vk;
+      k.ctrl = ctrl;
+      std::snprintf(k.key, sizeof k.key, "%s", text);
+      p.doc.OnKeyDown(k);
+      if (p.doc.mKeyPrevented) return;
+      glint_key_press t;
+      std::snprintf(t.utf8, sizeof t.utf8, "%s", text);
+      t.textOnly = true;
+      p.doc.OnKeyDown(t);
+    };
+    press('A', "a");
+    press(0x0D, "\r");
+    press(0x25, "");
+    press('X', "x");
+    press('C', "c", true);
+    expect(p, "keys that type, and Enter", "log.join()", "a BODY,Enter BODY");
+    p.js->eval("log = []; document.getElementById('i').focus();");
+    press('B', "b");
+    press('Q', "q");
+    expect(p, "in a field; preventDefault keeps the text out", "log.join() + ' ' + document.getElementById('i').value", "b INPUT,q INPUT b");
+  }
+  {
+    // window resize when the view's size changes.
+    Page p;
+    p.js->eval("var log = []; window.addEventListener('resize', () => log.push(innerWidth + 'x' + innerHeight));");
+    p.js->mediaChanged();
+    const glint_rect r(0, 0, 640.f, 480.f);
+    p.doc.mCanvas.mRect = p.doc.mCanvas.mPaintRECT = r;
+    p.doc.mCanvas.mParentW = 640.f;
+    p.doc.mCanvas.mParentH = 480.f;
+    p.doc.mLayoutDirty = true;
+    p.js->mediaChanged();
+    p.js->mediaChanged();
+    expect(p, "resize, once per size", "log.join()", "640x480");
+  }
+  {
     // macOS sends a key, then its text. A page gets one keydown with both.
     Page p("<input id=i type=text>");
     p.js->eval(R"(var log = [], stop = false;

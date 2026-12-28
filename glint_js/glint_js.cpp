@@ -252,8 +252,18 @@ struct glint_js_runtime::impl
       float sx = 0.f, sy = 0.f;
       for (const auto* p = e.target ? e.target->mParent : nullptr; p; p = p->mParent) { sx += p->mScrollLeft; sy += p->mScrollTop; }
       num("clientX", m->clientX - sx); num("clientY", m->clientY - sy);
+      // From the padding box of the element the page sees as the target.
+      auto* t = visible(e.target);
+      if (t && t->mPseudo) t = t->mParent;
+      if (t)
+      {
+        float tx = 0.f, ty = 0.f;
+        for (const auto* p = t->mParent; p; p = p->mParent) { tx += p->mScrollLeft; ty += p->mScrollTop; }
+        const auto box = t->GetPaddingBox();
+        num("offsetX", m->clientX - sx - (box.L - tx)); num("offsetY", m->clientY - sy - (box.T - ty));
+      }
       num("movementX", m->movementX); num("movementY", m->movementY);
-      num("button", m->button); num("buttons", m->buttons);
+      num("button", m->button); num("buttons", m->buttons); num("detail", m->detail);
       flag("shiftKey", m->shiftKey); flag("ctrlKey", m->ctrlKey);
       flag("altKey", m->altKey); flag("metaKey", m->metaKey);
       if (auto* w = dynamic_cast<glint_wheel_event*>(&e))
@@ -889,6 +899,7 @@ struct glint_js_runtime::impl
   GLINT_JS_FN(log_) { of(c)->log(str(c, a[0]), str(c, a[1])); return JS_UNDEFINED; }
   GLINT_JS_FN(now_) { return JS_NewFloat64(c, of(c)->now()); }
   GLINT_JS_FN(pixelRatio) { return JS_NewFloat64(c, of(c)->doc.devicePixelRatio); }
+  GLINT_JS_FN(viewport) { const auto& r = of(c)->doc.mCanvas.mRect; return jstr(c, std::to_string(r.W()) + "x" + std::to_string(r.H())); }
   GLINT_JS_FN(schedule) { if (of(c)->api.onSchedule) of(c)->api.onSchedule(); return JS_UNDEFINED; }
   // Each timer and animation frame has a budget of its own.
   GLINT_JS_FN(restart_) { if (of(c)->depth == 1) of(c)->restart(); return JS_UNDEFINED; }
@@ -991,7 +1002,7 @@ glint_js_runtime::glint_js_runtime(glint_document& doc, glint_element* body)
     { "query", impl::query, 3 }, { "matches", impl::matches, 2 }, { "rect", impl::rect, 1 },
     { "focus", impl::focus, 2 }, { "listen", impl::listen, 3 }, { "log", impl::log_, 2 },
     { "now", impl::now_, 0 }, { "schedule", impl::schedule, 0 }, { "restart", impl::restart_, 0 },
-    { "pixelRatio", impl::pixelRatio, 0 }, { "selectText", impl::selectText, 1 }, { "activate", impl::activate, 1 },
+    { "pixelRatio", impl::pixelRatio, 0 }, { "viewport", impl::viewport, 0 }, { "selectText", impl::selectText, 1 }, { "activate", impl::activate, 1 },
     { "hasFocus", impl::hasFocus, 0 }, { "media", impl::media, 1 }, { "stored", impl::stored, 1 }, { "store", impl::store, 2 },
     { "utf8", impl::utf8, 1 }, { "fromUtf8", impl::fromUtf8, 1 },
   };

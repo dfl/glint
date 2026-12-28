@@ -961,7 +961,6 @@ void glint_view_mac::resize(int width, int height)
   }
 
   requestRedraw();
-  if (mDocument && mDocument->onMediaChange) mDocument->onMediaChange();
 }
 
 void glint_view_mac::requestRedraw()

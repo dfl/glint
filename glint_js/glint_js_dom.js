@@ -237,7 +237,7 @@
     }
 
     click() {
-      if (!this.disabled && this.dispatchEvent(new Event('click', { bubbles: true, cancelable: true }))) N.activate(this._h);
+      if (!this.disabled && this.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }))) N.activate(this._h);
     }
     select() { N.selectText(this._h); }
     focus() { N.focus(this._h, true); }
@@ -514,7 +514,10 @@
     addListener(fn) { this.addEventListener('change', fn); }
     removeListener(fn) { this.removeEventListener('change', fn); }
   }
+  // The view's size: window resize.
+  let viewport = N.viewport();
   const mediaChanged = () => {
+    if (viewport !== (viewport = N.viewport())) win._run(new Event('resize'));
     for (const q of queries) {
       const { matches, media } = q;
       if (matches === q._was) continue;
