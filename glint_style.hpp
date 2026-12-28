@@ -2866,7 +2866,7 @@ struct glint_style
     , minWidth(o.minWidth), maxWidth(o.maxWidth), minHeight(o.minHeight), maxHeight(o.maxHeight)
     , zIndex(o.zIndex)
     , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection), flexWrap(o.flexWrap), outline(o.outline), outlineOffset(o.outlineOffset), cssFloat(o.cssFloat), accentColor(o.accentColor), justifySelf(o.justifySelf), transformOrigin(o.transformOrigin), clipPath(o.clipPath), containerType(o.containerType), appearance(o.appearance), svgPaint(o.svgPaint)
-    , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), columnGap(o.columnGap), alignSelf(o.alignSelf), alignContent(o.alignContent), justifyItems(o.justifyItems), gridTemplateColumns(o.gridTemplateColumns), gridTemplateRows(o.gridTemplateRows), gridAutoRows(o.gridAutoRows), gridColumn(o.gridColumn), gridRow(o.gridRow), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
+    , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), columnGap(o.columnGap), alignSelf(o.alignSelf), alignContent(o.alignContent), justifyItems(o.justifyItems), gridTemplateColumns(o.gridTemplateColumns), gridTemplateRows(o.gridTemplateRows), gridAutoRows(o.gridAutoRows), gridTemplateAreas(o.gridTemplateAreas), gridColumn(o.gridColumn), gridRow(o.gridRow), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
     , overflowX(o.overflowX), overflowY(o.overflowY)
     , overflow(&overflowX, &overflowY)                   // rebind to THIS
     , scrollbarWidth(o.scrollbarWidth)
@@ -3008,6 +3008,7 @@ struct glint_style
     gridTemplateColumns = o.gridTemplateColumns;
     gridTemplateRows    = o.gridTemplateRows;
     gridAutoRows    = o.gridAutoRows;
+    gridTemplateAreas = o.gridTemplateAreas;
     gridColumn      = o.gridColumn;
     gridRow         = o.gridRow;
     borderSpacing   = o.borderSpacing;
@@ -3215,6 +3216,7 @@ struct glint_style
   // display: grid (element/glint_element_grid.hpp)
   std::string justifyItems;
   std::string gridTemplateColumns, gridTemplateRows, gridAutoRows;
+  std::string gridTemplateAreas;   // as written: "a b" "c c"
   std::string gridColumn, gridRow;
   float gapBetween(bool columns) const { return columns && !columnGap.raw.empty() ? columnGap.toFloat() : gap.toFloat(); }
   glint_length borderSpacing = 0.f;           // table: space between/around cells ("2px" or "2px 4px": h v)

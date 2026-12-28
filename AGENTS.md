@@ -60,8 +60,9 @@ for it.
 
 - `var()`, `color-mix(in srgb, ...)`, `calc()`, `min()`, `max()`, `clamp()` (also over
   `%` and `vh` together with `px`), `::before`, `::after` and `display: grid`
-  work. Limits: no `var()` in `@keyframes`, no named grid lines or areas, no
-  `grid-auto-flow: column`, only `srgb` in `color-mix()`.
+  work, also `grid-template-areas` with `grid-area: name`. Limits: no `var()` in
+  `@keyframes`, no named grid lines, no `grid-auto-flow: column`, only `srgb` in
+  `color-mix()`.
 - `background: url(a.png) -20px 0 / 80px auto`, also as a layer under gradients,
   draws the picture. A root-relative `url(/a.png)` in a page loaded from disk is
   `a.png` in the page's folder. `clip-path` takes `inset()`, `polygon()` (with

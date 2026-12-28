@@ -796,6 +796,22 @@ int main()
     at("a fixed row", "t3", "0,80 100x20");
   }
   {
+    // Named grid areas.
+    Page p(R"(<style>body { margin: 0; } div { display: grid; width: 200px; grid-template-columns: 30px minmax(0, 1fr) 40px; gap: 10px;
+        grid-template-areas: "switch set clear" "modes modes modes" "band band band"; }
+      i { display: block; height: 10px; } #sw { grid-area: switch; } #cl { grid-area: clear; } #st { grid-area: set; }
+      #mo { grid-area: modes; } #ba { grid-area: band; height: 20px; })</style>
+      <div><i id=mo></i><i id=ba></i><i id=st></i><i id=cl></i><i id=sw></i></div>)");
+    const auto box = [&](const char* id) {
+      const auto& r = p.el(id)->mRect;
+      char t[64];
+      std::snprintf(t, sizeof t, "%g,%g %gx%g", r.L, r.T, r.W(), r.H());
+      return std::string(t);
+    };
+    const std::string got = box("sw") + " " + box("st") + " " + box("cl") + " " + box("mo") + " " + box("ba");
+    check(p, ("each in its area: " + got).c_str(), got == "0,0 30x10 40,0 110x10 160,0 40x10 0,20 200x10 0,40 200x20");
+  }
+  {
     // Flex as in CSS: items stretch, shrink and wrap; display: contents.
     glint_style::sCssFlexDefaults = true;
     Page p(R"(<style>
@@ -1113,27 +1129,6 @@ int main()
     check(p, "an emoji's line is taller", e > t + 2.f && m == e);
   }
   {
-    // Scrolled to the right, then a window wider than the page: back in the middle.
-    Page p("");
-    glint_html_use_as_page(p.doc);
-    glint_html_load_string(p.doc, "<style>body { width: 1100px; padding: 12px 16px; margin: 0 auto; box-sizing: border-box; } div { height: 900px; } #v { height: 50vh; }</style><div id=a></div><div id=v></div>");
-    p.doc.updateStyleAndLayout();
-    p.doc.OnMouseWheel(400, 300, 5000.f, 0.f, glint_mouse_mod{});
-    const auto at = [&] {
-      p.doc.updateStyleAndLayout();
-      return p.js->evalToString("document.body.scrollLeft + ' ' + document.body.scrollWidth + ' ' + document.getElementById('a').getBoundingClientRect().left");
-    };
-    check(p, ("scrolled right " + at()).c_str(), at() == "300 1100 -284");
-    // as glint_view_base::updateDocumentBounds()
-    p.doc.mCanvas.mRect = p.doc.mCanvas.mPaintRECT = glint_rect(0, 0, 1400.f, 800.f);
-    p.doc.mCanvas.mParentW = 1400.f;
-    p.doc.mCanvas.mParentH = 800.f;
-    p.doc.mLayoutDirty = true;
-    check(p, ("widened, the page is in the middle " + at()).c_str(), at() == "0 1400 166");
-    check(p, ("vh follows the window " + std::to_string(p.el("v")->mRect.H())).c_str(), p.el("v")->mRect.H() == 400.f);
-    glint_style::sCssFlexDefaults = false;
-  }
-  {
     // position: fixed: out of the flow, against the window, and stays there when the page scrolls.
     Page p("");
     glint_html_use_as_page(p.doc);
@@ -1159,6 +1154,27 @@ int main()
     p.doc.OnMouseWheel(400, 300, 0.f, 500.f, glint_mouse_mod{});
     check(p, ("and after a scroll: " + rects()).c_str(), rects() == "20 10 760 580, 5 5 50 20, 0 1500 800 100");
     check(p, "the drawer too", at(400, 580) == 0xff0000 && at(400, 560) == 0xffffff);
+    glint_style::sCssFlexDefaults = false;
+  }
+  {
+    // Scrolled to the right, then a window wider than the page: back in the middle.
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, "<style>body { width: 1100px; padding: 12px 16px; margin: 0 auto; box-sizing: border-box; } div { height: 900px; } #v { height: 50vh; }</style><div id=a></div><div id=v></div>");
+    p.doc.updateStyleAndLayout();
+    p.doc.OnMouseWheel(400, 300, 5000.f, 0.f, glint_mouse_mod{});
+    const auto at = [&] {
+      p.doc.updateStyleAndLayout();
+      return p.js->evalToString("document.body.scrollLeft + ' ' + document.body.scrollWidth + ' ' + document.getElementById('a').getBoundingClientRect().left");
+    };
+    check(p, ("scrolled right " + at()).c_str(), at() == "300 1100 -284");
+    // as glint_view_base::updateDocumentBounds()
+    p.doc.mCanvas.mRect = p.doc.mCanvas.mPaintRECT = glint_rect(0, 0, 1400.f, 800.f);
+    p.doc.mCanvas.mParentW = 1400.f;
+    p.doc.mCanvas.mParentH = 800.f;
+    p.doc.mLayoutDirty = true;
+    check(p, ("widened, the page is in the middle " + at()).c_str(), at() == "0 1400 166");
+    check(p, ("vh follows the window " + std::to_string(p.el("v")->mRect.H())).c_str(), p.el("v")->mRect.H() == 400.f);
     glint_style::sCssFlexDefaults = false;
   }
   {

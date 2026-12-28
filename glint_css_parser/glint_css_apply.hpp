@@ -427,10 +427,14 @@ public:
     if (prop == "grid-area")   // row / column / row end / column end
     {
       const auto t = glint_gradient::split_at(val, '/');
+      // One name: the area of that name, in rows and columns.
+      const bool named = t.size() == 1 && std::isalpha(static_cast<unsigned char>(t[0].empty() ? '0' : t[0][0])) != 0
+                      && t[0] != "auto" && t[0].find(' ') == std::string::npos;
       style.gridRow    = t[0] + (t.size() > 2 ? " / " + t[2] : "");
-      style.gridColumn = t.size() > 1 ? t[1] + (t.size() > 3 ? " / " + t[3] : "") : "auto";
+      style.gridColumn = t.size() > 1 ? t[1] + (t.size() > 3 ? " / " + t[3] : "") : named ? t[0] : "auto";
       return;
     }
+    if (prop == "grid-template-areas")   { style.gridTemplateAreas = val == "none" ? "" : val; return; }
     if (prop == "grid-template-columns") { style.gridTemplateColumns = val; return; }
     if (prop == "grid-template-rows")    { style.gridTemplateRows    = val; return; }
     if (prop == "grid-auto-rows")        { style.gridAutoRows        = val; return; }
