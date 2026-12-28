@@ -78,6 +78,15 @@ void check(Page& p, const char* what, bool ok)
 
 #define TRY(code) "var r; try { " code "; r = 'no error' } catch (x) { r = x.name } r"
 
+// A procedural shader for the shader checks: it only keeps its params.
+struct test_fill : glint_shader_base
+{
+  test_fill() { isBackdrop = false; }
+  const char* sksl() const override { return "half4 main(float2 p) { return half4(1); }"; }
+  void setUniforms(SkRuntimeShaderBuilder&, float, float, float) override {}
+};
+bool gTestFill = glint_shader_registry::add("test_fill", [] { return std::make_unique<test_fill>(); });
+
 }  // namespace
 
 int main()
@@ -1735,6 +1744,30 @@ int main()
     expect(p, "a script runs in a built document", "document.readyState", "complete");
     expect(p, "navigator: who, and no device features", "typeof navigator + ' ' + navigator.userAgent.includes('glint') + ' ' + navigator.language"
            " + ' ' + ('vibrate' in navigator) + ' ' + ('requestMIDIAccess' in navigator) + ' ' + ('mediaDevices' in navigator)", "object true en-US false false false");
+  }
+  {
+    // A page drives a shader: its params from JS, and frames only while it moves
+    Page p("<div id=s style='width:40px;height:40px;filter:shader(bowl, test_fill)'></div><div id=t></div>");
+    auto* s = p.el("s");
+    int redraws = 0;
+    s->mRequestRedraw = [&] { ++redraws; };
+    expect(p, "setShaderParam: a number, a pair and a colour",
+      "var s = document.getElementById('s');"
+      "[s.setShaderParam('bowl', 'ring', 0.5), s.setShaderParam('bowl', 'at', [3, 4]), s.setShaderParam('bowl', 'tint', '#ff8000')].join()",
+      "true,true,true");
+    auto* sh = s->shaders.count("bowl") ? s->shaders["bowl"].get() : nullptr;
+    check(p, "the shader has them", sh && sh->getFloat("ring") == 0.5f && sh->getV2("at").x == 3.f && sh->getV2("at").y == 4.f
+      && sh->getColor("tint").R == 255 && sh->getColor("tint").G == 128 && sh->getColor("tint").B == 0);
+    check(p, ("a param asks for a frame (" + std::to_string(redraws) + ")").c_str(), redraws >= 3);
+    expect(p, "false for a shader the element doesn't have", "s.setShaderParam('nope', 'ring', 1)", "false");
+    expect(p, "a value that is no number, pair or colour throws", TRY("s.setShaderParam('bowl', 'ring', 'loud')"), "TypeError");
+    expect(p, "setShaderAnimated", "s.setShaderAnimated('bowl', true)", "true");
+    check(p, "animated: frames go on by themselves", sh && sh->animated);
+    expect(p, "and off again", "s.setShaderAnimated('bowl', false) + ',' + s.setShaderAnimated('nope', true)", "true,false");
+    check(p, "still: no frames of its own", sh && !sh->animated);
+    expect(p, "a shader that a script puts in filter is there at once",
+      "var t = document.getElementById('t'); t.style.filter = 'shader(glow, test_fill)'; t.setShaderParam('glow', 'ring', 2)", "true");
+    check(p, "with its param", p.el("t")->shaders.count("glow") && p.el("t")->shaders["glow"]->getFloat("ring") == 2.f);
   }
   std::printf("%d/%d checks passed\n", gChecks - gFailures, gChecks);
   return gFailures ? 1 : 0;
