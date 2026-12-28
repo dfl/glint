@@ -468,10 +468,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   target_compile_definitions(glint_host_ios_support PRIVATE
     "$<$<CONFIG:Debug>:SK_TRIVIAL_ABI=[[clang::trivial_abi]]>")
 
-  foreach(_skia_lib skia svg skshaper skparagraph skunicode_core skunicode_icu)
+  # As on macOS: no ICU, skparagraph or skottie; dead-stripping lets older
+  # Skia bundles link without them.
+  foreach(_skia_lib skia svg skshaper)
     target_link_libraries(glint_host_ios INTERFACE
       "${_SKIA_LIB_DIR}/lib${_skia_lib}.a")
   endforeach()
+  target_link_options(glint_host_ios INTERFACE "LINKER:-dead_strip")
 
   target_link_libraries(glint_host_ios INTERFACE
     "-framework Metal"
