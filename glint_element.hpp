@@ -410,6 +410,7 @@ public:
     mCssLayer_ = std::move(css);
     mCssStyleBase.assignIfAllocated(cssStyle_());
     ++mCssLayerGen_;
+    _requestStyleCheck(false);
     mHasCssStyle_ = hasCss;
   }
 
@@ -597,6 +598,7 @@ public:
    *  scroll-offset update). */
   virtual void setDirty(bool /*push*/ = false, int /*valIdx*/ = glint_no_val_idx)
   {
+    _requestStyleCheck(true);
     if (mRoot) _markRootLayoutDirty();
     if (mRequestRedrawDetailed) mRequestRedrawDetailed(this);
     if (mRequestRedraw) mRequestRedraw();
@@ -607,6 +609,13 @@ public:
    *  If you mutate any style property that affects sizing/positioning, call
    *  setDirty() instead. */
   void setPaintOnlyDirty()
+  {
+    _requestStyleCheck(true);
+    _requestRepaint();
+  }
+
+  /** A repaint for a change that is not a style (a scroll offset). */
+  void _requestRepaint()
   {
     if (mRequestRedrawDetailed) mRequestRedrawDetailed(this);
     if (mRequestRedraw) mRequestRedraw();
@@ -2840,6 +2849,10 @@ public:
   static inline bool sIncrementalStyle       = true;
   static inline bool sVerifyIncrementalStyle = false;
 
+  /** Set by the document for its tick when its styles are written through
+   *  calls that say so (glint_document::mStyleWritesTracked). */
+  static inline thread_local bool sSelectiveStyle = false;
+
   /** Skip Layout() of children whose subtree and rect are unchanged
    *  (see _layoutChild()). Requires sIncrementalStyle. */
   static inline bool sIncrementalLayout      = true;
@@ -2857,11 +2870,43 @@ public:
   virtual void tickTransitionsAll()
   {
     mUnderComponent = mParent && (!mParent->_laysOutAsPlain() || mParent->mUnderComponent);
-    tickTransitions();
+    // Only styles that may have changed are fingerprinted (see
+    // _requestStyleCheck()); components and what is under them write their
+    // children's styles on their own, so they always are.
+    const bool check = !sSelectiveStyle || mStyleCheck_ || mStyleCheckSubtree_ || !sIncrementalStyle || mTickFrame_ == 0
+                    || !_laysOutAsPlain() || mUnderComponent || _isAnimating();
+    bool changed = mStyleCheckSubtree_;
+    if (check)
+    {
+      const uint64_t before = mComputedInputHash_;
+      tickTransitions();
+      changed = changed || mComputedInputHash_ != before || mComputedInputHash_ == 0;
+    }
+    else
+    {
+      mTickFrame_ = sStyleFrame;
+      _verifyUncheckedStyle();
+    }
+    mStyleCheck_ = false;
     mSkipNextTick_ = true;
     for (auto& ch : mChildren)
+    {
+      // A new merge here can change what the children inherit.
+      if (changed) ch->mStyleCheck_ = true;
+      if (mStyleCheckSubtree_) ch->mStyleCheckSubtree_ = true;
       ch->tickTransitionsAll();
+    }
+    mStyleCheckSubtree_ = false;
     _updateSubtreeLayoutFlags();
+  }
+
+  /** Its style inputs may have changed: the next tick fingerprints it (and,
+   *  with `subtree`, all below it). setDirty() and setPaintOnlyDirty() ask
+   *  for the subtree, as a component may have written its children's styles. */
+  void _requestStyleCheck(bool subtree)
+  {
+    mStyleCheck_ = true;
+    if (subtree) mStyleCheckSubtree_ = true;
   }
 
   bool _isNonStaticPositioned() const

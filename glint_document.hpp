@@ -910,6 +910,7 @@ public:
    *  inspector reads them right after applying its own edits. */
   void updateLayoutNow()
   {
+    mCanvas._requestStyleCheck(true);
     mCanvas.tickTransitionsAll();
     if (mLayoutDirty)
     {
@@ -1345,6 +1346,7 @@ public:
     // setPaintOnlyDirty() on their element instead, which goes through
     // mRequestRedraw without flipping mLayoutDirty.
     mLayoutDirty = true;
+    mCanvas._requestStyleCheck(true);   // anything may have changed
     if (mRequestRedraw) mRequestRedraw();
   }
 
@@ -1360,6 +1362,14 @@ public:
    *  hooks on glint_element. Cleared after a layout pass completes. Starts
    *  true so the very first frame always lays out. */
   bool mLayoutDirty = true;
+
+  /** Every change to an element's style or text goes through calls that say
+   *  so: the DOM of glint::js, setInlineStyle(), setClass(), the cascade, or
+   *  a direct write followed by setDirty() / setPaintOnlyDirty() on the element
+   *  or an ancestor. Then a frame fingerprints only those elements' styles,
+   *  not every element's. glint_html_use_as_page() sets it. */
+  bool mStyleWritesTracked = false;
+  float mTickBases[3] = { -1.f, -1.f, -1.f };   // rem, vw, vh bases at the last tick
   bool mInTickAndLayout       = false;   // _tickAndLayout running (no nested pass)
   bool mNoLayoutBeforeHitTest = false;   // internal hover refresh: use current boxes
 
@@ -1745,7 +1755,17 @@ public:
     _flushPseudos();
     {
       glint_perf_timer t(perf.tickMs);
+      // rem, vw and vh: new bases restyle everything.
+      float bases[3] = {};
+      mCanvas._relativeUnitBases(bases[0], bases[1], bases[2]);
+      if (std::memcmp(bases, mTickBases, sizeof bases) != 0)
+      {
+        std::memcpy(mTickBases, bases, sizeof bases);
+        mCanvas._requestStyleCheck(true);
+      }
+      glint_element::sSelectiveStyle = mStyleWritesTracked;
       mCanvas.tickTransitionsAll();
+      glint_element::sSelectiveStyle = false;
     }
     mFrameLayoutRan = mLayoutDirty;
     if (mLayoutDirty)
@@ -1762,6 +1782,7 @@ public:
       if (glint_style::sContainerQueries)
       {
         if (++glint_element::sStyleFrame == 0) glint_element::sStyleFrame = 1;
+        mCanvas._requestStyleCheck(true);   // cq units follow the sizes just laid out
         mCanvas.tickTransitionsAll();
         if (mCanvas.mSubtreeLayoutDirty)
         {
@@ -3090,6 +3111,7 @@ public:
    *  var() or color-mix() stay live: they follow the variables. */
   static void setInlineStyle(glint_element* el, const std::string& prop, const std::string& value)
   {
+    el->_requestStyleCheck(false);
     if (GlintCssValues::isCustom(prop) && value.empty()) el->mInlineDynamic_.erase(prop);
     else if (GlintCssValues::isCustom(prop) || GlintCssValues::isDynamic(value))
     {
@@ -3105,6 +3127,7 @@ public:
   }
   static void clearInlineStyle(glint_element* el)
   {
+    el->_requestStyleCheck(false);
     el->style = glint_style{};
     el->mInlineDynamic_.clear();
     el->mInlineResolved_.clear();
@@ -3268,6 +3291,7 @@ private:
     el->mCssDeclRecord_      = std::move(rec);
     el->mCssDeclRecordValid_ = true;
     ++el->mCssLayerGen_;   // mCssImportantProps_ may have changed with the layer
+    el->_requestStyleCheck(false);
     return flags;
   }
 
@@ -5307,7 +5331,7 @@ inline void glint_element::_onScrollOffsetChanged()
   }
   if (mScrollbarV) mScrollbarV->Layout(nullptr);
   if (mScrollbarH) mScrollbarH->Layout(nullptr);
-  setPaintOnlyDirty();
+  _requestRepaint();   // no style changed
 }
 
 // ── glint_document ─────────────────────────────────────────────────────────────────

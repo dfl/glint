@@ -93,6 +93,9 @@ for it.
   makes it, as in browsers.
 - With `glint_html_use_as_page`, the root's font-size is 16px (the base of `rem`),
   unless the page sets it.
+- In a page (`glint_html_use_as_page`), a frame looks only at styles that may have
+  changed. C++ that writes an element's `style` or `innerText` directly must call
+  `setDirty()` or `setPaintOnlyDirty()` on it or an ancestor; script DOM calls do.
 - `style.setProperty('--x', v)` restyles only the elements that read variables.
   Set it on the smallest element that needs it, not on `:root`.
 - Without `sCssFlexDefaults` (see Porting a web page), `align-items: flex-start`

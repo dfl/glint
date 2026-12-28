@@ -803,6 +803,7 @@ glint_html_result glint_html_append(glint_element* parent, std::string_view html
 void glint_html_use_as_page(glint_document& doc)
 {
   glint_style::sCssFlexDefaults = true;
+  doc.mStyleWritesTracked = true;
   auto& s = doc.mCanvas.style;
   s.display = "";
   s.flexDirection = glint_style{}.flexDirection;
