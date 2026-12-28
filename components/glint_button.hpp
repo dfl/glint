@@ -237,6 +237,8 @@ protected:
 
   // ── State-transition animation (hover / pressed) ──────────────────────────
   glint_style  mStateComputedStyle;
+  uint64_t     mStateFromInput_ = 0;   // input fingerprint mStateComputedStyle was copied at rest from
+  uint32_t     mCssBaseGen_ = ~0u;     // mCssLayerGen_ when mCssStyleBase was copied in DrawToCanvas
   std::vector<glint_transition_entry> mStateTransitions;
   std::chrono::steady_clock::time_point mLastStateTick;
   bool mStateTransJustStarted = false;
@@ -382,11 +384,33 @@ protected:
    */
   void DrawToCanvas(SkCanvas* canvas) override
   {
-    computedStyle = _mergedStyle();           // freshen CSS cascade (incl. :hover rules)
+    // This frame's tick merged the styles already, unless something animates.
+    const bool merged = sIncrementalStyle && mTickFrame_ == sStyleFrame
+                     && mComputedInputHash_ != 0 && !_isAnimating();
+    if (!merged) computedStyle = _mergedStyle();   // freshen CSS cascade (incl. :hover rules)
     if (computedStyle.display == "none") return;
-    if (!mIsHovered && !mIsPressed)
+    const bool idle = !mIsHovered && !mIsPressed && mStateTransitions.empty();
+    if (!mIsHovered && !mIsPressed && mCssBaseGen_ != mCssLayerGen_)
+    {
       mCssStyleBase = cssStyle_();
-    if (_tickStateTransitions()) setDirty(false);
+      mCssBaseGen_ = mCssLayerGen_;
+    }
+    if (merged && idle)
+    {
+      // At rest the state style is the merged style: copy it when it changed.
+      mLastStateTick = std::chrono::steady_clock::now();
+      mStateTransJustStarted = false;
+      if (mStateFromInput_ != mComputedInputHash_)
+      {
+        mStateComputedStyle = computedStyle;
+        mStateFromInput_ = mComputedInputHash_;
+      }
+    }
+    else
+    {
+      mStateFromInput_ = 0;
+      if (_tickStateTransitions()) setDirty(false);
+    }
 
     const glint_style& active = mStateComputedStyle;
 
