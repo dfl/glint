@@ -5,6 +5,7 @@
 class glint_scrollbar_thumb : public glint_element
 {
 public:
+  bool _paintCacheable() const override { return true; }
   std::function<void(float, float)> onPress;
   std::function<void(float, float, float, float)> onDrag;
   std::function<void()> onRelease;

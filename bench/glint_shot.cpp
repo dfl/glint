@@ -110,7 +110,7 @@ int main(int argc, char** argv)
       return 0.0;
     };
     auto run = [&](const char* what, float wheel, float clickX = 0.f, float clickY = 0.f) {
-      double total = 0, scripts = 0, record = 0, instr = 0;
+      double total = 0, scripts = 0, record = 0, instr = 0, damaged = 0;
       auto& perf = glint_perf();
       const auto layouts = perf.layoutPasses;
       const double styles = perf.tickMs, layout = perf.layoutMs;
@@ -132,6 +132,7 @@ int main(int argc, char** argv)
         const auto t1 = std::chrono::steady_clock::now();
         const bool changed = painter.record(pw, ph, scale, SK_ColorWHITE, [&](SkCanvas& c) { doc.DrawToCanvas(c); });
         const auto t2 = std::chrono::steady_clock::now();
+        for (SkRegion::Iterator r(painter.damage()); !r.done(); r.next()) damaged += double(r.rect().width()) * r.rect().height();
         if (changed)
         {
           SkCanvas c(buffer);
@@ -143,9 +144,10 @@ int main(int argc, char** argv)
         instr += instructions() - i0;
       }
       const int laidOut = static_cast<int>(perf.layoutPasses - layouts);
-      std::printf("%s: %.2f ms/frame, %.1f M instructions (events and scripts %.2f, record %.2f, paint %.2f; styles %.2f), %d layouts of %.1f ms\n",
+      std::printf("%s: %.2f ms/frame, %.1f M instructions (events and scripts %.2f, record %.2f, paint %.2f; styles %.2f), %d layouts of %.1f ms, %.1f%% damaged\n",
                   what, total / frames, instr / frames / 1e6, scripts / frames, record / frames, (total - scripts - record) / frames,
-                  (perf.tickMs - styles) / frames, laidOut, laidOut ? (perf.layoutMs - layout) / laidOut : 0.0);
+                  (perf.tickMs - styles) / frames, laidOut, laidOut ? (perf.layoutMs - layout) / laidOut : 0.0,
+                  100 * damaged / frames / (double(pw) * ph));
     };
     run("idle", 0.f);
     run("scroll", 1.f);
@@ -154,6 +156,26 @@ int main(int argc, char** argv)
       float x = 0, y = 0;
       if (std::sscanf(argv[i], "@click=%f,%f", &x, &y) == 2) run("click", 0.f, x, y);
     }
+    // What the frames painted, against the last one drawn whole and afresh.
+    painter.record(pw, ph, scale, SK_ColorWHITE, [&](SkCanvas& c) { doc.DrawToCanvas(c); });
+    { SkCanvas c(buffer); painter.paint(0, c); }
+    glint_element::sPaintCache = false;
+    glint_partial_painter fresh;
+    fresh.record(pw, ph, scale, SK_ColorWHITE, [&](SkCanvas& c) { doc.DrawToCanvas(c); });
+    glint_element::sPaintCache = true;
+    SkBitmap whole;
+    whole.allocPixels(buffer.info());
+    { SkCanvas c(whole); fresh.paint(0, c); }
+    int differ = 0, most = 0;
+    for (int y = 0; y < ph; ++y)
+      for (int x = 0; x < pw; ++x)
+      {
+        const uint32_t a = *buffer.getAddr32(x, y), b = *whole.getAddr32(x, y);
+        if (a == b) continue;
+        ++differ;
+        for (int k = 0; k < 32; k += 8) most = std::max(most, std::abs(int(a >> k & 255) - int(b >> k & 255)));
+      }
+    std::printf("frames against a whole paint: %d pixels differ, by up to %d\n", differ, most);
   }
 #endif
   SkBitmap shot;

@@ -43,6 +43,7 @@ struct glint_js_runtime::impl
   std::shared_ptr<char> life = std::make_shared<char>(0);   // for listeners left on elements
   JSRuntime* rt = nullptr;
   JSContext* ctx = nullptr;
+  bool waitingForLayout = false;
   JSValue onNative = JS_UNDEFINED, pumpFn = JS_UNDEFINED, delayFn = JS_UNDEFINED, dropFn = JS_UNDEFINED, mediaFn = JS_UNDEFINED;
   JSValue host = JS_UNDEFINED;
   std::unordered_map<int, node> nodes;
@@ -433,6 +434,57 @@ struct glint_js_runtime::impl
     if (n.el->mRoot) n.el->mRoot->refreshInlineStyle(n.el);
     n.el->notifyStyleChanged();
     n.el->setDirty(false);
+  }
+
+  // A shader the element has by its filter: shader(id, name). False when it has none by that id.
+  static glint_shader_base* shaderOf(node& n, const std::string& id)
+  {
+    auto it = n.el->shaders.find(id);
+    return it == n.el->shaders.end() ? nullptr : it->second.get();
+  }
+  // A number, a pair [x, y] or a CSS colour, as the shader's uniform float, float2 or half4
+  GLINT_JS_FN(shaderParam)
+  {
+    GLINT_JS_NODE(n, a[0]);
+    auto* s = shaderOf(*n, str(c, a[1]));
+    if (!s) return JS_FALSE;
+    sk_shader_param v;
+    double x = 0, y = 0;
+    if (JS_IsNumber(a[3])) { JS_ToFloat64(c, &x, a[3]); v = float(x); }
+    else if (JS_IsArray(a[3]))
+    {
+      JSValue l = JS_GetPropertyStr(c, a[3], "length");
+      int32_t len = 0;
+      JS_ToInt32(c, &len, l);
+      JS_FreeValue(c, l);
+      JSValue px = JS_GetPropertyUint32(c, a[3], 0), py = JS_GetPropertyUint32(c, a[3], 1);
+      const bool ok = len == 2 && JS_IsNumber(px) && JS_IsNumber(py);
+      if (ok) { JS_ToFloat64(c, &x, px); JS_ToFloat64(c, &y, py); }
+      JS_FreeValue(c, px);
+      JS_FreeValue(c, py);
+      if (!ok) return JS_ThrowTypeError(c, "setShaderParam: a pair is [x, y]");
+      v = SkV2{ float(x), float(y) };
+    }
+    else if (JS_IsString(a[3]))
+    {
+      const auto t = str(c, a[3]);
+      if (t.empty() || !GlintCssValues::looksLikeColor(t)) return JS_ThrowTypeError(c, "setShaderParam: not a colour: %s", t.c_str());
+      v = sk_color(t.c_str()).value;
+    }
+    else return JS_ThrowTypeError(c, "setShaderParam: a number, [x, y] or a colour");
+    s->params[str(c, a[2])] = v;
+    n->el->setPaintOnlyDirty();   // a uniform moves pixels, not boxes
+    return JS_TRUE;
+  }
+  // Animated, the element draws a frame after each one; still, only when something changes
+  GLINT_JS_FN(shaderAnimated)
+  {
+    GLINT_JS_NODE(n, a[0]);
+    auto* s = shaderOf(*n, str(c, a[1]));
+    if (!s) return JS_FALSE;
+    s->animated = JS_ToBool(c, a[2]);
+    n->el->setPaintOnlyDirty();
+    return JS_TRUE;
   }
 
   GLINT_JS_FN(setStyle)
@@ -899,6 +951,13 @@ struct glint_js_runtime::impl
   GLINT_JS_FN(log_) { of(c)->log(str(c, a[0]), str(c, a[1])); return JS_UNDEFINED; }
   GLINT_JS_FN(now_) { return JS_NewFloat64(c, of(c)->now()); }
   GLINT_JS_FN(pixelRatio) { return JS_NewFloat64(c, of(c)->doc.devicePixelRatio); }
+  // A layout is due: the page is told when it ran (onLaidOut).
+  GLINT_JS_FN(layoutPending)
+  {
+    const bool due = of(c)->doc.layoutPending();
+    if (due) of(c)->waitingForLayout = true;
+    return JS_NewBool(c, due);
+  }
   GLINT_JS_FN(viewport) { const auto& r = of(c)->doc.mCanvas.mRect; return jstr(c, std::to_string(r.W()) + "x" + std::to_string(r.H())); }
   GLINT_JS_FN(schedule) { if (of(c)->api.onSchedule) of(c)->api.onSchedule(); return JS_UNDEFINED; }
   // Each timer and animation frame has a budget of its own.
@@ -981,6 +1040,11 @@ glint_js_runtime::glint_js_runtime(glint_document& doc, glint_element* body)
 {
   auto& m = *mImpl;
   doc.onMediaChange = [this] { mediaChanged(); };
+  doc.onLaidOut = [this] {
+    if (!mImpl->waitingForLayout) return;
+    mImpl->waitingForLayout = false;
+    if (onSchedule) onSchedule();
+  };
   m.rt = JS_NewRuntime();
   m.ctx = JS_NewContext(m.rt);
   JS_SetContextOpaque(m.ctx, &m);
@@ -1002,9 +1066,10 @@ glint_js_runtime::glint_js_runtime(glint_document& doc, glint_element* body)
     { "query", impl::query, 3 }, { "matches", impl::matches, 2 }, { "rect", impl::rect, 1 },
     { "focus", impl::focus, 2 }, { "listen", impl::listen, 3 }, { "log", impl::log_, 2 },
     { "now", impl::now_, 0 }, { "schedule", impl::schedule, 0 }, { "restart", impl::restart_, 0 },
-    { "pixelRatio", impl::pixelRatio, 0 }, { "viewport", impl::viewport, 0 }, { "selectText", impl::selectText, 1 }, { "activate", impl::activate, 1 },
+    { "pixelRatio", impl::pixelRatio, 0 }, { "layoutPending", impl::layoutPending, 0 }, { "viewport", impl::viewport, 0 }, { "selectText", impl::selectText, 1 }, { "activate", impl::activate, 1 },
     { "hasFocus", impl::hasFocus, 0 }, { "media", impl::media, 1 }, { "stored", impl::stored, 1 }, { "store", impl::store, 2 },
     { "utf8", impl::utf8, 1 }, { "fromUtf8", impl::fromUtf8, 1 },
+    { "shaderParam", impl::shaderParam, 4 }, { "shaderAnimated", impl::shaderAnimated, 3 },
   };
   for (const auto& f : fns) JS_SetPropertyStr(m.ctx, n, f.name, JS_NewCFunction(m.ctx, f.fn, f.name, f.args));
   JS_SetPropertyStr(m.ctx, n, "body", JS_NewInt32(m.ctx, m.body));
@@ -1037,6 +1102,7 @@ glint_js_runtime::~glint_js_runtime()
   auto& m = *mImpl;
   m.life.reset();
   m.doc.onMediaChange = nullptr;
+  m.doc.onLaidOut = nullptr;
   for (JSValue v : { m.onNative, m.pumpFn, m.delayFn, m.dropFn, m.mediaFn, m.host }) JS_FreeValue(m.ctx, v);
   for (auto& r : m.rejected) { JS_FreeValue(m.ctx, r.first); JS_FreeValue(m.ctx, r.second); }
   for (auto& s : m.shares) JS_FreeValue(m.ctx, s.second.buffer);

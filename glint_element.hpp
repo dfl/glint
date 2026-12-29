@@ -45,6 +45,8 @@
 #include "render/glint_filter.hpp"
 #include "render/glint_mask.hpp"
 #include "include/core/SkBlurTypes.h"
+#include "include/core/SkPicture.h"
+#include "include/core/SkPictureRecorder.h"
 #include "include/core/SkFont.h"
 #include "include/core/SkFontMetrics.h"
 #include "include/core/SkFontMgr.h"
@@ -617,6 +619,7 @@ public:
   /** A repaint for a change that is not a style (a scroll offset). */
   void _requestRepaint()
   {
+    ++mPaintSerial_;
     if (mRequestRedrawDetailed) mRequestRedrawDetailed(this);
     if (mRequestRedraw) mRequestRedraw();
   }
@@ -1715,7 +1718,17 @@ public:
 
     mTextMeasure.prefW      = result;
     mTextMeasure.prefWValid = true;
+    mTextMeasure.advanceW   = maxW;
+    mTextMeasure.advanceWValid = true;
     return result;
+  }
+
+  /** How far the text moves along a line: its widest line unrounded, where
+   *  preferredW() is the width of a box. */
+  float textAdvanceW() const
+  {
+    const float w = preferredW();
+    return mTextMeasure.advanceWValid ? mTextMeasure.advanceW : w;
   }
   // preferredH(availW): returns the content height for this leaf element.
   // Pass availW > 0 to simulate word-wrapping at that pixel width; 0 = no wrap (explicit \n only).
@@ -2090,12 +2103,15 @@ public:
       // perspective-correct texture coordinate interpolation (W-div per pixel).
       if (_hasTransform && !_needsOpacityLayer && !_needsBlendLayer && !_needsIsolationLayer)
       {
-        const int _ow = std::max(1, static_cast<int>(std::ceil(_stackBounds.W())));
-        const int _oh = std::max(1, static_cast<int>(std::ceil(_stackBounds.H())));
+        // At device pixels, or a transformed subtree is scaled up and soft on 2x screens.
+        const float _ods = std::min(4.f, glint_device_scale(_rootCanvas));
+        const int _ow = std::max(1, static_cast<int>(std::ceil(_stackBounds.W() * _ods)));
+        const int _oh = std::max(1, static_cast<int>(std::ceil(_stackBounds.H() * _ods)));
         auto _offscreen = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(_ow, _oh));
         if (_offscreen)
         {
           SkCanvas* _oc = _offscreen->getCanvas();
+          _oc->scale(_ods, _ods);
           _oc->translate(-_stackBounds.L, -_stackBounds.T);
           _drawToCanvasImpl(_oc, false, true);
           sk_sp<SkImage> _img = _offscreen->makeImageSnapshot();
@@ -2105,7 +2121,7 @@ public:
           _imgPaint.setAntiAlias(true);
           _rootCanvas->save();
           _rootCanvas->concat(_tmat);
-          _rootCanvas->drawImage(_img.get(), _stackBounds.L, _stackBounds.T,
+          _rootCanvas->drawImageRect(_img, SkRect::MakeXYWH(_stackBounds.L, _stackBounds.T, _img->width() / _ods, _img->height() / _ods),
               SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone),
               &_imgPaint);
           _rootCanvas->restore();
@@ -2126,12 +2142,15 @@ public:
       // transform + opacity as post-steps so filter:blur is never degenerate.
       if (_hasTransform)
       {
-        const int _ow2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.W())));
-        const int _oh2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.H())));
+        // At device pixels, or a transformed subtree is scaled up and soft on 2x screens.
+        const float _ods2 = std::min(4.f, glint_device_scale(_rootCanvas));
+        const int _ow2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.W() * _ods2)));
+        const int _oh2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.H() * _ods2)));
         auto _offscreen2 = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(_ow2, _oh2));
         if (_offscreen2)
         {
           SkCanvas* _oc2 = _offscreen2->getCanvas();
+          _oc2->scale(_ods2, _ods2);
           _oc2->translate(-_stackBounds.L, -_stackBounds.T);
           _drawToCanvasImpl(_oc2, false, true);
           sk_sp<SkImage> _img2 = _offscreen2->makeImageSnapshot();
@@ -2141,7 +2160,7 @@ public:
           _imgPaint2.setBlendMode(_selfBlendMode);
           _rootCanvas->save();
           _rootCanvas->concat(_tmat);
-          _rootCanvas->drawImage(_img2.get(), _stackBounds.L, _stackBounds.T,
+          _rootCanvas->drawImageRect(_img2, SkRect::MakeXYWH(_stackBounds.L, _stackBounds.T, _img2->width() / _ods2, _img2->height() / _ods2),
               SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone),
               &_imgPaint2);
           _rootCanvas->restore();
@@ -2386,11 +2405,16 @@ public:
           auto _dom = glint_load_svg_dom(_ml.urlTarget, _getOnRequest(), this, _getNetworkLog());
           if (_dom)
           {
+            // Rasterized at device pixels and placed at the box's CSS size, or
+            // it is scaled up and soft on a 2x screen.
             const int _mW = std::max(1, static_cast<int>(std::ceil(_maskOriginBox.W())));
             const int _mH = std::max(1, static_cast<int>(std::ceil(_maskOriginBox.H())));
+            const float _ds = glint_device_scale(_rootCanvas);
             const char* _fId = (_ml.type == glint_mask_layer::URL_SVG_FILE_ID)
                                 ? _ml.urlFragId.c_str() : nullptr;
-            _mImg = glint_rasterize_svg(_dom, _mW, _mH, _fId);
+            _mImg = glint_rasterize_svg(_dom, std::max(1, static_cast<int>(std::ceil(_mW * _ds))),
+                                        std::max(1, static_cast<int>(std::ceil(_mH * _ds))), _fId);
+            _mIntrinsic = SkISize::Make(_mW, _mH);
           }
         }
         else if (_ml.type == glint_mask_layer::URL_IMAGE)
@@ -2873,14 +2897,18 @@ public:
     // Only styles that may have changed are fingerprinted (see
     // _requestStyleCheck()); components and what is under them write their
     // children's styles on their own, so they always are.
+    // Under a component, only after it may have written them: it was
+    // checked, laid out, or keeps no account of its writes.
+    const bool written = mParent && mParent->mWritesChildren_;
     const bool check = !sSelectiveStyle || mStyleCheck_ || mStyleCheckSubtree_ || !sIncrementalStyle || mTickFrame_ == 0
-                    || !_laysOutAsPlain() || mUnderComponent || _isAnimating();
+                    || !_paintCacheable() || written || _isAnimating();
     bool changed = mStyleCheckSubtree_;
     if (check)
     {
       const uint64_t before = mComputedInputHash_;
       tickTransitions();
       changed = changed || mComputedInputHash_ != before || mComputedInputHash_ == 0;
+      if (changed) ++mPaintSerial_;
     }
     else
     {
@@ -2889,6 +2917,8 @@ public:
     }
     mStyleCheck_ = false;
     mSkipNextTick_ = true;
+    mWritesChildren_ = written || (!_laysOutAsPlain() && (!_paintCacheable() || check || mLaidOutSinceTick_));
+    mLaidOutSinceTick_ = false;
     for (auto& ch : mChildren)
     {
       // A new merge here can change what the children inherit.
@@ -2906,7 +2936,119 @@ public:
   void _requestStyleCheck(bool subtree)
   {
     mStyleCheck_ = true;
+    ++mPaintSerial_;
     if (subtree) mStyleCheckSubtree_ = true;
+  }
+
+  // ── Paint cache ────────────────────────────────────────────────────────────
+  // In a page (sSelectiveStyle), a subtree whose drawing can't have changed is
+  // replayed from the recording of the frame before instead of drawn again:
+  // its paint serials and rects (_updatePaintSerials) and matrix (up to whole
+  // device pixels of translation) are the same, and no pointer or key input (selection, focus) came in between.
+  // Components other than plain-like ones, animations, background images
+  // (they decode later) and periodic redraws are never cached.
+  static inline bool sPaintCache = true;
+  static inline thread_local bool sPaintCacheFrame = false;   // set by the document for its draw
+  static inline thread_local uint64_t sPaintEpoch = 1;
+  uint64_t mPaintSerial_ = 1;          // bumped when what it draws may have changed
+  uint64_t mSubtreePaintSerial_ = 0;   // of the subtree, at the last tick
+  bool     mSubtreePaintCacheable_ = false;
+  struct paint_cache
+  {
+    sk_sp<SkPicture> picture;
+    uint64_t serial = 0, epoch = 0;
+    SkM44 matrix;   // without whole device pixels of translation
+  };
+  std::unique_ptr<paint_cache> mPaintCache_;
+
+  /** Its drawing follows its style, its rect and what setDirty() reports, and
+   *  its Layout() is what writes its parts' styles (components opt in): its
+   *  subtree is kept in the paint cache and restyled only when flagged. */
+  virtual bool _paintCacheable() const { return _laysOutAsPlain(); }
+
+  /** Run Layout(); a component's may write its parts' styles. */
+  void _runLayout(glint_canvas* g)
+  {
+    Layout(g);
+    mLaidOutSinceTick_ = true;
+  }
+
+  bool _paintCacheableSelf() const
+  {
+    const auto none = [](const std::string& v) { return v.empty() || v == "none"; };
+    return _paintCacheable() && !_isAnimating() && !wantsPeriodicRedraw()
+        && computedStyle.backgroundImage.empty() && none(computedStyle.mask) && none(computedStyle.backdropFilter);
+  }
+
+  /** After layout, before drawing: fingerprint each subtree's paint serials and rects. */
+  void _updatePaintSerials()
+  {
+    // Drawing pads a filter's rect first; after a layout it is tight again.
+    if (computedStyle.display != "none") EnsureFilterPad();
+    const auto f = [](float v) { uint32_t u; std::memcpy(&u, &v, 4); return uint64_t(u); };
+    // A component's parts draw from its state too.
+    mOwnerSerial_ = mUnderComponent && mParent ? (mParent->mOwnerSerial_ * 31 + mParent->mPaintSerial_) : 0;
+    uint64_t h = (mPaintSerial_ + mOwnerSerial_ * 0x2545F4914F6CDD1Dull) * 0x9E3779B97F4A7C15ull;
+    for (float v : { mRect.L, mRect.T, mRect.R, mRect.B, mPaintRECT.L, mPaintRECT.T, mPaintRECT.R, mPaintRECT.B,
+                     mScrollLeft, mScrollTop })
+      h = (h ^ f(v)) * 0x100000001B3ull;
+    bool cacheable = _paintCacheableSelf();
+    for (const auto& c : mChildren)
+    {
+      c->_updatePaintSerials();
+      h = (h ^ c->mSubtreePaintSerial_) * 0x100000001B3ull + 1;
+      cacheable = cacheable && c->mSubtreePaintCacheable_;
+    }
+    mSubtreePaintSerial_ = h;
+    mSubtreePaintCacheable_ = cacheable;
+    if (!cacheable) mPaintCache_.reset();
+  }
+
+  /** Draw `child`, or replay its subtree's last recording (see sPaintCache). */
+  static void _drawChildCached(glint_element* child, SkCanvas* canvas)
+  {
+    // Only into a recording: Skia drops a layer around a single draw from a
+    // picture, which into pixels (an offscreen) would blend a little differently.
+    if (!sPaintCache || !sPaintCacheFrame || !child->mSubtreePaintCacheable_
+        || canvas->imageInfo().colorType() != kUnknown_SkColorType)
+    {
+      child->DrawToCanvas(canvas);
+      return;
+    }
+    // Recorded with the whole-pixel part of the translation left out, so a
+    // subtree that only moved by whole device pixels (scrolling) replays.
+    SkM44 matrix = canvas->getLocalToDevice();
+    SkMatrix whole;
+    const SkMatrix m = matrix.asM33();
+    if (m.isScaleTranslate() || (!m.hasPerspective() && matrix.rc(2, 0) == 0 && matrix.rc(2, 1) == 0
+                                 && matrix.rc(0, 2) == 0 && matrix.rc(1, 2) == 0 && matrix.rc(2, 2) == 1 && matrix.rc(2, 3) == 0))
+    {
+      const float tx = std::floor(matrix.rc(0, 3)), ty = std::floor(matrix.rc(1, 3));
+      matrix.setRC(0, 3, matrix.rc(0, 3) - tx);
+      matrix.setRC(1, 3, matrix.rc(1, 3) - ty);
+      whole.setTranslate(tx, ty);
+    }
+    auto& c = child->mPaintCache_;
+    if (!(c && c->serial == child->mSubtreePaintSerial_ && c->epoch == sPaintEpoch && c->matrix == matrix))
+    {
+      if (!c) c = std::make_unique<paint_cache>();
+      // The whole subtree, not just what this frame shows: no clip but its own.
+      glint_rect b;
+      SkRect bounds = SkRect::MakeLTRB(-1e6f, -1e6f, 1e6f, 1e6f);
+      if (child->_paintBounds(b)) bounds = matrix.asM33().mapRect(SkRect::MakeLTRB(b.L, b.T, b.R, b.B)).makeOutset(2, 2);
+      SkPictureRecorder recorder;
+      SkCanvas* rc = recorder.beginRecording(bounds);
+      rc->setMatrix(matrix);
+      child->DrawToCanvas(rc);
+      c->picture = recorder.finishRecordingAsPicture();
+      c->serial = child->mSubtreePaintSerial_;
+      c->epoch = sPaintEpoch;
+      c->matrix = matrix;
+    }
+    canvas->save();
+    canvas->setMatrix(whole);
+    canvas->drawPicture(c->picture);
+    canvas->restore();
   }
 
   bool _isNonStaticPositioned() const
@@ -3139,11 +3281,11 @@ protected:
     }
     if (!sRenderTimingEnabled_)
     {
-      child->DrawToCanvas(canvas);
+      _drawChildCached(child, canvas);
       return;
     }
     const auto start = std::chrono::steady_clock::now();
-    child->DrawToCanvas(canvas);
+    _drawChildCached(child, canvas);
     _recordChildSubtreeTiming(
       child, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
   }
@@ -3356,6 +3498,8 @@ protected:
 
     bool  prefWValid       = false;
     float prefW            = 0.f;
+    bool  advanceWValid    = false;
+    float advanceW         = 0.f;
     bool  minContentWValid = false;
     float minContentW      = 0.f;
     PrefHSlot prefH[kPrefHSlots];

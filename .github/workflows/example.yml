@@ -16,8 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # No macOS: GitHub's hosted arm64 runners were often not there (jobs
+        # cancelled after 15 minutes in the queue). Run tools/mac/run.sh instead.
         include:
-          - { os: macos-latest, name: macos-arm64 }
           - { os: windows-latest, name: windows-x64 }
           - { os: ubuntu-24.04, name: linux-x64 }
     name: ${{ matrix.name }}
@@ -46,10 +47,6 @@ jobs:
             libfontconfig-dev libgtk-3-dev libasound2-dev libjack-jackd2-dev libpulse-dev xvfb
           echo "CC=clang" >> "$GITHUB_ENV"
           echo "CXX=clang++" >> "$GITHUB_ENV"
-      - name: macOS packages
-        if: runner.os == 'macOS'
-        run: command -v ninja || brew install ninja
-
       - name: Skia
         run: node third_party/glint/scripts/init_skia.mjs --prebuilt
       # The prebuilt package for Linux has the libraries of Skia's modules, not their headers.
@@ -82,12 +79,21 @@ jobs:
         run: |
           # The prebuilt Skia for Linux reads no WOFF2 fonts; one built by init_skia.mjs does
           if [ "$RUNNER_OS" = Linux ]; then export GLINT_TEST_NO_WOFF2=1; fi
-          rc=0
+          rc=0 failed=""
           if [ "$RUNNER_OS" = Linux ]; then SHOW=(xvfb-run -a -s "-screen 0 1024x768x24"); else SHOW=(); fi
           for t in $TESTS; do
             echo "== $t"
-            ${SHOW[@]+"${SHOW[@]}"} "$(find build-tests -name $t -type f -o -name $t.exe | head -1)" || rc=1
+            exe="$(find build-tests -name $t -type f -o -name $t.exe | head -1)"
+            ${SHOW[@]+"${SHOW[@]}"} "$exe" || { echo "exit $?"; rc=1; failed="$failed $exe"; }
           done
+          # Git Bash hides a Windows exit code (a crash reads as 127): run them
+          # again, naming each check, and print the code as Windows gives it.
+          if [ "$RUNNER_OS" = Windows ]; then
+            for exe in $failed; do
+              echo "== again with GLINT_TEST_TRACE: $exe"
+              GLINT_TEST_TRACE=1 powershell -NoProfile -Command "& '$(cygpath -w "$exe")' | Select-Object -Last 8; 'exit 0x{0:X8}' -f \$LASTEXITCODE" || true
+            done
+          fi
           exit $rc
 
       - name: Build the example

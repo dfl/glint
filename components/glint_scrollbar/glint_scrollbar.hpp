@@ -47,6 +47,7 @@
 class glint_scrollbar : public glint_element
 {
 public:
+  bool _paintCacheable() const override { return true; }
   enum class Axis { Vertical, Horizontal };
 
   Axis                   mAxis;

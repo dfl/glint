@@ -1445,7 +1445,11 @@ public:
   void _drawToCanvasImpl(SkCanvas* canvas, bool tickSelf, bool _skipStacking = false,
                          bool _skipSelfFilter = false)
   {
-    if (tickSelf) tickTransitions();
+    if (tickSelf)
+    {
+      tickTransitions();
+      ++glint_perf().elementsDrawn;
+    }
 
     if (computedStyle.display == "none") return;
 
@@ -1646,8 +1650,10 @@ public:
         }
 
         render_timing_scope _timingScope(render_timing_bucket::transform_offscreen);
-        const int _ow = std::max(1, static_cast<int>(std::ceil(_stackBounds.W())));
-        const int _oh = std::max(1, static_cast<int>(std::ceil(_stackBounds.H())));
+        // At device pixels, or a transformed subtree is scaled up and soft on 2x screens.
+        const float _ods = std::min(4.f, glint_device_scale(canvas));
+        const int _ow = std::max(1, static_cast<int>(std::ceil(_stackBounds.W() * _ods)));
+        const int _oh = std::max(1, static_cast<int>(std::ceil(_stackBounds.H() * _ods)));
         // Prefer a GPU-backed surface so the subtree (including any blur filters)
         // is rendered entirely on the GPU.  Falls back to CPU raster if the canvas
         // does not expose a recording context (e.g. CPU-only build).
@@ -1657,6 +1663,7 @@ public:
         if (_offscreen)
         {
           SkCanvas* _oc = _offscreen->getCanvas();
+          _oc->scale(_ods, _ods);
           _oc->translate(-_stackBounds.L, -_stackBounds.T);
           _drawToCanvasImpl(_oc, false, true, _skipSelfFilter);
           sk_sp<SkImage> _img = _offscreen->makeImageSnapshot();
@@ -1666,7 +1673,7 @@ public:
           _imgPaint.setAntiAlias(true);
           canvas->save();
           canvas->concat(_cmat);
-            canvas->drawImage(_img.get(), _stackBounds.L, _stackBounds.T,
+            canvas->drawImageRect(_img, SkRect::MakeXYWH(_stackBounds.L, _stackBounds.T, _img->width() / _ods, _img->height() / _ods),
               SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone),
               &_imgPaint);
           canvas->restore();
@@ -1721,14 +1728,17 @@ public:
         }
 
         render_timing_scope _timingScope(render_timing_bucket::transform_offscreen);
-        const int _ow2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.W())));
-        const int _oh2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.H())));
+        // At device pixels, or a transformed subtree is scaled up and soft on 2x screens.
+        const float _ods2 = std::min(4.f, glint_device_scale(canvas));
+        const int _ow2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.W() * _ods2)));
+        const int _oh2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.H() * _ods2)));
         auto _offscreen2 = canvas->makeSurface(SkImageInfo::MakeN32Premul(_ow2, _oh2));
         if (!_offscreen2)
           _offscreen2 = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(_ow2, _oh2));
         if (_offscreen2)
         {
           SkCanvas* _oc2 = _offscreen2->getCanvas();
+          _oc2->scale(_ods2, _ods2);
           _oc2->translate(-_stackBounds.L, -_stackBounds.T);
           _drawToCanvasImpl(_oc2, false, true, _skipSelfFilter);
           sk_sp<SkImage> _img2 = _offscreen2->makeImageSnapshot();
@@ -1738,7 +1748,7 @@ public:
           _imgPaint2.setBlendMode(_selfBlendMode);
           canvas->save();
           canvas->concat(_cmat);
-            canvas->drawImage(_img2.get(), _stackBounds.L, _stackBounds.T,
+            canvas->drawImageRect(_img2, SkRect::MakeXYWH(_stackBounds.L, _stackBounds.T, _img2->width() / _ods2, _img2->height() / _ods2),
               SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone),
               &_imgPaint2);
           canvas->restore();
@@ -2208,11 +2218,16 @@ public:
           auto _dom = glint_load_svg_dom(_ml.urlTarget, _getOnRequest(), this, _getNetworkLog());
           if (_dom)
           {
+            // Rasterized at device pixels and placed at the box's CSS size, or
+            // it is scaled up and soft on a 2x screen.
             const int _mW = std::max(1, static_cast<int>(std::ceil(_maskOriginBox.W())));
             const int _mH = std::max(1, static_cast<int>(std::ceil(_maskOriginBox.H())));
+            const float _ds = glint_device_scale(canvas);
             const char* _fId = (_ml.type == glint_mask_layer::URL_SVG_FILE_ID)
                                 ? _ml.urlFragId.c_str() : nullptr;
-            _mImg = glint_rasterize_svg(_dom, _mW, _mH, _fId);
+            _mImg = glint_rasterize_svg(_dom, std::max(1, static_cast<int>(std::ceil(_mW * _ds))),
+                                        std::max(1, static_cast<int>(std::ceil(_mH * _ds))), _fId);
+            _mIntrinsic = SkISize::Make(_mW, _mH);
           }
         }
         else if (_ml.type == glint_mask_layer::URL_IMAGE)

@@ -1132,6 +1132,7 @@ public:
   {
     if (mFocusedNode == node) return;
     mScriptFocus = false;
+    ++glint_element::sPaintEpoch;   // focus rings
 
     // A blur listener may destroy the node we're about to focus.
     const std::weak_ptr<void> nodeLife = node ? node->lifeToken() : std::weak_ptr<void>{};
@@ -1204,6 +1205,7 @@ public:
 
   bool OnKeyDown(const glint_key_press& key)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     mKeyPrevented = false;
     // As in WebKit, any key shows where the focus is after a click hid that.
     if (!key.textOnly && !key.ctrl && !key.alt && key.vk != 0x10) _setFocusViaKeyboard(true);
@@ -1317,6 +1319,7 @@ public:
 
   bool OnKeyUp(const glint_key_press& key)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     if (onGlobalKeyUp && onGlobalKeyUp(key)) return true;
     glint_keyboard_event e;
     e.type      = "keyup";
@@ -1801,9 +1804,10 @@ public:
       auto pending = std::move(mPendingLocalLayouts);
       glint_element::_bumpLayoutPass();
       for (auto& [el, life] : pending)
-        if (!life.expired()) el->Layout(g);
+        if (!life.expired()) el->_runLayout(g);
     }
     mPendingLocalLayouts.clear();
+    if (onLaidOut) onLaidOut();
   }
 
   void _finishFrameStats()
@@ -1833,7 +1837,10 @@ public:
     _tickAndLayout(nullptr);
     {
       glint_perf_timer t(glint_perf().paintMs);
+      glint_element::sPaintCacheFrame = mStyleWritesTracked && glint_element::sPaintCache;
+      if (glint_element::sPaintCacheFrame) mCanvas._updatePaintSerials();
       mCanvas.DrawToCanvas(&canvas);
+      glint_element::sPaintCacheFrame = false;
     }
     _finishFrameStats();
 
@@ -2127,6 +2134,13 @@ public:
   // the old boxes, to the wrong element. Like a browser, bring style and
   // layout up to date before hit-testing; nothing to do when nothing changed.
   void layoutIfNeeded() { _layoutBeforeHitTest(); }
+  /** Whether a layout is due (reading a rect now would run one). */
+  bool layoutPending() const
+  {
+    return mLayoutDirty || !mPendingChildListRestyles.empty() || !mPendingHasChecks.empty() || !mPendingLocalLayouts.empty();
+  }
+  /** Called after each style and layout pass. */
+  std::function<void()> onLaidOut;
   void _layoutBeforeHitTest()
   {
     if (mInTickAndLayout || mNoLayoutBeforeHitTest) return;
@@ -2138,6 +2152,7 @@ public:
 
   void OnMouseDown(float x, float y, const glint_mouse_mod& mod)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     _layoutBeforeHitTest();
     mPointerInWindow = true;
     mPointerX = x;
@@ -2236,6 +2251,7 @@ public:
 
   void OnMouseUp(float x, float y, const glint_mouse_mod& mod)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     _layoutBeforeHitTest();
     mPointerInWindow = true;
     mPointerX = x;
@@ -2344,6 +2360,7 @@ public:
 
   void OnMouseDrag(float x, float y, float dX, float dY, const glint_mouse_mod& mod)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     _layoutBeforeHitTest();
     mPointerInWindow = true;
     mPointerX = x;
@@ -2483,6 +2500,7 @@ public:
         if (!inChain(newChain, node))
         {
           node->mIsHovered = false;
+          node->_requestRepaint();
           restyle(node);
         }
       // Set :hover on nodes entering the chain (shallowest-first so ancestors cascade before children).
@@ -2493,6 +2511,7 @@ public:
         for (int i = static_cast<int>(toEnter.size()) - 1; i >= 0; --i)
         {
           toEnter[i]->mIsHovered = true;
+          toEnter[i]->_requestRepaint();
           restyle(toEnter[i]);
         }
       }
@@ -2602,6 +2621,7 @@ public:
       for (glint_element* node = mHoveredNode; node; node = node->mParent)
       {
         node->mIsHovered = false;
+        node->_requestRepaint();
         _applyCssToElement(node);
         _restyleDependents(node, hoverDeps);
         _hasStateChanged(node, "hover");
@@ -5329,8 +5349,8 @@ inline void glint_element::_onScrollOffsetChanged()
       }
     }
   }
-  if (mScrollbarV) mScrollbarV->Layout(nullptr);
-  if (mScrollbarH) mScrollbarH->Layout(nullptr);
+  if (mScrollbarV) mScrollbarV->_runLayout(nullptr);
+  if (mScrollbarH) mScrollbarH->_runLayout(nullptr);
   _requestRepaint();   // no style changed
 }
 

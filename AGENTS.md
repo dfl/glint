@@ -22,6 +22,19 @@ for it.
 - A `<canvas>` or image is compared in columns 32 pixels wide, and only the changed
   ones are painted. Redrawing a wide waveform to move a playhead is fine.
 - Toggle a class on the elements that change. Don't rebuild a list on each step.
+- In a page, a frame draws only the elements that changed (and their ancestors);
+  the rest replays its last recording, also after a scroll by whole device pixels.
+  Sliders, inputs, checkboxes, selects and buttons replay too (a focused text
+  field doesn't); animations, background images and `backdrop-filter` are drawn
+  each frame, so keep them out of large static areas. A component that draws
+  from its own state says so with setDirty(), and its parts' styles are only
+  checked after it was flagged or laid out (`_paintCacheable()`).
+  `glint_element::sPaintCache = false` turns this off.
+- A scroll by whole device pixels moves the pixels already painted and paints only
+  what came into view. A large blur (`box-shadow`, `filter`) or a non-rectangular
+  shape that the window or a still clip cuts through is painted whole instead: on a
+  page that scrolls, keep big blurred shadows and curved outlines off the
+  scrolling part, or inside the window.
 
 ## Canvas
 
@@ -42,6 +55,8 @@ for it.
 
 ## Measure
 
+- CI has no macOS job. Before pushing, run `tools/mac/run.sh SKIA_DIR`: it builds
+  and runs the tests (about 75 s after a header edit).
 - `bench/glint_partial_test`: partial repaints against full ones. Run it after any
   change to painting.
 - `glint_shot PAGE.html OUT.png W H SCALE scripts... @frames=120 [@click=X,Y]` times a
@@ -81,8 +96,11 @@ for it.
 - `background-size`, `-position` and `-repeat` lists apply to gradient layers one
   by one; the `background` shorthand resets them.
 - `background: url(a.png) -20px 0 / 80px auto`, also as a layer under gradients,
-  draws the picture. A root-relative `url(/a.png)` in a page loaded from disk is
-  `a.png` in the page's folder. `clip-path` takes `inset()`, `polygon()` (with
+  draws the picture: a PNG, a JPEG, or an SVG whose `<svg>` has `width` and
+  `height` (with only a `viewBox` it draws nothing). One `url()` per background:
+  with two, none draws. A root-relative `url(/a.png)` in a page loaded from disk
+  is `a.png` in the page's folder; give `glint_shot` the page's path with its folder
+  (`dir/page.html`), as with a bare `page.html` the folder is unknown. `clip-path` takes `inset()`, `polygon()` (with
   `evenodd`), `circle()`, `ellipse()` and `path()` (SVG path data in px from the box's
   corner) of the border box; it clips painting only, not hit testing.
 - `env(name, fallback)` is the fallback, else `0px` (the safe-area insets of a
@@ -112,6 +130,14 @@ for it.
   Gradients on other large boxes are worked out again in every repaint above them.
 - `backdrop-filter: blur()` with a radius of 6px or more is worked out at a smaller
   size. It is still the dearest thing to have under something that changes.
+
+## Shaders
+
+- Set a shader's params from JS with `el.setShaderParam(id, name, value)`. On the CPU
+  backend a new value repaints only the shader's box (1% of the frame in
+  `glint_partial_test`), the same value nothing.
+- Keep a shader still (`setShaderAnimated(id, false)`) unless it moves by itself: animated,
+  it draws every frame. Turn it on for a movement and off when it ends.
 
 ## Not supported yet
 
@@ -154,6 +180,10 @@ for it.
   `glint_shot PAGE.html OUT.png 1100 720 2 mock.js index.js`. It prints errors, the JS
   heap and the number of layouts. A script can click with
   `host.mouse("down X Y")`, `"move X Y"`, `"up X Y"` and `"wheel 0 DY"`.
+- `devicePixelRatio` can be fractional (125% or 150% scaling on Windows, zoom), as in
+  browsers. Size a canvas with `Math.round(el.clientWidth * devicePixelRatio)`, and the
+  height alike: otherwise `ImageData` indexes `(y * w + x) * 4` are fractional, write
+  nothing, and a picture built from pixels comes out transparent.
 - Fill or clip long paths (a waveform's outline) once, into a canvas of their own,
   and copy that each frame. Clipping to one per frame took a quarter of the CPU in a
   real page.
@@ -179,7 +209,7 @@ for it.
 - Boxes sit on whole pixels, so a column of fractional heights can end a few pixels
   higher or lower than in a browser.
 - Scripts get `ResizeObserver` (border box, checked after each pump, event and
-  resize), `MutationObserver` (attributes set through the DOM only; no `childList`),
+  resize once laid out: never forces a layout, waits for the frame's), `MutationObserver` (attributes set through the DOM only; no `childList`),
   `<dialog>` (`show`, `showModal`, `close`, `method="dialog"` forms, Escape; no top
   layer or `::backdrop`) and a `navigator` without device features. A script runs
   after the document is built (`document.readyState` is `'complete'`) and

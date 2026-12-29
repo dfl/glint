@@ -1171,6 +1171,9 @@
   bool       mSubtreeLayoutDirty  = true;   // something in this subtree changed since its last layout
   bool       mHasLaidOut          = false;
   bool       mUnderComponent      = false;  // some ancestor is a component (refreshed at tick)
+  bool       mWritesChildren_     = false;  // its children's styles may have been written (at tick)
+  bool       mLaidOutSinceTick_   = false;
+  uint64_t   mOwnerSerial_        = 0;      // paint serials of the components it is part of
   bool       mSubtreeHasComponent = false;  // ...a descendant is (scrollbars excepted)
   bool       mSubtreeEscapingAbs  = false;  // ...an absolute descendant's CB is above this node
   bool       mSubtreeHasFixed     = false;
@@ -1240,7 +1243,7 @@
       return;
     }
     const glint_rect rect = child->mRect, paintRect = child->mPaintRECT;
-    child->Layout(g);
+    child->_runLayout(g);
     // A component's Layout() may rewrite its children's styles.
     if (!child->_laysOutAsPlain()) child->_forgetMeasuredSizes(true);
     child->mLastLayoutRect      = rect;
@@ -2598,7 +2601,11 @@
         continue;
       }
 
-      const float cw = std::max(0.f, childPrefW(*child, rW));
+      // A run of text moves the line on by its own width, as wrapped words do;
+      // a box (chrome, inline-block, children) by its whole-pixel one.
+      const bool plainRun = !child->innerText.empty() && child->mChildren.empty() && !childHasInlineBoxChromeBits && !isInlineBlock
+                            && child->computedStyle.display == "inline" && child->_isPlainElement();
+      const float cw = std::max(0.f, plainRun ? child->textAdvanceW() : childPrefW(*child, rW));
       float usedH = std::max(0.f, childPrefH(*child, rH, rW));
       const float leadGap = (pendingSpace && cursorX > 0.f) ? pendingSpaceAdv : 0.f;
       const float marginL = child->computedStyle.marginLeft.resolve(rW);
@@ -3127,7 +3134,7 @@
       {
         mScrollbarV->style.display = "none";
       }
-      mScrollbarV->Layout(g);
+      mScrollbarV->_runLayout(g);
     }
 
     if (mScrollbarH)
@@ -3142,7 +3149,7 @@
       {
         mScrollbarH->style.display = "none";
       }
-      mScrollbarH->Layout(g);
+      mScrollbarH->_runLayout(g);
     }
 
     if (mScrollCorner)
@@ -3157,7 +3164,7 @@
       {
         mScrollCorner->style.display = "none";
       }
-      mScrollCorner->Layout(g);
+      mScrollCorner->_runLayout(g);
     }
   }
 

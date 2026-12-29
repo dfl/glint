@@ -3,11 +3,13 @@
 #include "glint/glint_standalone.hpp"
 #include "glint/glint_html_parser/glint_html.hpp"
 #include "glint/render/glint_partial_paint.hpp"
+#include "glint/shaders/glint_shader_registry.hpp"
 
 #include "include/core/SkBitmap.h"
 #include "include/core/SkImage.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <string>
@@ -60,9 +62,10 @@ struct Fixture
   SkBitmap buffers[glint_partial_painter::kBuffers];
   float scale = 2.f;
 
-  explicit Fixture(bool glass)
+  explicit Fixture(bool glass, bool asPage = false, const std::string& html = {})
   {
-    glint_html_load_string(doc, page(glass));
+    if (asPage) glint_html_use_as_page(doc);
+    glint_html_load_string(doc, html.empty() ? page(glass) : html);
     doc.devicePixelRatio = scale;
     for (auto& b : buffers) { alloc(b); b.eraseColor(SK_ColorMAGENTA); }
   }
@@ -90,13 +93,19 @@ struct Fixture
     SkCanvas c(full);
     c.clear(SK_ColorBLACK);
     c.scale(scale, scale);
+    const bool cache = glint_element::sPaintCache;
+    glint_element::sPaintCache = false;   // every element drawn again
     doc.DrawToCanvas(c);
+    glint_element::sPaintCache = cache;
     return compare(full, buffers[i]);
   }
   Difference fromWhole(int i)    // against the same recording painted whole
   {
     glint_partial_painter fresh;
+    const bool cache = glint_element::sPaintCache;
+    glint_element::sPaintCache = false;
     fresh.record(W * scale, H * scale, scale, SK_ColorBLACK, [&](SkCanvas& c) { doc.DrawToCanvas(c); });
+    glint_element::sPaintCache = cache;
     SkBitmap full;
     alloc(full);
     SkCanvas c(full);
@@ -110,6 +119,15 @@ struct Fixture
     return a / (W * scale * H * scale);
   }
 };
+
+// A procedural shader as grey as its param "level": what a page sets, the frame shows
+struct level_fill : glint_shader_base
+{
+  level_fill() { isBackdrop = false; }
+  const char* sksl() const override { return "uniform float level; half4 main(float2 p) { return half4(half3(level), 1); }"; }
+  void setUniforms(SkRuntimeShaderBuilder& b, float, float, float) override { b.uniform("level") = getFloat("level"); }
+};
+static bool gLevelFill = glint_shader_registry::add("level_fill", [] { return std::make_unique<level_fill>(); });
 
 static void toggle(glint_element* e, const std::string& cls)
 {
@@ -206,6 +224,171 @@ int main()
     check("a picture changed in one place repaints there", wrong == 0 && most < 0.2);
   }
 
+  {
+    // In a page, a frame draws only the elements that changed; the rest is
+    // replayed from the last frame.
+    Fixture p(false, true);
+    const auto drawn = [&] {
+      const auto before = glint_perf().elementsDrawn;
+      p.record();
+      p.paint(0);
+      return static_cast<int>(glint_perf().elementsDrawn - before);
+    };
+    const int all = drawn();
+    drawn();
+    const int idle = drawn();
+    toggle(p.doc.querySelectorAll(".c")[2], "on");
+    const int one = drawn();
+    std::printf("      page: %d elements, then %d idle, %d after one change\n", all, idle, one);
+    check("an idle page frame draws next to nothing", idle * 10 < all);
+    const auto oneDiff = p.fromWhole(0);
+    std::printf("      after one change: %d pixels differ by %d\n", oneDiff.pixels, oneDiff.most);
+    check("one change draws a few elements", one * 4 < all && oneDiff.pixels == 0);
+    auto cells = p.doc.querySelectorAll(".c");
+    auto dot = p.doc.querySelectorAll(".dot")[0];
+    auto words = p.doc.querySelectorAll(".t");
+    std::mt19937 rng(11);
+    const char* classes[] = { "on", "now", "faded", "turned", "grad", "inset", "wide" };
+    int worst = 0;
+    for (int frame = 0; frame < 200; ++frame)
+    {
+      for (int k = rng() % 3; k >= 0; --k)
+        toggle(cells[rng() % cells.size()], classes[rng() % 7]);
+      if (rng() % 2 == 0)
+      {
+        dot->style.left = std::to_string(rng() % 380) + "px";
+        dot->style.top = std::to_string(rng() % 290) + "px";
+        dot->setDirty();
+      }
+      if (rng() % 4 == 0)
+      {
+        auto* w = words[rng() % words.size()];
+        w->style.fontSize = std::to_string(10 + rng() % 8) + "px";
+        w->setDirty();
+      }
+      p.record();
+      p.paint(0);
+      const auto d = p.fromWhole(0);
+      if (d.most > 1 && worst <= 1) std::printf("      frame %d: %d pixels by %d\n", frame, d.pixels, d.most);
+      worst = std::max(worst, d.most);
+    }
+    check("200 random changes in a page look as if drawn whole, without the cache", worst <= 1);
+  }
+  {
+    // Scrolling by whole device pixels replays what scrolled.
+    std::string rows;
+    for (int i = 0; i < 60; ++i)
+      rows += "<div class=\"row\"><span class=\"t\">Row " + std::to_string(i) + "</span><div class=\"c on\"></div><div class=\"c now\"></div></div>";
+    Fixture p(false, true, std::string(kPage).substr(0, std::string(kPage).find("</style>") + 8)
+                             + "<div id=\"s\" style=\"overflow:auto; height:260px\"><div style=\"margin:30px; height:500px; border-radius:30px;"
+                             " background:#456; box-shadow:0 18px 40px rgba(0,0,0,.3)\"></div>" + rows + "</div>");
+    const auto drawn = [&] {
+      const auto before = glint_perf().elementsDrawn;
+      p.record();
+      p.paint(0);
+      return static_cast<int>(glint_perf().elementsDrawn - before);
+    };
+    const int all = drawn();
+    drawn();
+    int most = 0, worst = 0;
+    float scrolled = 0;
+    double area = 0;
+    for (int frame = 0; frame < 30; ++frame)
+    {
+      p.doc.OnMouseWheel(100, 100, 0, frame < 20 ? 1.5f : -2.f, {}, true);
+      most = std::max(most, drawn());
+      area = std::max(area, p.damaged());
+      if (frame == 19) scrolled = p.doc.querySelectorAll("#s")[0]->mScrollTop;
+      worst = std::max(worst, p.fromWhole(0).most);
+    }
+    std::printf("      scroller: %d elements, at most %d drawn a scroll frame, scrolled %g px\n", all, most, scrolled);
+    check("a scroll draws few elements and looks drawn whole", scrolled > 10 && most * 10 < all && worst == 0);
+    std::printf("      a scroll frame repaints at most %.1f%%\n", 100 * area);
+    check("and moves what scrolled, repainting little", area < 0.15);
+  }
+  {
+    // Controls replay too while nothing about them changes.
+    std::string controls;
+    for (int i = 0; i < 12; ++i)
+      controls += "<div class=\"row\"><input type=\"range\" min=\"0\" max=\"100\" value=\"" + std::to_string(i * 8) +
+                  "\"><select><option>One</option><option>Two</option></select><input type=\"checkbox\"><button>Go</button></div>";
+    Fixture p(false, true, std::string(kPage).substr(0, std::string(kPage).find("</style>") + 8) + "<div id=\"app\">" + controls + "</div>");
+    const auto drawn = [&] {
+      const auto before = glint_perf().elementsDrawn;
+      p.record();
+      p.paint(0);
+      return static_cast<int>(glint_perf().elementsDrawn - before);
+    };
+    const int all = drawn();
+    drawn();
+    const int idle = drawn();
+    const auto checks = glint_perf().styleChecks;
+    drawn();
+    const int checked = static_cast<int>(glint_perf().styleChecks - checks);
+    std::printf("      controls: %d elements, %d drawn idle, %d styles checked\n", all, idle, checked);
+    check("idle controls replay and aren't restyled", idle * 10 < all && checked < 10);
+    // What changes controls: each frame must look drawn whole, and no
+    // style skipped may differ from a merge.
+    glint_element::sVerifyIncrementalStyle = true;
+    const auto failures = glint_perf().styleVerifyFailures;
+    auto inputs = p.doc.querySelectorAll("input");
+    auto selects = p.doc.querySelectorAll("select");
+    int worst = 0;
+    const auto frame = [&] { drawn(); worst = std::max(worst, p.fromWhole(0).pixels); };
+    const auto click = [&](glint_element* e, float fx) {
+      const float x = e->mRect.L + e->mRect.W() * fx, y = e->mRect.MH();
+      p.doc.OnMouseOver(x, y, {});
+      frame();
+      p.doc.OnMouseDown(x, y, {});
+      frame();
+      p.doc.OnMouseUp(x, y, {});
+      frame();
+    };
+    click(inputs[0], 0.8f);                 // a range
+    click(inputs[1], 0.5f);                 // a checkbox
+    click(inputs[3], 0.2f);
+    p.doc.OnMouseOver(1, 1, {});
+    frame();
+    if (auto* s = dynamic_cast<glint_select*>(selects[2])) { s->selectedIndex = 1; s->setDirty(false); }
+    frame();
+    if (auto* i = dynamic_cast<glint_input*>(inputs[4])) { i->setValue("90"); i->setDirty(false); }
+    frame();
+    if (auto* i = dynamic_cast<glint_input*>(inputs[5])) i->setChecked(true);
+    frame();
+    p.doc.SetFocus(inputs[6]);
+    frame();
+    p.doc.SetFocus(nullptr);
+    frame();
+    std::printf("      controls changed: worst %d pixels, %d styles off\n", worst,
+                static_cast<int>(glint_perf().styleVerifyFailures - failures));
+    check("changed controls look drawn whole", worst == 0 && glint_perf().styleVerifyFailures == failures);
+    glint_element::sVerifyIncrementalStyle = false;
+  }
+  {
+    // A shader's param is a change like any other: repainted when it is new, not when it is the same
+    Fixture s(false);
+    auto* box = s.doc.querySelectorAll(".c")[0];
+    box->style.filter = "shader(lv, level_fill)";
+    box->notifyStyleChanged();
+    s.record();
+    s.paint(0);
+    auto* sh = box->shaders.count("lv") ? box->shaders["lv"].get() : nullptr;
+    check("a shader in filter is made", sh != nullptr);
+    if (sh)
+    {
+      sh->params["level"] = 0.f;
+      s.record();
+      s.paint(0);
+      check("the same param again needs no paint", !s.record());
+      sh->params["level"] = 0.5f;
+      const bool painted = s.record();
+      s.paint(0);
+      const double area = s.damaged();
+      std::printf("      a new param: %.1f%% repainted\n", area * 100);
+      check("a new param repaints the shader's box, and only that", painted && area > 0 && area < 0.5 && s.fromDirect(0).most <= 1);
+    }
+  }
+
   Fixture g(false);
   for (auto* c : g.doc.querySelectorAll(".c")) toggle(c, "now");
   g.record();
@@ -215,6 +398,27 @@ int main()
   glint_shadow_cache::enabled = true;
   std::printf("      cached shadows: %d pixels differ, by up to %d\n", shadows.pixels, shadows.most);
   check("cached shadows look like Skia's", shadows.most <= 3);
+  {
+    // A box larger than the cache keeps: nine slices of a narrower one.
+    glint_document big{ glint_rect(0, 0, 700, 600), nullptr, [] {} };
+    glint_html_load_string(big, "<style>body{margin:0;background:#c84}#b{margin:40px;width:600px;height:900px;border-radius:48px 48px 40px 40px;"
+                                "background:#e96;box-shadow:0 18px 40px rgba(70,30,10,.28)}</style><div id=b></div>");
+    big.devicePixelRatio = 2.f;
+    SkBitmap a, b;
+    for (auto* x : { &a, &b }) x->allocPixels(SkImageInfo::Make(1400, 1200, kBGRA_8888_SkColorType, kPremul_SkAlphaType));
+    for (bool cached : { true, false })
+    {
+      glint_shadow_cache::enabled = cached;
+      SkCanvas c(cached ? a : b);
+      c.clear(SK_ColorBLACK);
+      c.scale(2, 2);
+      big.DrawToCanvas(c);
+    }
+    glint_shadow_cache::enabled = true;
+    const auto d = Fixture::compare(a, b);
+    std::printf("      a large cached shadow: %d pixels differ, by up to %d\n", d.pixels, d.most);
+    check("a large cached shadow looks like Skia's", d.most <= 3);
+  }
   std::printf(gFailures ? "%d failed\n" : "all passed\n", gFailures);
   return gFailures != 0;
 }
