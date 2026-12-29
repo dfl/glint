@@ -91,6 +91,10 @@ struct test_fill : glint_shader_base
 };
 bool gTestFill = glint_shader_registry::add("test_fill", [] { return std::make_unique<test_fill>(); });
 
+// The animation clock of the flash check. Not a static in its group: MSVC
+// takes a lambda that reads one there for a capturing lambda.
+std::chrono::steady_clock::time_point gFlashClock;
+
 // Each group of checks is a function of its own. As blocks of main() they
 // shared one frame, which MSVC made larger than the 1 MB stack of Windows.
 void (*const kGroups[])() = {
@@ -1719,8 +1723,8 @@ void (*const kGroups[])() = {
   },
   [] {
     // A flash: one 0% stop, written with the background shorthand, fades to the element's own color.
-    static auto clock = std::chrono::steady_clock::now();
-    gGlintAnimationClock = [] { return clock; };
+    gFlashClock = std::chrono::steady_clock::now();
+    gGlintAnimationClock = [] { return gFlashClock; };
     Page p;
     glint_html_load_string(p.doc, R"(<style>body { margin: 0 } #a { --c: #ff0000; width: 20px; height: 20px; background: #000000; }
       @keyframes hit { 0% { background: var(--c); color: var(--c); } } #a.on { animation: hit 400ms linear; }</style><div id=a></div>)");
@@ -1731,9 +1735,9 @@ void (*const kGroups[])() = {
     red();
     p.js->eval("document.getElementById('a').classList.add('on')");
     const int start = red();
-    for (int i = 0; i < 2; ++i) { clock += std::chrono::milliseconds(100); red(); }
+    for (int i = 0; i < 2; ++i) { gFlashClock += std::chrono::milliseconds(100); red(); }
     const int half = red();
-    for (int i = 0; i < 3; ++i) { clock += std::chrono::milliseconds(100); red(); }
+    for (int i = 0; i < 3; ++i) { gFlashClock += std::chrono::milliseconds(100); red(); }
     const int end = red();
     check(p, ("from the stop to its own: " + std::to_string(start) + " " + std::to_string(half) + " " + std::to_string(end)).c_str(),
           start > 230 && half > 100 && half < 155 && end == 0);
