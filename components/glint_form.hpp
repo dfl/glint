@@ -20,6 +20,8 @@ public:
   const char* typeName() const override { return "form"; }
   const char* tagName() const override { return "form"; }
 
+  bool onSubmitFrom(glint_element* submitter) override { submit(submitter); return true; }
+
   static glint_form* nearestFor(glint_element* start)
   {
     glint_element* node = start;

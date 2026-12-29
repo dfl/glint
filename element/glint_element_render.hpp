@@ -690,18 +690,132 @@ public:
       fp.setBlendMode(_bgBlend);
       canvas->drawRRect(_makeSkRRect(rect, s), fp);
     }
+    // A bitmap background (not SVG) of `size` at `position` in `box`, clipped to `shape`.
+    const auto drawBitmap = [&](const std::string& src, const std::string& size, const std::string& position,
+                                const std::string& repeat, const glint_rect& box, const SkRRect& shape) {
+      // The img level for the size it is drawn at in device pixels (one tile
+      // for repeated ones): a photo filling a small card decodes and uploads
+      // at a fraction of its size. Sizing uses the intrinsic size.
+      glint_mask_layer bgLayer;
+      bgLayer.type     = glint_mask_layer::URL_IMAGE;
+      bgLayer.size     = size;
+      bgLayer.position = position;
+      bgLayer.repeat   = repeat;
+      // Not decoded yet: it decodes in the background and the element is
+      // drawn without it (or with another level of it, e.g. while a window
+      // grows) until then, instead of stalling this frame.
+      const SkISize bgIntrinsic = glint_img_intrinsic_size(src, _getOnRequest(), this, _getNetworkLog());
+      float scaleX = 1.f, scaleY = 1.f;
+      glint_mask_image_scale(bgIntrinsic, box, bgLayer, scaleX, scaleY);
+      const float ds = glint_device_scale(canvas);
+      const sk_sp<SkImage> bgImg = glint_load_image_for_size(src, _getOnRequest(), this, _getNetworkLog(), bgIntrinsic,
+                                                             bgIntrinsic.width() * scaleX * ds, bgIntrinsic.height() * scaleY * ds,
+                                                             _repaintWhenImageReady());
+
+      if (bgImg)
+      {
+        // Reuse the previously built SkShader when nothing relevant changed.
+        // Stable shader instances let Skia's GPU program cache hit on
+        // subsequent frames; this is the same fix that resolved the masks
+        // page first-switch stall and is critical for img-heavy pages
+        // (the demo's Images and BlendModes pages each have 16+ cards
+        // sharing one source img).
+        const bool _bgShCacheHit =
+              mBgImgCacheValid
+          && mBgImgCacheImg.get()  == bgImg.get()
+          && mBgImgCachePath       == src
+          && mBgImgCacheSize       == size
+          && mBgImgCachePosition   == position
+          && mBgImgCacheRepeat     == repeat
+          && mBgImgCacheRectL      == box.L
+          && mBgImgCacheRectT      == box.T
+          && mBgImgCacheRectR      == box.R
+          && mBgImgCacheRectB      == box.B;
+
+        sk_sp<SkShader> shader;
+        if (_bgShCacheHit)
+        {
+          shader = mBgImgCacheShader;
+        }
+        else
+        {
+          shader = glint_mask_image_shader(bgImg, box, bgLayer, bgIntrinsic);
+
+          mBgImgCacheImg       = bgImg;
+          mBgImgCacheShader    = shader;
+          mBgImgCachePath      = src;
+          mBgImgCacheSize      = size;
+          mBgImgCachePosition  = position;
+          mBgImgCacheRepeat    = repeat;
+          mBgImgCacheRectL     = box.L;
+          mBgImgCacheRectT     = box.T;
+          mBgImgCacheRectR     = box.R;
+          mBgImgCacheRectB     = box.B;
+          mBgImgCacheValid     = true;
+        }
+
+        if (shader)
+        {
+          SkPaint imgPaint;
+          imgPaint.setAntiAlias(true);
+          imgPaint.setShader(shader);
+          imgPaint.setAlphaf(s.opacity);
+          imgPaint.setBlendMode(_bgBlend);  // background-blend-mode (CSS Compositing §14.2)
+          // Clip to the element's rounded shape (border-radius).
+          canvas->save();
+          canvas->clipRRect(shape, SkClipOp::kIntersect, true);
+          canvas->drawRect(shape.getBounds(), imgPaint);
+          canvas->restore();
+        }
+      }
+    };
     if (!s.backgroundLayers.empty() && s.backgroundLayers != "none")
     {
-      const auto layers = glint_gradient::cached_layers(s.backgroundLayers);
+      const auto layers = glint_gradient::cached_layers(s.backgroundLayers, s.backgroundLayerSize, s.backgroundLayerPosition, s.backgroundLayerRepeat);
       for (auto l = layers->rbegin(); l != layers->rend(); ++l)
       {
         if (l->image.empty()) continue;
-        auto shader = glint_gradient::cached(l->image, skRect(_maskBoxRect(l->origin)));
+        if (l->picture())
+        {
+          const std::string path = l->picture_path();
+          if (path.size() < 4 || glint_gradient::lower(path.substr(path.size() - 4)) != ".svg")
+            drawBitmap(path, l->size.empty() ? "auto" : l->size, l->place, l->repeat, _maskBoxRect(l->origin),
+                       l->clip == "border-box" ? _makeSkRRect(rect, s) : _makeMaskBoxRRect(_maskBoxRect(l->clip), l->clip));
+          continue;
+        }
+        const SkRect box = skRect(_maskBoxRect(l->origin)), tile = l->sized ? l->tile(box) : box;
+        auto shader = glint_gradient::cached(l->image, tile);
         if (!shader) continue;
+        const SkRRect shape = l->clip == "border-box" ? _makeSkRRect(rect, s) : _makeMaskBoxRRect(_maskBoxRect(l->clip), l->clip);
+        if (l->sized)
+        {
+          SkPaint tp; tp.setAntiAlias(true); tp.setShader(std::move(shader));
+          tp.setAlphaf(s.opacity);
+          tp.setBlendMode(_bgBlend);
+          canvas->save();
+          canvas->clipRRect(shape, true);
+          const SkRect all = shape.getBounds();
+          const auto first = [](bool repeat, float at, float size, float from) { return repeat ? at - std::ceil((at - from) / size) * size : at; };
+          int left = 10000;   // tiles drawn at most
+          for (float y = first(l->repeatY, tile.top(), tile.height(), all.top()); y < all.bottom() && left > 0; y += tile.height())
+          {
+            for (float x = first(l->repeatX, tile.left(), tile.width(), all.left()); x < all.right() && left-- > 0; x += tile.width())
+            {
+              canvas->save();
+              canvas->translate(x - tile.left(), y - tile.top());
+              canvas->drawRect(tile, tp);
+              canvas->restore();
+              if (!l->repeatX) break;
+            }
+            if (!l->repeatY) break;
+          }
+          canvas->restore();
+          continue;
+        }
         SkPaint fp; fp.setAntiAlias(true); fp.setShader(std::move(shader));
         fp.setAlphaf(s.opacity);
         fp.setBlendMode(_bgBlend);
-        canvas->drawRRect(l->clip == "border-box" ? _makeSkRRect(rect, s) : _makeMaskBoxRRect(_maskBoxRect(l->clip), l->clip), fp);
+        canvas->drawRRect(shape, fp);
       }
     }
     // (else: no gradient — background-color was already drawn above as the only layer.)
@@ -709,7 +823,6 @@ public:
     // ── Background img (background-img: url("path") or `background` shorthand) ──────
     if (!s.backgroundImage.empty())
     {
-      sk_sp<SkImage> bgImg;
       const std::string& bgSrc = s.backgroundImage;
       const bool isSVG = bgSrc.size() > 4 &&
                          (bgSrc.substr(bgSrc.size() - 4) == ".svg" ||
@@ -776,90 +889,110 @@ public:
           canvas->restore();
         }
       }
-      // The img level for the size it is drawn at in device pixels (one tile
-      // for repeated ones): a photo filling a small card decodes and uploads
-      // at a fraction of its size. Sizing uses the intrinsic size.
-      glint_mask_layer bgLayer;
-      bgLayer.type     = glint_mask_layer::URL_IMAGE;
-      bgLayer.size     = s.backgroundSize;
-      bgLayer.position = s.backgroundPosition;
-      bgLayer.repeat   = s.backgroundRepeat;
-      // Not decoded yet: it decodes in the background and the element is
-      // drawn without it (or with another level of it, e.g. while a window
-      // grows) until then, instead of stalling this frame.
-      SkISize bgIntrinsic = SkISize::MakeEmpty();
-      if (!isSVG)
-      {
-        bgIntrinsic = glint_img_intrinsic_size(bgSrc, _getOnRequest(), this, _getNetworkLog());
-        float scaleX = 1.f, scaleY = 1.f;
-        glint_mask_image_scale(bgIntrinsic, rect, bgLayer, scaleX, scaleY);
-        const float ds = glint_device_scale(canvas);
-        bgImg = glint_load_image_for_size(bgSrc, _getOnRequest(), this, _getNetworkLog(), bgIntrinsic,
-                                          bgIntrinsic.width() * scaleX * ds, bgIntrinsic.height() * scaleY * ds,
-                                          _repaintWhenImageReady());
-      }
-
-      if (bgImg)
-      {
-        // Reuse the previously built SkShader when nothing relevant changed.
-        // Stable shader instances let Skia's GPU program cache hit on
-        // subsequent frames; this is the same fix that resolved the masks
-        // page first-switch stall and is critical for img-heavy pages
-        // (the demo's Images and BlendModes pages each have 16+ cards
-        // sharing one source img).
-        const bool _bgShCacheHit =
-              mBgImgCacheValid
-          && mBgImgCacheImg.get()  == bgImg.get()
-          && mBgImgCachePath       == bgSrc
-          && mBgImgCacheSize       == s.backgroundSize
-          && mBgImgCachePosition   == s.backgroundPosition
-          && mBgImgCacheRepeat     == s.backgroundRepeat
-          && mBgImgCacheRectL      == rect.L
-          && mBgImgCacheRectT      == rect.T
-          && mBgImgCacheRectR      == rect.R
-          && mBgImgCacheRectB      == rect.B;
-
-        sk_sp<SkShader> shader;
-        if (_bgShCacheHit)
-        {
-          shader = mBgImgCacheShader;
-        }
-        else
-        {
-          shader = glint_mask_image_shader(bgImg, rect, bgLayer, bgIntrinsic);
-
-          mBgImgCacheImg       = bgImg;
-          mBgImgCacheShader    = shader;
-          mBgImgCachePath      = bgSrc;
-          mBgImgCacheSize      = s.backgroundSize;
-          mBgImgCachePosition  = s.backgroundPosition;
-          mBgImgCacheRepeat    = s.backgroundRepeat;
-          mBgImgCacheRectL     = rect.L;
-          mBgImgCacheRectT     = rect.T;
-          mBgImgCacheRectR     = rect.R;
-          mBgImgCacheRectB     = rect.B;
-          mBgImgCacheValid     = true;
-        }
-
-        if (shader)
-        {
-          SkPaint imgPaint;
-          imgPaint.setAntiAlias(true);
-          imgPaint.setShader(shader);
-          imgPaint.setAlphaf(s.opacity);
-          imgPaint.setBlendMode(_bgBlend);  // background-blend-mode (CSS Compositing §14.2)
-          // Clip to the element's rounded shape (border-radius).
-          canvas->save();
-          canvas->clipRRect(_makeSkRRect(rect, s), SkClipOp::kIntersect, true);
-          canvas->drawRect(SkRect::MakeLTRB(rect.L, rect.T, rect.R, rect.B), imgPaint);
-          canvas->restore();
-        }
-      }
+      if (!isSVG) drawBitmap(s.backgroundImage, s.backgroundSize, s.backgroundPosition, s.backgroundRepeat, rect, _makeSkRRect(rect, s));
     }
 
     // Close the isolation group opened for background-blend-mode (if any).
     if (_bgNeedsIsolation)
       canvas->restore();
+  }
+
+  /** clip-path of the border box: inset(top right bottom left [round radius]),
+   *  polygon([nonzero|evenodd,] x y, ...), circle(r [at x y]), ellipse(rx ry [at x y]),
+   *  path([nonzero|evenodd,] "svg path"), in px from the box's top left corner. */
+  bool _clipShape(SkPath& out) const
+  {
+    const std::string& css = computedStyle.clipPath;
+    const size_t open = css.find('(');
+    if (open == std::string::npos || css.back() != ')') return false;
+    const std::string fn = css.substr(0, open), args = css.substr(open + 1, css.size() - open - 2);
+    const glint_rect r = GetPaintRECT();
+    using glint_gradient::amount;
+    using glint_gradient::amount_reader;
+    if (fn == "polygon")
+    {
+      auto pts = glint_gradient::split(args, true);
+      SkPathFillType fill = SkPathFillType::kWinding;
+      if (!pts.empty() && (pts[0] == "evenodd" || pts[0] == "nonzero"))
+      {
+        if (pts[0] == "evenodd") fill = SkPathFillType::kEvenOdd;
+        pts.erase(pts.begin());
+      }
+      std::vector<SkPoint> v;
+      for (const auto& pt : pts)
+      {
+        const auto xy = glint_gradient::split(pt, false);
+        amount x, y;
+        if (xy.size() != 2 || !amount_reader::read(xy[0], x) || !amount_reader::read(xy[1], y)) return false;
+        v.push_back({ r.L + x.of(r.W()), r.T + y.of(r.H()) });
+      }
+      if (v.empty()) return false;
+      out = SkPath::Polygon(v.data(), static_cast<int>(v.size()), true, fill);
+      return true;
+    }
+    if (fn == "path")
+    {
+      std::string d = args;
+      SkPathFillType fill = SkPathFillType::kWinding;
+      if (const size_t comma = d.find(','); comma != std::string::npos && d.find_first_of("'\"") > comma)
+      {
+        std::string rule = d.substr(0, comma);
+        rule.erase(0, rule.find_first_not_of(" \t"));
+        rule.erase(rule.find_last_not_of(" \t") + 1);
+        if (rule == "evenodd") fill = SkPathFillType::kEvenOdd;
+        else if (rule != "nonzero") return false;
+        d.erase(0, comma + 1);
+      }
+      const size_t q0 = d.find_first_of("'\""), q1 = d.find_last_of("'\"");
+      if (q0 == std::string::npos || q1 <= q0) return false;
+      if (!SkParsePath::FromSVGString(d.substr(q0 + 1, q1 - q0 - 1).c_str(), &out)) return false;
+      out.setFillType(fill);
+      out.offset(r.L, r.T);
+      return true;
+    }
+    if (fn == "circle" || fn == "ellipse")
+    {
+      const auto t = glint_gradient::split(args, false);
+      size_t n = 0;
+      std::string radius[2];
+      for (; n < t.size() && t[n] != "at"; ++n) if (n < 2) radius[n] = t[n];
+      glint_gradient::gradient g;
+      if (n < t.size()) glint_gradient::read_position(t, n + 1, g);
+      const float cx = r.L + g.cx.of(r.W()), cy = r.T + g.cy.of(r.H());
+      const float side[4] = { cx - r.L, r.R - cx, cy - r.T, r.B - cy };
+      // A radius: a length, closest-side (the default) or farthest-side; of the width (x), the height (y)
+      // or for a circle the box's diagonal over root 2.
+      auto rad = [&](const std::string& s, int axis) {
+        const float lo = axis == 0 ? std::min(side[0], side[1]) : axis == 1 ? std::min(side[2], side[3]) : std::min(std::min(side[0], side[1]), std::min(side[2], side[3]));
+        const float hi = axis == 0 ? std::max(side[0], side[1]) : axis == 1 ? std::max(side[2], side[3]) : std::max(std::max(side[0], side[1]), std::max(side[2], side[3]));
+        if (s.empty() || s == "closest-side") return lo;
+        if (s == "farthest-side") return hi;
+        amount a;
+        if (!amount_reader::read(s, a)) return -1.f;
+        return a.of(axis == 0 ? r.W() : axis == 1 ? r.H() : std::sqrt((r.W() * r.W() + r.H() * r.H()) / 2.f));
+      };
+      const bool circle = fn == "circle";
+      const float rx = rad(radius[0], circle ? 2 : 0), ry = circle ? rx : rad(radius[1], 1);
+      if (rx < 0.f || ry < 0.f) return false;
+      out = SkPath::Oval(SkRect::MakeLTRB(cx - rx, cy - ry, cx + rx, cy + ry));
+      return true;
+    }
+    if (fn != "inset") return false;
+    const auto t = glint_gradient::split(args, false);
+    amount a[4], radius;
+    size_t n = 0;
+    for (; n < t.size() && n < 4 && t[n] != "round"; ++n)
+      if (!amount_reader::read(t[n], a[n])) return false;
+    if (n == 0) return false;
+    if (n < t.size() && t[n] == "round" && n + 1 < t.size()) amount_reader::read(t[n + 1], radius);
+    if (n < 2) a[1] = a[0];
+    if (n < 3) a[2] = a[0];
+    if (n < 4) a[3] = a[1];
+    const float l = r.L + a[3].of(r.W()), top = r.T + a[0].of(r.H());
+    const float right = std::max(l, r.R - a[1].of(r.W())), b = std::max(top, r.B - a[2].of(r.H()));
+    const float k = radius.of(std::min(r.W(), r.H()));
+    out = SkPath::RRect(SkRRect::MakeRectXY(SkRect::MakeLTRB(l, top, right, b), k, k));
+    return true;
   }
 
   struct _Outline { float width = 0.f, offset = 0.f; std::string line, color; };
@@ -872,7 +1005,7 @@ public:
     for (const auto& t : glint_gradient::split(s.outline, false))
       if (glint_gradient::amount_reader::read(t, a)) w = a.abs;
       else if (t == "solid" || t == "dashed" || t == "dotted" || t == "double" || t == "auto" || t == "none") o.line = t;
-      else o.color = t;
+      else o.color = t == "currentColor" ? "" : t;
     if (o.line.empty() || o.line == "none") return o;
     o.width = w;
     o.offset = s.outlineOffset.empty() ? 0.f : std::strtof(s.outlineOffset.c_str(), nullptr);
@@ -1312,7 +1445,11 @@ public:
   void _drawToCanvasImpl(SkCanvas* canvas, bool tickSelf, bool _skipStacking = false,
                          bool _skipSelfFilter = false)
   {
-    if (tickSelf) tickTransitions();
+    if (tickSelf)
+    {
+      tickTransitions();
+      ++glint_perf().elementsDrawn;
+    }
 
     if (computedStyle.display == "none") return;
 
@@ -1513,8 +1650,10 @@ public:
         }
 
         render_timing_scope _timingScope(render_timing_bucket::transform_offscreen);
-        const int _ow = std::max(1, static_cast<int>(std::ceil(_stackBounds.W())));
-        const int _oh = std::max(1, static_cast<int>(std::ceil(_stackBounds.H())));
+        // At device pixels, or a transformed subtree is scaled up and soft on 2x screens.
+        const float _ods = std::min(4.f, glint_device_scale(canvas));
+        const int _ow = std::max(1, static_cast<int>(std::ceil(_stackBounds.W() * _ods)));
+        const int _oh = std::max(1, static_cast<int>(std::ceil(_stackBounds.H() * _ods)));
         // Prefer a GPU-backed surface so the subtree (including any blur filters)
         // is rendered entirely on the GPU.  Falls back to CPU raster if the canvas
         // does not expose a recording context (e.g. CPU-only build).
@@ -1524,6 +1663,7 @@ public:
         if (_offscreen)
         {
           SkCanvas* _oc = _offscreen->getCanvas();
+          _oc->scale(_ods, _ods);
           _oc->translate(-_stackBounds.L, -_stackBounds.T);
           _drawToCanvasImpl(_oc, false, true, _skipSelfFilter);
           sk_sp<SkImage> _img = _offscreen->makeImageSnapshot();
@@ -1533,7 +1673,7 @@ public:
           _imgPaint.setAntiAlias(true);
           canvas->save();
           canvas->concat(_cmat);
-            canvas->drawImage(_img.get(), _stackBounds.L, _stackBounds.T,
+            canvas->drawImageRect(_img, SkRect::MakeXYWH(_stackBounds.L, _stackBounds.T, _img->width() / _ods, _img->height() / _ods),
               SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone),
               &_imgPaint);
           canvas->restore();
@@ -1588,14 +1728,17 @@ public:
         }
 
         render_timing_scope _timingScope(render_timing_bucket::transform_offscreen);
-        const int _ow2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.W())));
-        const int _oh2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.H())));
+        // At device pixels, or a transformed subtree is scaled up and soft on 2x screens.
+        const float _ods2 = std::min(4.f, glint_device_scale(canvas));
+        const int _ow2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.W() * _ods2)));
+        const int _oh2 = std::max(1, static_cast<int>(std::ceil(_stackBounds.H() * _ods2)));
         auto _offscreen2 = canvas->makeSurface(SkImageInfo::MakeN32Premul(_ow2, _oh2));
         if (!_offscreen2)
           _offscreen2 = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(_ow2, _oh2));
         if (_offscreen2)
         {
           SkCanvas* _oc2 = _offscreen2->getCanvas();
+          _oc2->scale(_ods2, _ods2);
           _oc2->translate(-_stackBounds.L, -_stackBounds.T);
           _drawToCanvasImpl(_oc2, false, true, _skipSelfFilter);
           sk_sp<SkImage> _img2 = _offscreen2->makeImageSnapshot();
@@ -1605,7 +1748,7 @@ public:
           _imgPaint2.setBlendMode(_selfBlendMode);
           canvas->save();
           canvas->concat(_cmat);
-            canvas->drawImage(_img2.get(), _stackBounds.L, _stackBounds.T,
+            canvas->drawImageRect(_img2, SkRect::MakeXYWH(_stackBounds.L, _stackBounds.T, _img2->width() / _ods2, _img2->height() / _ods2),
               SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone),
               &_imgPaint2);
           canvas->restore();
@@ -1675,6 +1818,10 @@ public:
       if (mFilterPad > 0.f) mRect = _expandedRECT;
       return;
     }
+
+    // clip-path: in the element's own space, inside any transform and opacity.
+    const SkAutoCanvasRestore _clipRestore(canvas, !computedStyle.clipPath.empty());
+    if (SkPath _clip; _clipShape(_clip)) canvas->clipPath(_clip, true);
 
     const bool _hasMask = !computedStyle.mask.empty() && computedStyle.mask != "none";
 
@@ -1750,7 +1897,7 @@ public:
         _filterPaint.setAntiAlias(true);
         const SkRect _filterRect = skRect(_cpr);
         canvas->saveLayer(&_filterRect, &_filterPaint);
-        _drawToCanvasImpl(canvas, false, false, true);
+        _drawToCanvasImpl(canvas, false, _skipStacking, true);
         canvas->restore();
 
         if (mFilterPad > 0.f) mRect = _expandedRECT;
@@ -1781,7 +1928,7 @@ public:
         SkCanvas* _oc = _offscreen->getCanvas();
         _oc->clear(SK_ColorTRANSPARENT);
         _oc->translate(-_cpr.L + _fp, -_cpr.T + _fp);
-        _drawToCanvasImpl(_oc, false, false, true);
+        _drawToCanvasImpl(_oc, false, _skipStacking, true);
 
         sk_sp<SkImage> _img = _offscreen->makeImageSnapshot();
         SkPaint _filterPaint;
@@ -2071,11 +2218,16 @@ public:
           auto _dom = glint_load_svg_dom(_ml.urlTarget, _getOnRequest(), this, _getNetworkLog());
           if (_dom)
           {
+            // Rasterized at device pixels and placed at the box's CSS size, or
+            // it is scaled up and soft on a 2x screen.
             const int _mW = std::max(1, static_cast<int>(std::ceil(_maskOriginBox.W())));
             const int _mH = std::max(1, static_cast<int>(std::ceil(_maskOriginBox.H())));
+            const float _ds = glint_device_scale(canvas);
             const char* _fId = (_ml.type == glint_mask_layer::URL_SVG_FILE_ID)
                                 ? _ml.urlFragId.c_str() : nullptr;
-            _mImg = glint_rasterize_svg(_dom, _mW, _mH, _fId);
+            _mImg = glint_rasterize_svg(_dom, std::max(1, static_cast<int>(std::ceil(_mW * _ds))),
+                                        std::max(1, static_cast<int>(std::ceil(_mH * _ds))), _fId);
+            _mIntrinsic = SkISize::Make(_mW, _mH);
           }
         }
         else if (_ml.type == glint_mask_layer::URL_IMAGE)
@@ -2132,8 +2284,8 @@ public:
     if (mScrollbarH) mScrollbarH->DrawToCanvas(canvas);
     if (mScrollCorner) mScrollCorner->DrawToCanvas(canvas);
 
-    // Focus ring — drawn inline at this element's z-order position (mirrors _drawImpl).
-    if (mIsFocused && mAcceptsFocus && mTabStop && _isFocusViaKeyboard())
+    // Focus ring, unless the page has its own outline — drawn inline at this element's z-order position (mirrors _drawImpl).
+    if (mIsFocused && mAcceptsFocus && mTabStop && computedStyle.outline.empty() && _isFocusViaKeyboard())
     {
       const glint_rect _fr = GetPaintRECT();
       SkPaint _fp;

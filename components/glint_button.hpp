@@ -58,6 +58,9 @@ public:
 
   const char* typeName() const override { return "button"; }
 
+  // No Layout() of its own; subclasses may have one.
+  bool _laysOutAsPlain() const override { return typeid(*this) == typeid(glint_button); }
+
   // ── Mouse events ───────────────────────────────────────────────────────────
 
   void OnMouseOver(float /*x*/, float /*y*/, const glint_mouse_mod& /*mod*/) override
@@ -95,23 +98,6 @@ public:
     _startStateTransition();
     setDirty(false);
     if (wasPressed && mRect.Contains(x, y) && onClick) onClick();
-  }
-
-  // ── Keys ──────────────────────────────────────────────────────────────────
-
-  // Focused (by a tabindex), Enter and Space click it, as in browsers.
-  bool OnKeyDown(const glint_key_press& key) override
-  {
-    if ((key.vk != 0x0D && key.vk != 0x20) || key.ctrl || key.alt) return glint_element::OnKeyDown(key);
-    if (key.repeat || isFormControlDisabled()) return true;
-    const auto life = lifeToken();
-    glint_mouse_event e;
-    e.type       = "click";
-    e.bubbles    = true;
-    e.cancelable = true;
-    dispatchDOMEvent(e);
-    if (!life.expired() && !e.defaultPrevented && onClick) onClick();
-    return true;
   }
 
   // ── Draw ──────────────────────────────────────────────────────────────────
@@ -251,6 +237,8 @@ protected:
 
   // ── State-transition animation (hover / pressed) ──────────────────────────
   glint_style  mStateComputedStyle;
+  uint64_t     mStateFromInput_ = 0;   // input fingerprint mStateComputedStyle was copied at rest from
+  uint32_t     mCssBaseGen_ = ~0u;     // mCssLayerGen_ when mCssStyleBase was copied in DrawToCanvas
   std::vector<glint_transition_entry> mStateTransitions;
   std::chrono::steady_clock::time_point mLastStateTick;
   bool mStateTransJustStarted = false;
@@ -396,11 +384,33 @@ protected:
    */
   void DrawToCanvas(SkCanvas* canvas) override
   {
-    computedStyle = _mergedStyle();           // freshen CSS cascade (incl. :hover rules)
+    // This frame's tick merged the styles already, unless something animates.
+    const bool merged = sIncrementalStyle && mTickFrame_ == sStyleFrame
+                     && mComputedInputHash_ != 0 && !_isAnimating();
+    if (!merged) computedStyle = _mergedStyle();   // freshen CSS cascade (incl. :hover rules)
     if (computedStyle.display == "none") return;
-    if (!mIsHovered && !mIsPressed)
+    const bool idle = !mIsHovered && !mIsPressed && mStateTransitions.empty();
+    if (!mIsHovered && !mIsPressed && mCssBaseGen_ != mCssLayerGen_)
+    {
       mCssStyleBase = cssStyle_();
-    if (_tickStateTransitions()) setDirty(false);
+      mCssBaseGen_ = mCssLayerGen_;
+    }
+    if (merged && idle)
+    {
+      // At rest the state style is the merged style: copy it when it changed.
+      mLastStateTick = std::chrono::steady_clock::now();
+      mStateTransJustStarted = false;
+      if (mStateFromInput_ != mComputedInputHash_)
+      {
+        mStateComputedStyle = computedStyle;
+        mStateFromInput_ = mComputedInputHash_;
+      }
+    }
+    else
+    {
+      mStateFromInput_ = 0;
+      if (_tickStateTransitions()) setDirty(false);
+    }
 
     const glint_style& active = mStateComputedStyle;
 

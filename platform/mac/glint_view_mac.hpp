@@ -67,7 +67,12 @@ public:
                       float magnification = 0.f, float rotation = 0.f,
                       bool isInertial = false, bool hasPreciseDeltas = false);
   bool _handleKeyDown(const glint_key_press& kp);   // false: a listener prevented it
-  void _handleKeyUp(const glint_key_press& kp);
+  bool _handleKeyUp(const glint_key_press& kp);     // true: the page used it
+  bool _keyUsed() const { return mKeyUsed; }        // the last keydown, or its text
+  bool _takesText() const { return mDocument && mDocument->focusTakesText(); }
+  void _setWindowFocus(bool on);
+  void _setDark(bool on);
+  std::string _titleAt(float x, float y) const;     // the tooltip there
   bool _handleFiles(glint_file_drag what, float x, float y, const std::vector<std::string>& paths);
   void _handleAnimationTimer();
   void _viewDidMoveToWindow(void* nsWindowRef);
@@ -96,6 +101,7 @@ private:
   CVDisplayLinkRef mDisplayLink = nullptr;
   std::atomic<bool> mFramePending{false};
   bool  mRedrawRequested = false;
+  bool  mKeyUsed = false;
 
   // CPU backend: Skia draws into IOSurfaces that the window server shows as the
   // layer's contents. The process never draws with Metal, whose driver takes

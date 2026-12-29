@@ -23,6 +23,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -231,6 +232,7 @@ struct Translator
   std::string               baseUrl;
   glint_html_options        opts;
   std::string               title;
+  std::vector<glint_html_script> scripts, deferred;
   int                       preDepth  = 0;
   std::map<std::string, std::shared_ptr<glint_radio_group>> radioGroups;
 
@@ -269,6 +271,18 @@ struct Translator
     {
       std::string href;
       if (getAttr(el, "href", href) && !href.empty()) baseUrl = resolveUrl(baseUrl, href);
+      return true;
+    }
+    if (tag == "script" && doc)
+    {
+      std::string type = attrOr(el, "type"), src;
+      for (auto& c : type) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      const bool module = type == "module";
+      if (!module && !type.empty() && type.find("javascript") == std::string::npos) return true;   // data
+      const bool external = getAttr(el, "src", src) && !src.empty();
+      auto& to = module || (external && boolAttr(el, "defer")) ? deferred : scripts;
+      to.push_back({ external ? resolveUrl(baseUrl, src) : std::string(),
+                     external ? std::string() : textContent(lxb_dom_interface_node(el)) });
       return true;
     }
     return isNonRenderedTag(tag);
@@ -443,7 +457,7 @@ struct Translator
     {
       node->setAttribute("style", inlineStyle);   // scripts can read it back
       // url()s in a style attribute are relative to the page.
-      for (const auto& d : GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(inlineStyle, baseUrl)))
+      for (const auto& d : GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(inlineStyle, baseUrl, doc ? doc->pageFolder : std::string())))
         glint_document::setInlineStyle(node, d.property, d.value);
     }
   }
@@ -620,6 +634,7 @@ struct Translator
         tag.find('-') != std::string::npos)   // custom elements: registerElement("my-tag", ...)
     {
       glint_element* n = glint_element::createElement(tag);
+      if (tag == "form") n->style.width = glint_style{}.width;   // a block, as others
       if (tag.find('-') != std::string::npos && n->typeNameOverride.empty() &&
           std::string(n->typeName()) == "div")
         n->typeNameOverride = tag;   // unregistered custom tag: plain element named after it
@@ -788,11 +803,14 @@ glint_html_result glint_html_append(glint_element* parent, std::string_view html
 void glint_html_use_as_page(glint_document& doc)
 {
   glint_style::sCssFlexDefaults = true;
+  doc.mStyleWritesTracked = true;
   auto& s = doc.mCanvas.style;
   s.display = "";
   s.flexDirection = glint_style{}.flexDirection;
   s.overflowX = s.overflowY = "auto";
   s.scrollbarWidth = 0.f;   // macOS shows none at rest
+  // A browser's initial font-size, the base of rem; the page's rules win.
+  doc.appendUserAgentStylesheetText(":root { font-size: 16px; }");
 }
 
 glint_html_result glint_html_load_string(glint_document& doc, std::string_view html,
@@ -811,6 +829,8 @@ glint_html_result glint_html_load_string(glint_document& doc, std::string_view h
     return res;
   }
 
+  if (!baseUrl.empty() && baseUrl.find("://") == std::string::npos)
+    doc.pageFolder = std::filesystem::path(baseUrl).parent_path().string();
   Translator t;
   t.doc     = &doc;
   t.baseUrl = baseUrl;
@@ -833,7 +853,7 @@ glint_html_result glint_html_load_string(glint_document& doc, std::string_view h
       target->className = target->className.empty() ? v : std::string(target->className) + " " + v;
     if (getAttr(bodyEl, "style", v))
     {
-      for (const auto& d : GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(v, baseUrl)))
+      for (const auto& d : GlintCssParser::parseInlineStyle(glint_document::resolveCssUrls(v, baseUrl, doc.pageFolder)))
         glint_document::setInlineStyle(target, d.property, d.value);
       target->notifyStyleChanged();
     }
@@ -843,6 +863,8 @@ glint_html_result glint_html_load_string(glint_document& doc, std::string_view h
 
   lxb_html_document_destroy(ldoc);
   res.ok = true;
+  res.scripts = std::move(t.scripts);
+  res.scripts.insert(res.scripts.end(), t.deferred.begin(), t.deferred.end());
   res.title = std::move(t.title);
 
   // `target` is the page's <body>: keys pressed with nothing focused go to it.

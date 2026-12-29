@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -26,6 +27,7 @@
 
 class glint_document;
 class glint_element;
+struct glint_html_result;
 
 class glint_js_runtime
 {
@@ -38,6 +40,10 @@ public:
 
   /** Run a script. False when it throws; the error goes to onLog. */
   bool eval(std::string_view source, const std::string& name = "script");
+
+  /** Run the scripts of a loaded page, in its order: inline ones and files from
+   *  disk. False when one is missing or throws; the others still run. */
+  bool runScripts(const glint_html_result& page);
 
   /** Run a script and return its result as a string ("" when it throws). */
   std::string evalToString(std::string_view source);
@@ -116,9 +122,23 @@ public:
   /** Assign a JS variable. False when that throws; the error goes to onLog. */
   template <class T> bool set(const std::string& path, const T& v) { return setValue(path, toValue(v)); }
 
+  /** Tell the page that what matchMedia() answers may have changed (the
+   *  document's size or prefersDarkColorScheme). */
+  void mediaChanged();
+
+  /** localStorage. The host fills it before the page's scripts run and saves
+   *  it when onStorage says that a script changed it. */
+  std::map<std::string, std::string> storage;
+  std::function<void()> onStorage;
+
   /** level: "log", "warn" or "error". Default: stderr. */
   std::function<void(const std::string& level, const std::string& text)> onLog;
   std::function<void()> onSchedule;
+
+  /** How long one entry into the page's code may run (a script, an event's
+   *  listeners, a timer, an animation frame, with the promise jobs after it)
+   *  before it is stopped as "script ran too long". 0: no limit. */
+  double scriptBudgetMs = 5000;
 
   struct impl;
 

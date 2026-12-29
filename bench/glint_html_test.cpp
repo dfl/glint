@@ -513,6 +513,8 @@ void windowChecks()
     key(0x09);
     check(d.doc.getFocusedNode() == b, "button: Tab reaches it");
     key(0x20);
+    check(clicks == 0, "button: Space clicks when it is let go");
+    { glint_key_press k; k.vk = 0x20; d.doc.OnKeyUp(k); }
     key(0x0D);
     key(0x0D, true);
     key('A');

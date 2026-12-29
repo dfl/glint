@@ -4,8 +4,9 @@
 // max-content, minmax() and repeat() (a count, auto-fill, auto-fit),
 // grid-auto-rows, grid-column / grid-row with line numbers and span, row auto
 // placement, gap, justify-content and align-content by free space, align-items,
-// justify-items and align-self.
-// Not covered: named lines and areas, grid-auto-flow: column, dense, subgrid.
+// justify-items, align-self and justify-self.
+// grid-template-areas with grid-area: name.
+// Not covered: named lines, grid-auto-flow: column, dense, subgrid.
 
   struct _GridSize   // one side of a track's minmax()
   {
@@ -103,18 +104,57 @@
     else if (end >= 0) start = std::max(0, end - span);
   }
 
+  /** grid-template-areas: each name's rows and columns, [r0, r1) x [c0, c1). */
+  struct _GridArea { int r0, c0, r1, c1; };
+  static std::map<std::string, _GridArea> _gridAreas(const std::string& v, int& cols, int& rows)
+  {
+    std::map<std::string, _GridArea> out;
+    cols = rows = 0;
+    for (size_t i = 0; i < v.size(); ++i)
+    {
+      if (v[i] != '"' && v[i] != '\'') continue;
+      const size_t end = v.find(v[i], i + 1);
+      if (end == std::string::npos) break;
+      const auto names = _gridSplit(v.substr(i + 1, end - i - 1), ' ');
+      for (int c = 0; c < static_cast<int>(names.size()); ++c)
+      {
+        if (names[c].find_first_not_of('.') == std::string::npos) continue;   // a null cell
+        auto [it, fresh] = out.try_emplace(names[c], _GridArea{ rows, c, rows + 1, c + 1 });
+        if (!fresh)
+        {
+          auto& a = it->second;
+          a.r0 = std::min(a.r0, rows); a.c0 = std::min(a.c0, c);
+          a.r1 = std::max(a.r1, rows + 1); a.c1 = std::max(a.c1, c + 1);
+        }
+      }
+      cols = std::max(cols, static_cast<int>(names.size()));
+      ++rows;
+      i = end;
+    }
+    return out;
+  }
+
   static std::vector<_GridItem> _gridPlace(const glint_element& c, int explicitCols, int explicitRows)
   {
     std::vector<_GridItem> items;
+    int areaCols = 0, areaRows = 0;
+    const auto areas = _gridAreas(c.computedStyle.gridTemplateAreas, areaCols, areaRows);
+    explicitCols = std::max(explicitCols, areaCols);
+    explicitRows = std::max(explicitRows, areaRows);
     int cols = std::max(1, explicitCols);
     _forLayoutChildren(c, [&](glint_element* ch)
     {
       _refreshLayoutStyle(ch);
       const auto& s = ch->computedStyle;
-      if (s.display == "none" || s.position == "absolute" || s.position == "fixed") return;
+      if (s.display == "none" || glint_out_of_flow(s.position)) return;
       _GridItem it{ ch, -1, -1, 1, 1 };
       _gridLines(s.gridColumn, explicitCols, it.col, it.cols);
       _gridLines(s.gridRow, explicitRows, it.row, it.rows);
+      if (!areas.empty())
+      {
+        if (const auto a = areas.find(s.gridColumn); a != areas.end()) { it.col = a->second.c0; it.cols = a->second.c1 - a->second.c0; }
+        if (const auto a = areas.find(s.gridRow); a != areas.end())    { it.row = a->second.r0; it.rows = a->second.r1 - a->second.r0; }
+      }
       cols = std::max(cols, std::max(0, it.col) + it.cols);
       items.push_back(it);
     });
@@ -279,16 +319,28 @@
     const float inset = static_cast<float>(s.paddingLeft) + static_cast<float>(s.paddingRight)
                       + s.resolvedBorderWidth(1) + s.resolvedBorderWidth(3);
     const bool row = _isFlexDisplay(s.display) && s.flexDirection != "column" && s.flexDirection != "column-reverse";
-    if (_isGridDisplay(s.display)) return full;
+    if (_isGridDisplay(s.display))
+    {
+      // Its columns under a min-content constraint: no free space to share.
+      const _Grid g = _gridMeasure(c, 0.f, true, 0.f, false);
+      float w = inset + (g.cols.empty() ? 0.f : g.colGap * static_cast<float>(g.cols.size() - 1));
+      for (const auto& t : g.cols) w += t.size;
+      return std::min(full, w);
+    }
+    // Inline runs that may not wrap (nowrap, pre) stay on one line: as wide as their max-content.
+    const auto ws = c._whiteSpaceMode();
+    bool oneLine = !_isFlexDisplay(s.display) && (ws == _WhiteSpaceMode::NoWrap || ws == _WhiteSpaceMode::Pre);
     float w = 0.f;
     int n = 0;
     _forLayoutChildren(c, [&](const glint_element* ch)
     {
       const auto& cs = ch->computedStyle;
-      if (cs.display == "none" || cs.position == "absolute") return;
+      if (cs.display == "none" || glint_out_of_flow(cs.position)) return;
+      oneLine = oneLine && _isInlineLevelDisplay(cs.display);
       const float one = _gridMinW(*ch) + cs.marginLeft.resolve(0.f) + cs.marginRight.resolve(0.f);
       w = row && s.flexWrap != "wrap" ? w + one + (n++ ? s.gapBetween(true) : 0.f) : std::max(w, one);
     });
+    if (oneLine) return full;
     return std::min(full, w + inset);
   }
 
@@ -371,7 +423,7 @@
       const float cellY = rect.T + (i.row ? _gridSpan(grid.rows, 0, i.row, grid.rowGap) + grid.rowGap : 0.f);
       const float roomW = std::max(0.f, _gridSpan(grid.cols, i.col, i.cols, between) - mL - mR);
       const float roomH = std::max(0.f, _gridSpan(grid.rows, i.row, i.rows, grid.rowGap) - mT - mB);
-      const std::string& ji = computedStyle.justifyItems;
+      const std::string& ji = cs.justifySelf.empty() || cs.justifySelf == "auto" ? computedStyle.justifyItems : cs.justifySelf;
       const std::string& ai = cs.alignSelf.empty() || cs.alignSelf == "auto" ? computedStyle.alignItems : cs.alignSelf;
       const bool fillW = !childHasExplicitW(*i.el), fillH = !childHasExplicitH(*i.el);
       const float w = fillW ? std::min(roomW, childPrefW(*i.el, roomW)) : childPrefW(*i.el, roomW);
@@ -385,7 +437,7 @@
 
     _forLayoutChildren(*this, [&](glint_element* c)
     {
-      if (c->computedStyle.display == "none" || c->computedStyle.position != "absolute") return;
+      if (c->computedStyle.display == "none" || !glint_out_of_flow(c->computedStyle.position)) return;
       if (c == mScrollbarV || c == mScrollbarH || c == mScrollCorner) return;
       const glint_rect cb = _containingBlockContent(c);
       const float w = _absoluteUsedW(*c, cb.W()), h = _absoluteUsedH(*c, cb.H(), w);

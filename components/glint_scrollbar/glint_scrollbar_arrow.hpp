@@ -5,6 +5,7 @@
 class glint_scrollbar_arrow : public glint_element
 {
 public:
+  bool _paintCacheable() const override { return true; }
   explicit glint_scrollbar_arrow(bool isMinus)
     : mIsMinus(isMinus)
   {

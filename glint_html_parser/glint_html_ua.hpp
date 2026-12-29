@@ -74,7 +74,7 @@ select {
   border: 1px solid #858585; border-radius: 2px; background-color: #3b3b3b;
 }
 button {
-  padding: 2px 6px;
+  height: auto; padding: 2px 6px;
   border: 0; border-radius: 3px; background-color: #6b6b6b;
 }
 textarea {

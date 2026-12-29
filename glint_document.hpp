@@ -259,6 +259,10 @@ public:
   /** Set once glint::html has appended its element defaults to the UA sheet. */
   bool htmlUserAgentSheetApplied = false;
 
+  /** The folder of a page loaded from disk: root-relative url()s ("/a.png")
+   *  in its CSS are files in it. Set by glint_html_load_string. */
+  std::string pageFolder;
+
   /** Append rules to the user-agent sheet: they lose to every author rule.
    *  Used for opt-in defaults such as the HTML element styles. */
   void appendUserAgentStylesheetText(const std::string& cssText)
@@ -906,6 +910,7 @@ public:
    *  inspector reads them right after applying its own edits. */
   void updateLayoutNow()
   {
+    mCanvas._requestStyleCheck(true);
     mCanvas.tickTransitionsAll();
     if (mLayoutDirty)
     {
@@ -958,6 +963,29 @@ public:
   /** Answer for `@media (prefers-color-scheme: dark)`.  Takes effect on the
    *  next frame (stylesheets re-cascade if a rule's result changes). */
   bool prefersDarkColorScheme = false;
+  /** Called when that or the size of the view changed. */
+  std::function<void()> onMediaChange;
+
+  /** Whether a media query list holds now. */
+  bool matchesMedia(const std::string& query) const { return glint_css_media_matches(query, _currentMediaContext()); }
+
+  /** The host's window gained or lost the keyboard: "focus" and "blur" on the
+   *  page's root, where scripts hear them as the window's. */
+  void setWindowFocus(bool on)
+  {
+    if (mWindowFocus == on) return;
+    mWindowFocus = on;
+    glint_event e;
+    e.type = on ? "focus" : "blur";
+    _keyTargetWithoutFocus()->dispatchDOMEvent(e);
+  }
+  bool hasWindowFocus() const { return mWindowFocus; }
+
+  /** The default action of a click on `el`: of the innermost element that has one. */
+  void activate(glint_element* el)
+  {
+    for (; el; el = el->mParent) if (el->onActivate()) return;
+  }
 
   // ── Performance counters (read-only public accessors) ─────────────────────
 
@@ -1026,6 +1054,40 @@ public:
   /** True when the current focus arrived via Tab/Shift+Tab keyboard navigation
    *  (:focus-visible semantics).  False when focus came from a mouse click. */
   bool isFocusViaKeyboard() const { return mFocusViaKeyboard; }
+  /** :focus-visible for the focused node: after a key press, or in a text
+   *  field; not when text only has the focus to be selected. */
+  bool isFocusVisible() const
+  {
+    const auto* n = mFocusedNode;
+    return n && (n->consumesCtrlA() || (mFocusViaKeyboard && (n->mTabStop || n->mHasTabIndex || mScriptFocus || std::string_view(n->tagName()) == "button")));
+  }
+  /** The focused node, unless it only has the focus to have its text selected
+   *  (document.activeElement). */
+  glint_element* activeNode() const
+  {
+    auto* n = mFocusedNode;
+    return n && n->mAcceptsFocus && !n->mTabStop && !n->mHasTabIndex && !mScriptFocus ? nullptr : n;
+  }
+  /** focus() from a script: also buttons take it, which a click and Tab pass
+   *  over, as in WebKit. Enter and Space then press them. */
+  void focusFromScript(glint_element* node)
+  {
+    const bool button = node && std::string_view(node->tagName()) == "button";
+    if (!button || node->isEnabledButton()) SetFocus(node, button);
+  }
+
+  /** A click without a mouse. */
+  void click(glint_element* el)
+  {
+    glint_mouse_event e;
+    e.type = "click";
+    e.bubbles = e.cancelable = true;
+    const auto life = el->lifeToken();
+    el->dispatchDOMEvent(e);
+    if (!life.expired() && !e.defaultPrevented) activate(el);
+  }
+  /** The next keys are text for the focused field. */
+  bool focusTakesText() const { return mFocusedNode && mFocusedNode->consumesCtrlA(); }
 
   /** Focus as Tab gives it: shown (:focus-visible). */
   void setFocusFromKeyboard(glint_element* node)
@@ -1051,9 +1113,11 @@ public:
    * then onFocusGained() + DOM "focus" (non-bubbling) on the new node.
    * Passing nullptr clears focus entirely.
    */
-  void SetFocus(glint_element* node)
+  void SetFocus(glint_element* node, bool fromScript = false)
   {
     if (mFocusedNode == node) return;
+    mScriptFocus = false;
+    ++glint_element::sPaintEpoch;   // focus rings
 
     // A blur listener may destroy the node we're about to focus.
     const std::weak_ptr<void> nodeLife = node ? node->lifeToken() : std::weak_ptr<void>{};
@@ -1084,6 +1148,7 @@ public:
 
     if (node && nodeLife.expired()) node = nullptr;
     mFocusedNode = node;
+    mScriptFocus = fromScript && node;
 
     // Focus new node.
     if (mFocusedNode)
@@ -1125,7 +1190,10 @@ public:
 
   bool OnKeyDown(const glint_key_press& key)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     mKeyPrevented = false;
+    // As in WebKit, any key shows where the focus is after a click hid that.
+    if (!key.textOnly && !key.ctrl && !key.alt && key.vk != 0x10) _setFocusViaKeyboard(true);
     if (onGlobalKeyDown && onGlobalKeyDown(key)) return true;
 
     // ── Inspector keyboard shortcuts ────────────────────────────────────────
@@ -1195,9 +1263,11 @@ public:
     e.repeat    = key.repeat;
     if (!mFocusedNode)
     {
-      _keyTargetWithoutFocus()->dispatchDOMEvent(e);
-      mKeyPrevented = e.defaultPrevented;
-      return e.defaultPrevented;
+      auto* target = _keyTargetWithoutFocus();
+      const auto life = target->lifeToken();
+      target->dispatchDOMEvent(e);
+      mKeyPrevented = e.defaultPrevented || (!life.expired() && !_keypress(*target, key));
+      return mKeyPrevented;
     }
     mFocusedNode->dispatchDOMEvent(e);
     mKeyPrevented = e.defaultPrevented;
@@ -1205,11 +1275,36 @@ public:
     // A listener that destroyed the focused node (nulled by
     // _onComponentDestroyed) has handled the key.
     if (!mFocusedNode) return true;
+    if (!_keypress(*mFocusedNode, key)) { mKeyPrevented = true; return true; }
+    if (!mFocusedNode) return true;
+    if (_buttonFocused() && (key.vk == 0x0D || key.vk == ' ') && !key.ctrl && !key.alt)
+    {
+      if (key.vk == 0x0D && !key.repeat && !key.textOnly) click(mFocusedNode);
+      return true;
+    }
     return mFocusedNode->OnKeyDown(key);
+  }
+
+  /** keypress after a keydown that types (no Ctrl or Cmd) or is Enter. False
+   *  when a listener prevented it. */
+  bool _keypress(glint_element& target, const glint_key_press& key)
+  {
+    const char* text = key.utf8[0] ? key.utf8 : key.key;
+    const auto c = static_cast<unsigned char>(text[0]);
+    if (key.textOnly || key.ctrl || key.meta || (key.vk != 0x0D && (c < 0x20 || c == 0x7F))) return true;
+    glint_keyboard_event e;
+    e.type       = "keypress";
+    e.bubbles    = true;
+    e.cancelable = true;
+    e.key        = key;
+    e.repeat     = key.repeat;
+    target.dispatchDOMEvent(e);
+    return !e.defaultPrevented;
   }
 
   bool OnKeyUp(const glint_key_press& key)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     if (onGlobalKeyUp && onGlobalKeyUp(key)) return true;
     glint_keyboard_event e;
     e.type      = "keyup";
@@ -1224,6 +1319,7 @@ public:
     mFocusedNode->dispatchDOMEvent(e);
     if (e.defaultPrevented) return true;
     if (!mFocusedNode) return true;
+    if (_buttonFocused() && key.vk == ' ') { click(mFocusedNode); return true; }
     return mFocusedNode->OnKeyUp(key);
   }
   // ── Redraw ─────────────────────────────────────────────────────────────────
@@ -1238,6 +1334,7 @@ public:
     // setPaintOnlyDirty() on their element instead, which goes through
     // mRequestRedraw without flipping mLayoutDirty.
     mLayoutDirty = true;
+    mCanvas._requestStyleCheck(true);   // anything may have changed
     if (mRequestRedraw) mRequestRedraw();
   }
 
@@ -1253,6 +1350,14 @@ public:
    *  hooks on glint_element. Cleared after a layout pass completes. Starts
    *  true so the very first frame always lays out. */
   bool mLayoutDirty = true;
+
+  /** Every change to an element's style or text goes through calls that say
+   *  so: the DOM of glint::js, setInlineStyle(), setClass(), the cascade, or
+   *  a direct write followed by setDirty() / setPaintOnlyDirty() on the element
+   *  or an ancestor. Then a frame fingerprints only those elements' styles,
+   *  not every element's. glint_html_use_as_page() sets it. */
+  bool mStyleWritesTracked = false;
+  float mTickBases[3] = { -1.f, -1.f, -1.f };   // rem, vw, vh bases at the last tick
   bool mInTickAndLayout       = false;   // _tickAndLayout running (no nested pass)
   bool mNoLayoutBeforeHitTest = false;   // internal hover refresh: use current boxes
 
@@ -1638,7 +1743,17 @@ public:
     _flushPseudos();
     {
       glint_perf_timer t(perf.tickMs);
+      // rem, vw and vh: new bases restyle everything.
+      float bases[3] = {};
+      mCanvas._relativeUnitBases(bases[0], bases[1], bases[2]);
+      if (std::memcmp(bases, mTickBases, sizeof bases) != 0)
+      {
+        std::memcpy(mTickBases, bases, sizeof bases);
+        mCanvas._requestStyleCheck(true);
+      }
+      glint_element::sSelectiveStyle = mStyleWritesTracked;
       mCanvas.tickTransitionsAll();
+      glint_element::sSelectiveStyle = false;
     }
     mFrameLayoutRan = mLayoutDirty;
     if (mLayoutDirty)
@@ -1650,6 +1765,21 @@ public:
       mCanvas.mHasLaidOut         = true;
       mCanvas.mSubtreeLayoutDirty = false;
       mLayoutDirty = false;
+      // A container laid out to a new size: cq* units inside it change.
+      // Their elements merge again and lay out once more.
+      if (glint_style::sContainerQueries)
+      {
+        if (++glint_element::sStyleFrame == 0) glint_element::sStyleFrame = 1;
+        mCanvas._requestStyleCheck(true);   // cq units follow the sizes just laid out
+        mCanvas.tickTransitionsAll();
+        if (mCanvas.mSubtreeLayoutDirty)
+        {
+          ++perf.layoutPasses;
+          glint_element::_bumpLayoutPass();
+          mCanvas.Layout(g);
+          mCanvas.mSubtreeLayoutDirty = false;
+        }
+      }
     }
     else if (!mPendingLocalLayouts.empty())
     {
@@ -1659,9 +1789,10 @@ public:
       auto pending = std::move(mPendingLocalLayouts);
       glint_element::_bumpLayoutPass();
       for (auto& [el, life] : pending)
-        if (!life.expired()) el->Layout(g);
+        if (!life.expired()) el->_runLayout(g);
     }
     mPendingLocalLayouts.clear();
+    if (onLaidOut) onLaidOut();
   }
 
   void _finishFrameStats()
@@ -1691,7 +1822,10 @@ public:
     _tickAndLayout(nullptr);
     {
       glint_perf_timer t(glint_perf().paintMs);
+      glint_element::sPaintCacheFrame = mStyleWritesTracked && glint_element::sPaintCache;
+      if (glint_element::sPaintCacheFrame) mCanvas._updatePaintSerials();
       mCanvas.DrawToCanvas(&canvas);
+      glint_element::sPaintCacheFrame = false;
     }
     _finishFrameStats();
 
@@ -1985,6 +2119,13 @@ public:
   // the old boxes, to the wrong element. Like a browser, bring style and
   // layout up to date before hit-testing; nothing to do when nothing changed.
   void layoutIfNeeded() { _layoutBeforeHitTest(); }
+  /** Whether a layout is due (reading a rect now would run one). */
+  bool layoutPending() const
+  {
+    return mLayoutDirty || !mPendingChildListRestyles.empty() || !mPendingHasChecks.empty() || !mPendingLocalLayouts.empty();
+  }
+  /** Called after each style and layout pass. */
+  std::function<void()> onLaidOut;
   void _layoutBeforeHitTest()
   {
     if (mInTickAndLayout || mNoLayoutBeforeHitTest) return;
@@ -1996,6 +2137,7 @@ public:
 
   void OnMouseDown(float x, float y, const glint_mouse_mod& mod)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     _layoutBeforeHitTest();
     mPointerInWindow = true;
     mPointerX = x;
@@ -2018,12 +2160,12 @@ public:
     // clicking anything else (including nothing) blurs the current focused node.
     // Mouse clicks suppress the focus ring (:focus-visible semantics — ring only shows for keyboard focus).
     _setFocusViaKeyboard(false);
-    // Text and pictures inside an element with a tabindex focus that one.
-    auto* focus = hit;
-    while (focus && !focus->mHasTabIndex && !(focus->mAcceptsFocus && focus->mTabStop)) focus = focus->mParent;
-    if (!focus || !focus->mHasTabIndex) focus = hit;
-    if (focus && focus->mAcceptsFocus)
-      SetFocus(focus);
+    glint_element* focusable = hit;
+    while (focusable && !focusable->mHasTabIndex && !(focusable->mAcceptsFocus && focusable->mTabStop))
+      focusable = focusable->mParent;
+    if (!focusable && hit && hit->mAcceptsFocus) focusable = hit;   // text, to select
+    if (focusable)
+      SetFocus(focusable);
     else if (mFocusedNode)
       SetFocus(nullptr);
 
@@ -2051,6 +2193,12 @@ public:
     }
 
     mMouseDownNode = hit;
+    mRightPress = mod.R;
+#ifdef __APPLE__
+    mContextPress = mod.R || (mod.L && mod.C);
+#else
+    mContextPress = mod.R;
+#endif
     if (hit)
     {
       // Set :active on the hit element AND every ancestor — CSS spec: :active
@@ -2065,8 +2213,18 @@ public:
       auto e = makeME("mousedown", ex, ey, mod, 0.f, 0.f, /*bubbles=*/true);
       const auto hitLife = hit->lifeToken();
       hit->dispatchDOMEvent(e);
+      // As in browsers on macOS: contextmenu follows the press; cancelled,
+      // the element shows no menu of its own.
+      bool menuTaken = false;
+      if (mContextPress && !hitLife.expired())
+      {
+        auto ec = makeME("contextmenu", ex, ey, mod, 0.f, 0.f, /*bubbles=*/true);
+        ec.button = 2;
+        hit->dispatchDOMEvent(ec);
+        menuTaken = ec.defaultPrevented;
+      }
       // A mousedown listener may have destroyed `hit` (e.g. closing a menu).
-      if (!hitLife.expired())
+      if (!hitLife.expired() && !menuTaken)
       {
         hit->OnMouseDown(ex, ey, mod);
         for (auto& [_sid, _s] : hit->shaders)
@@ -2078,6 +2236,7 @@ public:
 
   void OnMouseUp(float x, float y, const glint_mouse_mod& mod)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     _layoutBeforeHitTest();
     mPointerInWindow = true;
     mPointerX = x;
@@ -2097,17 +2256,16 @@ public:
       float ex = x, ey = y;
       scrollAdjusted(mMouseDownNode, ex, ey);
       auto eu = makeME("mouseup", ex, ey, mod, 0.f, 0.f, /*bubbles=*/true);
+      if (mRightPress) eu.button = 2;   // macOS: the button is gone by now
       mMouseDownNode->dispatchDOMEvent(eu);
       // Listeners may destroy the pressed node; _onComponentDestroyed then
       // nulls mMouseDownNode, so re-check after every dispatch.
       if (mMouseDownNode) mMouseDownNode->OnMouseUp(ex, ey, mod);
 
-      glint_element* upNode = mMouseDownNode ? hitTest(x, y) : nullptr;
+      // A context press says contextmenu instead of click.
+      glint_element* upNode = mMouseDownNode && !mContextPress ? hitTest(x, y) : nullptr;
       if (upNode && upNode == mMouseDownNode)
       {
-        auto ec = makeME("click", ex, ey, mod, 0.f, 0.f, /*bubbles=*/true);
-        mMouseDownNode->dispatchDOMEvent(ec);
-
         // dblclick — browser sequence: mousedown→mouseup→click→…→click→dblclick
         // DOM spec §17.1: dblclick fires on the nearest common ancestor of the
         // two click targets, so composite elements (e.g. a knob whose child
@@ -2121,15 +2279,22 @@ public:
 #endif
         auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                            now - mLastClickTime).count();
+        const bool second = mLastClickNode && elapsedMs <= dblMs;
+
+        auto ec = makeME("click", ex, ey, mod, 0.f, 0.f, /*bubbles=*/true);
+        ec.detail = second ? 2 : 1;
+        mMouseDownNode->dispatchDOMEvent(ec);
+        if (mMouseDownNode && !ec.defaultPrevented && !mod.R && !mod.Mid) activate(mMouseDownNode);
 
         // The click listener may have destroyed the pressed node (mMouseDownNode
         // is then null); that ends the double-click sequence.
-        if (mLastClickNode && mMouseDownNode && elapsedMs <= dblMs)
+        if (second && mMouseDownNode)
         {
           glint_element* dblTarget = _nearestCommonAncestor(mLastClickNode, mMouseDownNode);
           if (dblTarget)
           {
             auto ed = makeME("dblclick", ex, ey, mod, 0.f, 0.f, /*bubbles=*/true);
+            ed.detail = 2;
             dblTarget->dispatchDOMEvent(ed);
           }
           mLastClickNode = nullptr;
@@ -2144,6 +2309,7 @@ public:
 
       mMouseDownNode = nullptr;
     }
+    mContextPress = mRightPress = false;
     setDirty(false);
   }
 
@@ -2162,6 +2328,10 @@ public:
 
     float ex = mPointerX, ey = mPointerY;
     scrollAdjusted(mMouseDownNode, ex, ey);
+    auto ep = makeME("pointercancel", ex, ey, mPointerMod, 0.f, 0.f, /*bubbles=*/true);
+    ep.cancelable = false;
+    mMouseDownNode->dispatchDOMEvent(ep);
+    if (!mMouseDownNode) return;
     auto eu = makeME("mouseup", ex, ey, mPointerMod, 0.f, 0.f, /*bubbles=*/true);
     mMouseDownNode->dispatchDOMEvent(eu);
     // Nulled by _onComponentDestroyed if a listener destroyed it.
@@ -2169,11 +2339,13 @@ public:
 
     mMouseDownNode = nullptr;
     mLastClickNode = nullptr;
+    mContextPress = mRightPress = false;
     setDirty(false);
   }
 
   void OnMouseDrag(float x, float y, float dX, float dY, const glint_mouse_mod& mod)
   {
+    ++glint_element::sPaintEpoch;   // selection, focus, pressed states
     _layoutBeforeHitTest();
     mPointerInWindow = true;
     mPointerX = x;
@@ -2313,6 +2485,7 @@ public:
         if (!inChain(newChain, node))
         {
           node->mIsHovered = false;
+          node->_requestRepaint();
           restyle(node);
         }
       // Set :hover on nodes entering the chain (shallowest-first so ancestors cascade before children).
@@ -2323,6 +2496,7 @@ public:
         for (int i = static_cast<int>(toEnter.size()) - 1; i >= 0; --i)
         {
           toEnter[i]->mIsHovered = true;
+          toEnter[i]->_requestRepaint();
           restyle(toEnter[i]);
         }
       }
@@ -2432,6 +2606,7 @@ public:
       for (glint_element* node = mHoveredNode; node; node = node->mParent)
       {
         node->mIsHovered = false;
+        node->_requestRepaint();
         _applyCssToElement(node);
         _restyleDependents(node, hoverDeps);
         _hasStateChanged(node, "hover");
@@ -2913,6 +3088,24 @@ private:
         if (which == 2 && el->mChildren.back().get() != box) el->insertBefore(box, nullptr);
         _applyCssToElement(box);
       }
+      // The text is a run among those boxes: an item of a flex or grid
+      // container, else inline content between them.
+      if (el->innerText.empty()) continue;
+      glint_element* before = nullptr;
+      bool items = false;
+      for (auto& c : el->mChildren)
+      {
+        const bool item = c->mPseudo && !glint_out_of_flow(c->mergedStyleForLayout().position);
+        items |= item;
+        if (item && c->mPseudo == 2) before = c.get();
+      }
+      if (!items) continue;
+      auto* run = new glint_element();
+      run->typeNameOverride = "#text";
+      run->style.display = "inline";
+      run->innerText = el->innerText;
+      el->innerText.clear();
+      el->insertBefore(run, before);
     }
     mPlacingPseudos = false;
   }
@@ -2923,6 +3116,7 @@ public:
    *  var() or color-mix() stay live: they follow the variables. */
   static void setInlineStyle(glint_element* el, const std::string& prop, const std::string& value)
   {
+    el->_requestStyleCheck(false);
     if (GlintCssValues::isCustom(prop) && value.empty()) el->mInlineDynamic_.erase(prop);
     else if (GlintCssValues::isCustom(prop) || GlintCssValues::isDynamic(value))
     {
@@ -2938,6 +3132,7 @@ public:
   }
   static void clearInlineStyle(glint_element* el)
   {
+    el->_requestStyleCheck(false);
     el->style = glint_style{};
     el->mInlineDynamic_.clear();
     el->mInlineResolved_.clear();
@@ -3101,6 +3296,7 @@ private:
     el->mCssDeclRecord_      = std::move(rec);
     el->mCssDeclRecordValid_ = true;
     ++el->mCssLayerGen_;   // mCssImportantProps_ may have changed with the layer
+    el->_requestStyleCheck(false);
     return flags;
   }
 
@@ -3584,6 +3780,8 @@ private:
         hash = _hashSelectorToken(hash, node->mIsActive ? "1" : "0");
         hash = _hashSelectorToken(hash, node->mIsFocused ? "1" : "0");
         hash = _hashSelectorToken(hash, node->mIsFocusWithin ? "1" : "0");
+        hash = _hashSelectorToken(hash, node->mIsFocusWithin && isFocusVisible() ? "1" : "0");
+        hash = _hashSelectorToken(hash, node->isFormControlChecked() ? "1" : "0");
       }
       if (node->mParent)
       {
@@ -4015,6 +4213,44 @@ private:
       _processKeyframes(sheet);
   }
 
+  /** The animatable properties that `decls` declare, serialised. Only declared
+   *  ones, as in browsers: a default value (a background of "#00000000") would
+   *  overwrite the element's own every frame; undeclared ones fall back to the
+   *  cascade or the adjacent stop. */
+  static void _keyframeProperties(const std::vector<GlintCssDeclaration>& decls,
+                                  std::unordered_map<std::string, std::string>& out)
+  {
+    static const std::unordered_set<std::string> shorthands = { "background", "border", "border-top", "border-right",
+      "border-bottom", "border-left", "border-radius", "outline", "padding", "margin", "inset", "gap", "font" };
+    glint_style tmp;
+    GlintCssApply::apply(decls, tmp);
+    std::unordered_set<std::string> declared;
+    for (const auto& decl : decls) declared.insert(decl.property);
+    for (const auto& key : glint_animatable_keys())
+    {
+      // background-color from background, ...
+      bool set = declared.count(key) != 0;
+      for (size_t dash = key.rfind('-'); !set && dash != std::string::npos && dash > 0; dash = key.rfind('-', dash - 1))
+        set = shorthands.count(key.substr(0, dash)) && declared.count(key.substr(0, dash));
+      if (!set) continue;
+      std::string val = glint_style_get_by_name(tmp, key);
+      if (!val.empty()) out[key] = std::move(val);
+    }
+  }
+  /** A stop's var() declarations with an element's variables. */
+  static void _resolveKeyframeStop(glint_keyframe_stop& stop, const GlintCssVars* vars)
+  {
+    std::vector<GlintCssDeclaration> decls;
+    for (const auto& [property, value] : stop.dynamic)
+    {
+      GlintCssDeclaration d;
+      d.property = property;
+      d.value = value;
+      if (GlintCssValues::resolve(d.value, vars)) decls.push_back(std::move(d));
+    }
+    _keyframeProperties(decls, stop.properties);
+  }
+
   /** Scan one stylesheet for @keyframes at-rules and add them to `mKeyframeRegistry_`.
    *  Each stop's declared properties are serialised via glint_style_get_by_name()
    *  so that glint_keyframe_apply() can interpolate them using the existing lerp
@@ -4053,25 +4289,13 @@ private:
         if (child.kind != GlintCssAtRule::ChildRule::Kind::QUALIFIED || !child.qualified)
           continue;
 
-        // Resolve the declared properties into a temporary style so we can
-        // serialise them back via glint_style_get_by_name().
-        glint_style tmp;
-        GlintCssApply::apply(child.qualified->declarations, tmp);
-
-        // Build a set of the CSS property names that are EXPLICITLY declared in
-        // this keyframe stop rule.  Only these properties will be stored in the
-        // stop; un-declared properties must not appear in stop.properties because
-        // glint_keyframe_apply iterates hi->properties and writes every entry to
-        // computedStyle — if default-valued undeclared properties (e.g. the
-        // default backgroundColor "#00000000") were stored, the animation would
-        // overwrite CSS-cascaded values (e.g. the element's actual background-color)
-        // with their C++ defaults every frame, making the element visually wrong.
-        // This matches browser behaviour: only declared properties participate in
-        // keyframe interpolation; undeclared ones fall back to the underlying
-        // cascade or the adjacent stop's value at interpolation time.
-        std::unordered_set<std::string> declaredCssProps;
+        // Declarations with var() wait for the element's variables.
+        std::vector<GlintCssDeclaration> fixed;
+        std::vector<std::pair<std::string, std::string>> dynamic;
         for (const auto& decl : child.qualified->declarations)
-          declaredCssProps.insert(decl.property);
+          if (GlintCssValues::isCustom(decl.property)) continue;
+          else if (GlintCssValues::usesVars(decl.value)) dynamic.emplace_back(decl.property, decl.value);
+          else fixed.push_back(decl);
 
         // The stop selector sits in child.qualified->prelude ("from", "to", "0%", ...).
         // A single child rule may list multiple stops: "0%, 100%".
@@ -4098,19 +4322,15 @@ private:
 
           glint_keyframe_stop stop;
           stop.offset = std::max(0.f, std::min(1.f, offset));
-          for (const auto& key : glint_animatable_keys())
-          {
-            // Only store explicitly declared properties — never store default
-            // values for properties that were not listed in the CSS stop rule.
-            if (declaredCssProps.count(key) == 0) continue;
-            const std::string val = glint_style_get_by_name(tmp, key);
-            if (!val.empty())
-              stop.properties[key] = val;
-          }
+          _keyframeProperties(fixed, stop.properties);
+          stop.dynamic = dynamic;
+          if (!dynamic.empty()) kf.resolve = _resolveKeyframeStop;
           kf.stops.push_back(std::move(stop));
         }
       }
 
+      static unsigned serial = 0;
+      kf.serial = ++serial;
       // Sort stops ascending by offset.
       std::sort(kf.stops.begin(), kf.stops.end(),
         [](const glint_keyframe_stop& a, const glint_keyframe_stop& b) {
@@ -4151,8 +4371,15 @@ private:
   // A url() in a stylesheet is relative to the stylesheet (CSS Values §4.5):
   // "../fonts/a.ttf" in "styles/x.css" is "fonts/a.ttf". Absolute paths,
   // URLs with a scheme, and sheets without a URL are returned unchanged.
-  static std::string _resolveAgainstSheet(const std::string& url, const std::string& sheetUrl)
+  // A root-relative "/a.png" is looked for in `root` (the page's folder) first.
+  static std::string _resolveAgainstSheet(const std::string& url, const std::string& sheetUrl, const std::string& root = {})
   {
+    if (!root.empty() && url.size() > 1 && url[0] == '/' && url[1] != '/')
+    {
+      std::error_code ec;
+      const auto inRoot = (std::filesystem::path(root) / url.substr(1)).lexically_normal();
+      if (std::filesystem::exists(inRoot, ec)) return inRoot.generic_string();
+    }
     if (url.empty() || sheetUrl.empty() || url.front() == '/' || url.front() == '\\') return url;
     if (url.find(':') != std::string::npos) return url;   // http:, data:, C:...
     const size_t slash = sheetUrl.find_last_of("/\\");
@@ -4166,8 +4393,9 @@ public:
   /** Rewrite the relative url()s in a CSS value against `baseUrl` (the URL of
    *  the stylesheet, or of the page for a style attribute), as CSS resolves
    *  them: "url(../img/a.png)" in "styles/x.css" becomes url("img/a.png").
-   *  Absolute paths and URLs with a scheme are left alone. */
-  static std::string resolveCssUrls(const std::string& value, const std::string& baseUrl)
+   *  Absolute paths and URLs with a scheme are left alone, but a root-relative
+   *  one that is a file in `root` (the page's folder) is that file. */
+  static std::string resolveCssUrls(const std::string& value, const std::string& baseUrl, const std::string& root = {})
   {
     if (baseUrl.empty() || value.find("url(") == std::string::npos) return value;
     std::string out;
@@ -4182,7 +4410,7 @@ public:
       const size_t b = inner.find_last_not_of(" \t\"'");
       inner = (a == std::string::npos) ? std::string() : inner.substr(a, b - a + 1);
       out.append(value, i, u - i);
-      out += "url(\"" + _resolveAgainstSheet(inner, baseUrl) + "\")";
+      out += "url(\"" + _resolveAgainstSheet(inner, baseUrl, root) + "\")";
       i = close + 1;
     }
     return out;
@@ -4191,14 +4419,14 @@ public:
 private:
   // Resolve url()s in the sheet's style rules (top level and inside @media,
   // @supports...). @font-face resolves its src itself (_processFontFaces).
-  static void _resolveSheetUrls(GlintCssStylesheet& sheet)
+  void _resolveSheetUrls(GlintCssStylesheet& sheet) const
   {
     if (sheet.sourceUrl.empty()) return;
     auto fix = [&](GlintCssQualifiedRule* q) {
       if (!q) return;
       for (auto& d : q->declarations)
         if (d.value.find("url(") != std::string::npos)
-          d.value = resolveCssUrls(d.value, sheet.sourceUrl);
+          d.value = resolveCssUrls(d.value, sheet.sourceUrl, pageFolder);
     };
     for (auto& r : sheet.rules)
     {
@@ -4211,7 +4439,6 @@ private:
 
   void _processFontFaces(const GlintCssStylesheet& sheet)
   {
-    if (!onRequest) return;
     glint_canvas* pG = mCanvas.mpG;
 
     auto extractFontUrls = [](const GlintCssDeclaration& decl) {
@@ -4283,6 +4510,7 @@ private:
       // Collect font-family, font-weight, font-style descriptor, and src.
       std::string fontFamily;
       int fontWeightDescriptor = 400;   // default per CSS spec
+      int heaviest = 0;                 // of a variable font's range: "400 700"
       std::string fontStyleDescriptor = "normal"; // default per CSS spec
       const GlintCssDeclaration* srcDecl = nullptr;
       for (const auto& decl : rule.atRule->declarations)
@@ -4294,7 +4522,7 @@ private:
           const std::string& wv = decl.value;
           if      (wv == "normal")  fontWeightDescriptor = 400;
           else if (wv == "bold")    fontWeightDescriptor = 700;
-          else { try { fontWeightDescriptor = std::stoi(wv); } catch (...) {} }
+          else if (std::sscanf(wv.c_str(), "%d %d", &fontWeightDescriptor, &heaviest) < 2) heaviest = 0;
         }
         else if (decl.property == "font-style")
         {
@@ -4338,11 +4566,18 @@ private:
         }
 
         glint_resource_request fontReq;
-        fontReq.url    = _resolveAgainstSheet(fontUrl, sheet.sourceUrl);
+        fontReq.url    = _resolveAgainstSheet(fontUrl, sheet.sourceUrl, pageFolder);
         fontReq.type   = glint_resource_request::Type::Unknown;
         fontReq.source = nullptr;
         fontReq.parseUrl();
-        onRequest(fontReq);
+        if (onRequest) onRequest(fontReq);
+        if (!fontReq.handled)   // from disk, like stylesheets
+          if (auto data = SkData::MakeFromFileName(fontReq.url.c_str()))
+          {
+            fontReq.handled = true;
+            fontReq.statusCode = 200;
+            fontReq.responseData = std::move(data);
+          }
 
         if (!fontReq.handled || fontReq.statusCode != 200 || !fontReq.responseData)
           continue; // try next src candidate
@@ -4395,6 +4630,15 @@ private:
             // fontId = concrete per-variant graphics font ID.
             glint_font_registry::registerTypefaceAxes(
               fontFamily, fontWeightDescriptor, fontStyleDescriptor, tf, variantFontID);
+            for (int w = fontWeightDescriptor + 100; w <= heaviest; w += 100)
+              if (auto heavier = glint_font_registry::withWeight(tf, w))
+              {
+                const std::string id = variantFontID + "@" + std::to_string(w);
+                glint_font_registry::registerTypeface(id, heavier);
+                glint_font_registry::markLoaded(id);
+                glint_font_registry::registerTypeface(fontFamily + "@" + std::to_string(w), heavier);
+                glint_font_registry::registerTypefaceAxes(fontFamily, w, fontStyleDescriptor, heavier, id);
+              }
           }
         }
 
@@ -4446,7 +4690,10 @@ private:
     return mBodyNode ? mBodyNode : &mCanvas;
   }
   glint_element* mActiveGestureNode = nullptr;
-  bool             mFocusViaKeyboard = false;  // the keyboard moved the focus, or works what has it (:focus-visible)
+  bool             mFocusViaKeyboard = true;   // the last input was no click (:focus-visible)
+  bool             mScriptFocus = false;       // a button focused by a script
+  bool _buttonFocused() const { return mFocusedNode && (mScriptFocus || mFocusedNode->mHasTabIndex) && mFocusedNode->isEnabledButton(); }
+  bool             mWindowFocus = true;
   bool             mPointerInWindow = false;
   float            mPointerX = 0.f;
   float            mPointerY = 0.f;
@@ -4454,6 +4701,8 @@ private:
 
   glint_element* mLastClickNode = nullptr;
   std::chrono::steady_clock::time_point mLastClickTime{};
+  bool mContextPress = false;   // the press opens a context menu: right button, ctrl on macOS
+  bool mRightPress = false;
 
   // ── Inspector state (see setInspectorHighlight) ─────────────────────────────
   glint_element* mInspHovered  = nullptr;   // faint box-model overlay
@@ -4545,7 +4794,7 @@ private:
                                   std::vector<glint_element*>& out)
   {
     if (node.isInspectorRemoved()) return;
-    if (node.style.display == "none") return;
+    if (node.mergedStyleForLayout().display == "none") return;
     if (&node != &node.mRoot->mCanvas && node.mAcceptsFocus && node.mTabStop) out.push_back(&node);
     for (auto& child : node.mChildren)
       _collectFocusable(*child, out);
@@ -4821,6 +5070,41 @@ inline void glint_element::Blur()
   if (mRoot) mRoot->SetFocus(nullptr);
 }
 
+inline void glint_element::pseudoStateChanged(const char* pseudo)
+{
+  if (!mRoot) return;
+  mRoot->_applyCssToElement(this);
+  mRoot->_restyleDependents(this, mRoot->_pseudoDeps(pseudo));
+  mRoot->_hasStateChanged(this, pseudo);
+  setDirty(false);
+}
+
+inline bool glint_element::onActivate()
+{
+  bool found = false;
+  getAttribute("data-glint-html", found);
+  if (!found) return false;   // native pages wire their own
+  const std::string tag = tagName();
+  if (tag == "button")
+  {
+    if (isFormControlDisabled()) return true;
+    getAttribute("disabled", found);
+    if (found) return true;
+    const auto type = getAttribute("type", found);
+    if (type == "button" || type == "reset") return true;
+    for (auto* p = mParent; p; p = p->mParent) if (p->onSubmitFrom(this)) break;
+    return true;
+  }
+  if (tag != "label") return false;
+  // The control it names, or the first one inside.
+  const auto id = getAttribute("for", found);
+  glint_element* control = nullptr;
+  if (!found) control = querySelector("input, select, textarea");
+  else if (!id.empty() && mRoot) control = mRoot->mCanvas.querySelector("[id=\"" + id + "\"]");
+  if (control && !control->isFormControlDisabled()) control->activateByLabel();
+  return true;
+}
+
 // ── glint_element attach/tree helpers ──────────────────────────────────────
 // Implemented here (after glint_document is fully defined) because they
 // dereference glint_document members.
@@ -4941,6 +5225,8 @@ glint_element::_getNetworkLog() const
   return mRoot ? &mRoot->networkLog : nullptr;
 }
 
+inline bool glint_element::_isFocusVisible() const { return mRoot && mRoot->isFocusVisible(); }
+
 inline bool glint_element::_isFocusViaKeyboard() const
 {
   return mRoot && mRoot->isFocusViaKeyboard();
@@ -5024,6 +5310,12 @@ inline void glint_element::_onChildListChanged()
 
 inline void glint_element::_onScrollOffsetChanged()
 {
+  // What is fixed to the window moves against the content.
+  if (mSubtreeHasFixed)
+  {
+    setDirty(false);
+    return;
+  }
   // A "scroll" listener may mutate styles without invalidating (e.g. a
   // virtualized list repositioning rows): keep the full reflow for those.
   if (element.hasEventListener("scroll"))
@@ -5042,9 +5334,9 @@ inline void glint_element::_onScrollOffsetChanged()
       }
     }
   }
-  if (mScrollbarV) mScrollbarV->Layout(nullptr);
-  if (mScrollbarH) mScrollbarH->Layout(nullptr);
-  setPaintOnlyDirty();
+  if (mScrollbarV) mScrollbarV->_runLayout(nullptr);
+  if (mScrollbarH) mScrollbarH->_runLayout(nullptr);
+  _requestRepaint();   // no style changed
 }
 
 // ── glint_document ─────────────────────────────────────────────────────────────────

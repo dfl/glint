@@ -369,6 +369,15 @@ public:
       return;
     }
 
+    // A number field's arrows.
+    if (_hasSpinner() && _spinnerRect().Contains(x, y))
+    {
+      const auto life = lifeToken();
+      _adjustNumber(y < _spinnerRect().MH() ? 1.f : -1.f);
+      if (!life.expired() && onStep) onStep();
+      return;
+    }
+
     // -- Cursor position under click ------------------------------------------
     const float fontSize_pre = _fontSize();
     const std::string disp_pre = _display();
@@ -624,8 +633,39 @@ private:
   // area (respecting the parent's padding) rather than the delegate's own rect.
   glint_rect _contentRect() const
   {
+    glint_rect r = _fullContentRect();
+    if (_hasSpinner()) r.R = std::max(r.L, r.R - kSpinnerW);
+    return r;
+  }
+  glint_rect _fullContentRect() const
+  {
     if (mUseParentStyle && mParent) return mParent->getContent();
     return getContent();
+  }
+
+  // Up and down arrows at the end of a number field, unless appearance: textfield.
+  static constexpr float kSpinnerW = 13.f;
+  bool _hasSpinner() const { return type == "number" && _activeStyle().appearance != "textfield"; }
+  glint_rect _spinnerRect() const
+  {
+    const glint_rect r = _fullContentRect();
+    return glint_rect(std::max(r.L, r.R - kSpinnerW), r.T, r.R, r.B);
+  }
+  void _drawSpinner(SkCanvas* canvas) const
+  {
+    const glint_rect r = _spinnerRect();
+    if (r.W() <= 2.f || r.H() <= 4.f) return;
+    glint_color col = _activeStyle().color.value;
+    if (col.A == 0) col = glint_color(255, 0, 0, 0);
+    SkPaint p;
+    p.setAntiAlias(true);
+    p.setColor(SkColorSetARGB(static_cast<U8CPU>(col.A * 0.7f), col.R, col.G, col.B));
+    const float cx = r.MW(), hw = std::min(4.f, r.W() * 0.5f - 1.f), hh = std::min(3.f, r.H() * 0.25f - 1.f), gap = 1.5f;
+    SkPath up, down;
+    up.moveTo(cx - hw, r.MH() - gap); up.lineTo(cx + hw, r.MH() - gap); up.lineTo(cx, r.MH() - gap - hh * 2.f); up.close();
+    down.moveTo(cx - hw, r.MH() + gap); down.lineTo(cx + hw, r.MH() + gap); down.lineTo(cx, r.MH() + gap + hh * 2.f); down.close();
+    canvas->drawPath(up, p);
+    canvas->drawPath(down, p);
   }
 
   const glint_style& _activeStyle() const
@@ -852,6 +892,7 @@ private:
     const glint_rect content = _contentRect();
     const std::string disp = _display();
     const glint_style& active = _activeStyle();
+    if (_hasSpinner()) _drawSpinner(canvas);
 
     // Map cursor/selection positions to display positions for password type.
     int dispCursor = mCursorPos;
@@ -1076,6 +1117,7 @@ private:
 class glint_input : public glint_element
 {
 public:
+  bool _paintCacheable() const override { return true; }
   // ── Configuration ─────────────────────────────────────────────────────────
 
   /** Input type: text-like values plus range, checkbox, radio, hidden, button, submit, and reset. */
@@ -1388,6 +1430,42 @@ public:
   bool isFormAssociatedControl() const override { return true; }
   std::string formControlName() const override { return name; }
   bool isFormControlDisabled() const override { return disabled; }
+  bool isFormControlChecked() const override { return checked && (type == "checkbox" || type == "radio"); }
+  bool onActivate() override { return true; }   // the parts do it; not a <label> around it
+
+  void activateByLabel() override
+  {
+    if (type == "checkbox" || type == "radio")
+    {
+      if (!mCheckbox && !mRadio) return;
+      glint_event click;
+      click.type = "click";
+      click.bubbles = click.cancelable = true;
+      (mCheckbox ? static_cast<glint_element*>(mCheckbox) : mRadio)->dispatchDOMEvent(click);
+    }
+    else if (mRoot) mRoot->SetFocus(this);
+  }
+
+  /** Check or uncheck it from code: no events; the rest of a radio's group lets go. */
+  void setChecked(bool on)
+  {
+    if (checked == on) return;
+    checked = on;
+    if (mCheckbox) mCheckbox->checked = on;
+    if (mRadio && mRadio->checked != on) mRadio->setChecked(on, /*fireCallback=*/false);
+    if (on && type == "radio" && !name.empty())
+    {
+      glint_element* top = this;
+      while (top->mParent && !dynamic_cast<glint_form*>(top)) top = top->mParent;
+      _uncheckOthers(top);
+    }
+    if (group && on) group->selected = value;
+    pseudoStateChanged("checked");
+    setDirty(false);
+  }
+
+  /** Select all of a text field's text. */
+  void selectText() { if (mTextInput) { mTextInput->selectAllText(); setDirty(false); } }
 
   bool formControlIsValid() const override
   {
@@ -1992,6 +2070,16 @@ private:
   std::string        mDefaultValue;
   std::shared_ptr<bool> mAlive = std::make_shared<bool>(true);
 
+  void _uncheckOthers(glint_element* in)
+  {
+    for (auto& c : in->mChildren)
+    {
+      auto* other = dynamic_cast<glint_input*>(c.get());
+      if (other && other != this && other->type == "radio" && other->name == name) other->setChecked(false);
+      _uncheckOthers(c.get());
+    }
+  }
+
   // Without min or max, a slider goes from 0 to 100, as in HTML.
   void _syncSliderRange()
   {
@@ -1999,6 +2087,7 @@ private:
     mSlider->max  = max == std::numeric_limits<float>::max() ? 100.f : max;
     mSlider->step = step;
     mSlider->accent = computedStyle.accentColor == "auto" ? std::string() : computedStyle.accentColor;
+    mSlider->custom = computedStyle.appearance == "none";
   }
 
   void _buildDelegate()
@@ -2137,6 +2226,7 @@ private:
       cb->onChange = [this](bool v)
       {
         checked = v;
+        pseudoStateChanged("checked");
         if (onCheck)  onCheck(v);
         if (onChange) onChange(v ? "true" : "false");
       };
@@ -2150,6 +2240,7 @@ private:
       r->onChange = [this](bool v)
       {
         checked = v;   // also when the group unchecks this radio
+        pseudoStateChanged("checked");
         if (onCheck)  onCheck(v);
         // Like HTML's change event: only the radio that became checked.
         if (v && onChange) onChange(this->value);

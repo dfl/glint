@@ -133,12 +133,20 @@
     }
 
     getAttribute(k) { return N.getAttr(this._h, k); }
-    setAttribute(k, v) { N.setAttr(this._h, k, String(v)); }
+    setAttribute(k, v) {
+      const old = mutationObservers.size ? this.getAttribute(k) : null;
+      N.setAttr(this._h, k, String(v));
+      if (mutationObservers.size) attributeChanged(this, k, old);
+    }
     // Not in browsers. A shader that `filter: shader(id, name)` gave the element: its params (a number, [x, y] or a
     // colour), and whether it draws frames by itself. False when the element has no shader by that id.
     setShaderParam(id, name, value) { return N.shaderParam(this._h, String(id), String(name), value); }
     setShaderAnimated(id, on) { return N.shaderAnimated(this._h, String(id), !!on); }
-    removeAttribute(k) { N.removeAttr(this._h, k); }
+    removeAttribute(k) {
+      const old = mutationObservers.size ? this.getAttribute(k) : null;
+      N.removeAttr(this._h, k);
+      if (old !== null) attributeChanged(this, k, old);
+    }
     hasAttribute(k) { return this.getAttribute(k) !== null; }
     toggleAttribute(k, on = !this.hasAttribute(k)) { if (on) this.setAttribute(k, ''); else this.removeAttribute(k); return on; }
 
@@ -169,6 +177,17 @@
     get lastElementChild() { return this.children.at(-1) ?? null; }
     get parentElement() { return this === document.body ? null : wrap(N.parent(this._h)); }
     get parentNode() { return this.parentElement; }
+    // There are no text nodes: a sibling is the element beside it.
+    _sibling(by) {
+      const p = N.parent(this._h);
+      if (!p) return null;
+      const kids = N.children(p), i = kids.indexOf(this._h);
+      return i < 0 ? null : wrap(kids[i + by] ?? 0);
+    }
+    get nextSibling() { return this._sibling(1); }
+    get previousSibling() { return this._sibling(-1); }
+    get nextElementSibling() { return this._sibling(1); }
+    get previousElementSibling() { return this._sibling(-1); }
     get isConnected() { return N.connected(this._h); }
     appendChild(c) { N.insert(this._h, c._h, 0); return c; }
     insertBefore(c, ref) { N.insert(this._h, c._h, ref ? ref._h : 0); return c; }
@@ -221,7 +240,10 @@
       return this._context;
     }
 
-    click() { this.dispatchEvent(new Event('click', { bubbles: true, cancelable: true })); }
+    click() {
+      if (!this.disabled && this.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }))) N.activate(this._h);
+    }
+    select() { N.selectText(this._h); }
     focus() { N.focus(this._h, true); }
     blur() { N.focus(this._h, false); }
     // The pressed element gets the moves anyway; this keeps the record, and
@@ -248,10 +270,21 @@
   class HTMLCanvasElement extends Element {}
   // Options are plain objects: glint draws the list itself.
   class HTMLOptionElement {
-    constructor(text = '', value = text) { this.text = String(text); this.value = String(value); }
+    constructor(text = '', value = text) {
+      Object.defineProperty(this, '_o', { value: { text: String(text), value: String(value), hidden: false, disabled: false } });
+    }
     get textContent() { return this.text; }
-    set textContent(v) { this.text = String(v); this._list?._sync(); }
+    set textContent(v) { this.text = v; }
+    get label() { return this.text; }
+    get index() { return this._list?.options.indexOf(this) ?? 0; }
+    get selected() { return !!this._list && this._list.selectedIndex === this.index; }
+    getAttribute(k) { return k in this._o ? String(this._o[k]) : null; }
   }
+  for (const [k, as] of [['text', String], ['value', String], ['hidden', Boolean], ['disabled', Boolean]])
+    Object.defineProperty(HTMLOptionElement.prototype, k, {
+      get() { return this._o[k]; },
+      set(v) { v = as(v); if (this._o[k] !== v) { this._o[k] = v; this._list?._sync(); } },
+    });
   class HTMLOptGroupElement {
     constructor() { this.label = ''; this.children = []; }
     append(...os) { for (const o of os) { o._list = this._list; this.children.push(o); } this._list?._sync(); }
@@ -275,8 +308,16 @@
     }
     _sync() {
       const all = this._items.flatMap((x) => (x.children ? x.children.map((o) => [o, x.label]) : [[x, '']]));
-      N.setOptions(this._h, all.map(([o]) => o.text), all.map(([o]) => o.value), all.map(([, g]) => g));
+      N.setOptions(this._h, all.map(([o]) => o.text), all.map(([o]) => o.value), all.map(([, g]) => g),
+        all.map(([o]) => o.hidden), all.map(([o]) => o.disabled));
     }
+    // option, [value="x"] or both.
+    querySelectorAll(s) {
+      const m = /^\s*(?:option)?\s*(?:\[value=(["']?)(.*?)\1\])?\s*$/.exec(s);
+      return m ? this.options.filter((o) => m[2] === undefined || o.value === m[2]) : [];
+    }
+    querySelector(s) { return this.querySelectorAll(s)[0] ?? null; }
+    get selectedOptions() { return this.options.slice(this.selectedIndex).slice(0, this.selectedIndex < 0 ? 0 : 1); }
     get options() { return this._items.flatMap((x) => x.children ?? [x]); }
     get selectedIndex() { return N.getSelected(this._h); }
     set selectedIndex(i) { N.setSelected(this._h, i); }
@@ -289,8 +330,60 @@
     add(x) { this.append(x); }
     replaceChildren(...xs) { this._items.length = 0; this.append(...xs); }
   }
+  // <dialog>: shown while it has `open`; `glint-modal` marks a modal one for the
+  // default style. No top layer and no ::backdrop: a modal dialog is drawn over
+  // the page where its styles put it.
+  const modals = [];
+  class HTMLDialogElement extends Element {
+    get open() { return this.hasAttribute('open'); }
+    set open(v) { if (v) this.show(); else this.close(); }
+    get returnValue() { return this._returnValue ?? ''; }
+    set returnValue(v) { Object.defineProperty(this, '_returnValue', { value: String(v), writable: true, configurable: true }); }
+    show() { this._open(false); }
+    showModal() { this._open(true); }
+    close(value) {
+      if (!this.open) return;
+      if (value !== undefined) this.returnValue = value;
+      const i = modals.indexOf(this);
+      if (i >= 0) modals.splice(i, 1);
+      this.removeAttribute('glint-modal');
+      this.removeAttribute('open');
+      this.dispatchEvent(new Event('close'));
+    }
+    _open(modal) {
+      if (this.open) return;
+      if (!this._forms) {
+        Object.defineProperty(this, '_forms', { value: true });
+        this.addEventListener('click', (ev) => this._submit(ev));
+      }
+      if (modal) { this.setAttribute('glint-modal', ''); modals.push(this); }
+      this.setAttribute('open', '');
+      (this.querySelector('[autofocus]') ?? this.querySelector('input, select, textarea, button'))?.focus();
+    }
+    // A submit button of a form with method=dialog closes it with its value,
+    // once the form's required fields are filled in (unless formnovalidate).
+    _submit(ev) {
+      const b = ev.target?.closest?.('button');
+      const form = b?.closest('form');
+      if (ev.defaultPrevented || !form || !this.contains(form) || (form.getAttribute('method') ?? '').toLowerCase() !== 'dialog') return;
+      if ((b.getAttribute('type') ?? 'submit').toLowerCase() !== 'submit') return;
+      if (!b.hasAttribute('formnovalidate') && !form.hasAttribute('novalidate')) {
+        const empty = form.querySelectorAll('input[required], textarea[required], select[required]').find((f) => !f.disabled && !f.value);
+        if (empty) { empty.focus(); return; }
+      }
+      this.close(b.getAttribute('value') ?? '');
+    }
+  }
+  // Escape cancels the modal dialog on top, as a close request.
+  const escape = (ev) => {
+    const d = modals.at(-1);
+    if (ev.key !== 'Escape' || !d) return;
+    ev.preventDefault();
+    if (d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close();
+  };
+
   const CLASSES = { input: HTMLInputElement, textarea: HTMLTextAreaElement, button: HTMLButtonElement,
-    canvas: HTMLCanvasElement, select: HTMLSelectElement };
+    canvas: HTMLCanvasElement, select: HTMLSelectElement, dialog: HTMLDialogElement };
 
   class FontFace {
     constructor(family, source) { this.family = family.replace(/^["']|["']$/g, ''); this._source = source; this.status = 'unloaded'; }
@@ -328,6 +421,8 @@
     // Document and window listeners hang off the body, the last bubbling stop.
     _watch(type) { listen(N.body, type); }
     get body() { return wrap(N.body); }
+    // Scripts run once the document is built: there is no DOMContentLoaded.
+    get readyState() { return 'complete'; }
     get documentElement() { return this.body; }
     getElementById(id) { return this.body.id === id ? this.body : this.querySelector('[id="' + id + '"]'); }
     querySelector(s) { return this.body.querySelector(s); }
@@ -342,6 +437,7 @@
     get activeElement() { return wrap(N.focused()) ?? this.body; }
     elementFromPoint(x, y) { return wrap(N.hit(x, y)); }
     createTextNode(s) { return textNode(String(s)); }
+    hasFocus() { return N.hasFocus(); }
   }
   const document = new Document();
   document.fonts = { add(f) { f.load().catch(report); return this; }, ready: Promise.resolve() };
@@ -364,7 +460,7 @@
     if (mouse && f.deltaMode === undefined && isOff(wrap(target))) return 0;
     const ev = new (type.startsWith('pointer') ? PointerEvent : mouse ? MouseEvent : f.vk !== undefined ? KeyboardEvent : Event)(type, f);
     ev.target = wrap(target);
-    if (f.vk !== undefined) { ev.key = VK[f.vk] ?? f.text; ev.code = codeOf(f.vk); }
+    if (f.vk !== undefined) { ev.key = VK[f.vk] ?? f.text; ev.code ??= codeOf(f.vk); }
     if (type.startsWith('pointer')) { ev.pointerId = 1; ev.pointerType = 'mouse'; ev.isPrimary = true; }
     const el = wrap(h);
     el._run(ev);
@@ -373,6 +469,7 @@
       if (!ev._stop) win._run(ev);
     }
     if (type === 'pointerup' && captured && (captured === el || h === N.body || ev._stop)) release(captured);
+    if (resizeObservers.size) sizesChanged();
     return (ev.defaultPrevented ? 1 : 0) | (ev._stop ? 2 : 0);
   };
 
@@ -386,7 +483,7 @@
     N.schedule();
     return nextId++;
   };
-  const call = (fn, ...args) => { try { fn(...args); } catch (e) { report(e); } };
+  const call = (fn, ...args) => { N.restart(); try { fn(...args); } catch (e) { report(e); } };
   const FRAME_MS = 1000 / 60;
   let lastFrame = -Infinity;
   const pump = () => {
@@ -403,12 +500,150 @@
       frames = new Map();
       for (const [id, fn] of run) if (!run.cancelled?.has(id)) call(fn, now);
     }
+    if (resizeObservers.size) sizesChanged();
   };
   const nextDelay = () => {
+    if (sizesDue && !N.layoutPending()) return 0;
     let at = frames.size ? lastFrame + FRAME_MS : Infinity;
     for (const t of timers.values()) at = Math.min(at, t.at);
     return at === Infinity ? -1 : Math.max(0, at - N.now());
   };
+
+  // The queries whose answer changed say so.
+  const queries = new Set();
+  class MediaQueryList extends EventTarget {
+    constructor(media) { super(); this.media = media; this._was = this.matches; }
+    get matches() { return N.media(this.media); }
+    _watch() { queries.add(this); }
+    addListener(fn) { this.addEventListener('change', fn); }
+    removeListener(fn) { this.removeEventListener('change', fn); }
+  }
+  // The view's size: window resize.
+  let viewport = N.viewport();
+  const mediaChanged = () => {
+    if (viewport !== (viewport = N.viewport())) win._run(new Event('resize'));
+    for (const q of queries) {
+      const { matches, media } = q;
+      if (matches === q._was) continue;
+      q._was = matches;
+      q.dispatchEvent(new Event('change', { matches, media }));
+    }
+    if (resizeObservers.size) sizesChanged();
+  };
+
+  // ResizeObserver: sizes are compared after each pump, event and resize, once
+  // the page is laid out: a layout still due waits for the frame's. The box is
+  // the border box for every option (glint has no content box here).
+  const resizeObservers = new Set();
+  let sizesDue = false;
+  class ResizeObserver {
+    constructor(fn) { Object.defineProperty(this, '_fn', { value: fn }); Object.defineProperty(this, '_seen', { value: new Map() }); }
+    observe(el) {
+      if (this._seen.has(el)) return;
+      this._seen.set(el, null);
+      resizeObservers.add(this);
+      sizesDue = true;
+      N.schedule();
+    }
+    unobserve(el) { this._seen.delete(el); }
+    disconnect() { this._seen.clear(); resizeObservers.delete(this); }
+  }
+  const sizesChanged = () => {
+    if (N.layoutPending()) { sizesDue = true; return; }
+    sizesDue = false;
+    for (const o of [...resizeObservers]) {
+      const entries = [];
+      for (const [el, was] of o._seen) {
+        const { width, height } = el.getBoundingClientRect();
+        if (was && was.width === width && was.height === height) continue;
+        o._seen.set(el, { width, height });
+        const box = [{ inlineSize: width, blockSize: height }], ratio = N.pixelRatio();
+        entries.push({
+          target: el, borderBoxSize: box, contentBoxSize: box,
+          devicePixelContentBoxSize: [{ inlineSize: width * ratio, blockSize: height * ratio }],
+          contentRect: { x: 0, y: 0, left: 0, top: 0, width, height, right: width, bottom: height },
+        });
+      }
+      if (entries.length) call(o._fn, entries, o);
+    }
+  };
+
+  // MutationObserver: attribute changes made through this DOM (setAttribute,
+  // className, classList, dataset, ...), delivered together after the script
+  // that made them. Not childList or characterData, nor changes glint makes itself.
+  const mutationObservers = new Set();
+  let mutationsQueued = false;
+  class MutationObserver {
+    constructor(fn) {
+      Object.defineProperty(this, '_fn', { value: fn });
+      Object.defineProperty(this, '_targets', { value: new Map() });
+      Object.defineProperty(this, '_records', { value: [], writable: true });
+    }
+    observe(target, o = {}) {
+      this._targets.set(target, {
+        attributes: o.attributes ?? (o.attributeFilter !== undefined || o.attributeOldValue !== undefined),
+        filter: o.attributeFilter, old: !!o.attributeOldValue, subtree: !!o.subtree,
+      });
+      mutationObservers.add(this);
+    }
+    disconnect() { this._targets.clear(); this._records = []; mutationObservers.delete(this); }
+    takeRecords() { const r = this._records; this._records = []; return r; }
+  }
+  const deliverMutations = () => {
+    mutationsQueued = false;
+    for (const mo of [...mutationObservers]) {
+      const records = mo.takeRecords();
+      if (records.length) call(mo._fn, records, mo);
+    }
+  };
+  const attributeChanged = (el, name, oldValue) => {
+    for (const mo of mutationObservers)
+      for (const [t, o] of mo._targets) {
+        if (!o.attributes || (o.filter && !o.filter.includes(name)) || (t !== el && !(o.subtree && t.contains(el)))) continue;
+        mo._records.push({ type: 'attributes', target: el, attributeName: name, attributeNamespace: null,
+          oldValue: o.old ? oldValue : null, addedNodes: [], removedNodes: [], previousSibling: null, nextSibling: null });
+        if (!mutationsQueued) { mutationsQueued = true; Promise.resolve().then(deliverMutations); }
+        break;
+      }
+  };
+
+  const storage = (keys, get, set) => ({
+    get length() { return keys().length; },
+    key: (i) => keys()[i] ?? null,
+    getItem: (k) => get(String(k)),
+    setItem: (k, v) => set(String(k), String(v)),
+    removeItem: (k) => set(String(k), null),
+    clear() { for (const k of keys()) set(k, null); },
+  });
+  const session = new Map();
+
+  class TextEncoder { get encoding() { return 'utf-8'; } encode(s = '') { return N.utf8(String(s)); } }
+  class TextDecoder {
+    get encoding() { return 'utf-8'; }
+    decode(b) { return b ? N.fromUtf8(b.buffer ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : new Uint8Array(b)) : ''; }
+  }
+
+  // QuickJS compares code units. This is the root collation's order for Latin
+  // text: by letter, then accent, then case, small first; other signs before
+  // digits before letters.
+  const bare = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const marked = (s) => s.normalize('NFD').toLowerCase();
+  const rank = (c) => (c === undefined ? 0 : /\p{L}/u.test(c) ? 3 : /\p{N}/u.test(c) ? 2 : 1);
+  const order = (a, b) => {
+    const [x, y] = [[...a], [...b]];
+    for (let i = 0; i < x.length || i < y.length; i++)
+      if (x[i] !== y[i]) return (rank(x[i]) - rank(y[i])) || (x[i] < y[i] ? -1 : 1);
+    return 0;
+  };
+  Object.defineProperty(String.prototype, 'localeCompare', {
+    configurable: true, writable: true,
+    value: function localeCompare(other, locales, { sensitivity = 'variant' } = {}) {
+      const a = String(this), b = String(other);
+      const accents = sensitivity === 'accent' || sensitivity === 'variant', cases = sensitivity === 'case' || sensitivity === 'variant';
+      return Math.sign(order(bare(a), bare(b)) || (accents && order(marked(a), marked(b)))
+        || (cases && -order(a.normalize('NFD'), b.normalize('NFD'))) || 0);
+    },
+  });
 
   const show = (v) => {
     if (typeof v === 'string') return v;
@@ -424,6 +659,11 @@
     window: G, self: G, document, Event, CustomEvent, EventTarget, Element, HTMLElement: Element, SVGElement: Element, Node: Element, ImageData, host,
     MouseEvent, PointerEvent, KeyboardEvent, HTMLInputElement, HTMLTextAreaElement, HTMLButtonElement, HTMLCanvasElement,
     HTMLSelectElement, HTMLOptionElement, HTMLOptGroupElement, Option: HTMLOptionElement, FontFace, getComputedStyle,
+    HTMLDialogElement, ResizeObserver, MutationObserver,
+    // Who the page runs in; no device features (vibrate, MIDI, media), so
+    // pages that check for them leave them out.
+    navigator: { userAgent: 'Mozilla/5.0 (glint)', language: 'en-US', languages: ['en-US'], platform: '', vendor: '',
+      onLine: true, cookieEnabled: false, maxTouchPoints: 0, hardwareConcurrency: 1 },
     console: { log: log('log'), info: log('log'), debug: log('log'), warn: log('warn'), error: log('error') },
     setTimeout: (fn, ms, ...a) => addTimer(fn, ms, a, false),
     setInterval: (fn, ms, ...a) => addTimer(fn, ms, a, true),
@@ -435,6 +675,10 @@
     removeEventListener: win.removeEventListener.bind(win),
     dispatchEvent: win.dispatchEvent.bind(win),
     scrollTo: (x, y) => document.body.scrollTo(x, y),
+    matchMedia: (q) => new MediaQueryList(String(q)), TextEncoder, TextDecoder,
+    localStorage: storage(() => N.stored(), N.stored, N.store),
+    sessionStorage: storage(() => [...session.keys()], (k) => session.get(k) ?? null,
+      (k, v) => void (v === null ? session.delete(k) : session.set(k, v))),
   });
   Object.defineProperty(G, 'devicePixelRatio', { get: () => N.pixelRatio(), configurable: true });
   for (const [k, side] of [['innerWidth', 'clientWidth'], ['innerHeight', 'clientHeight']])
@@ -442,6 +686,7 @@
   for (const [k, side] of [['scrollX', 'scrollLeft'], ['scrollY', 'scrollTop']])
     Object.defineProperty(G, k, { get: () => document.body[side], configurable: true });
   G.performance ??= { now: () => N.now() };
+  document.addEventListener('keydown', escape);
 
-  return { onNative, pump, nextDelay, drop: (hs) => { for (const h of hs) elements.delete(h); } };
+  return { onNative, pump, nextDelay, mediaChanged, drop: (hs) => { for (const h of hs) elements.delete(h); } };
 })

@@ -100,7 +100,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -630,6 +632,9 @@ struct glint_keyframe_stop
 {
     float offset = 0.f;  // 0.0 = from/0%, 1.0 = to/100%
     std::unordered_map<std::string, std::string> properties;
+    /** Declarations with var() (property, value as written): each element
+     *  resolves them with its own variables into `properties`. */
+    std::vector<std::pair<std::string, std::string>> dynamic;
 };
 
 /** One resolved @keyframes rule with all stops sorted ascending by offset. */
@@ -637,6 +642,10 @@ struct glint_keyframe_rule
 {
     std::string                   name;
     std::vector<glint_keyframe_stop> stops;
+    /** Set when a stop has `dynamic` declarations: adds them to the stop's
+     *  properties, resolved with these custom properties. */
+    std::function<void(glint_keyframe_stop&, const std::map<std::string, std::string>*)> resolve;
+    unsigned serial = 0;   // tells a rebuilt rule from the one cached before
 };
 
 /** Document-level registry: animation-name → resolved @keyframes rule.
@@ -784,17 +793,31 @@ inline std::vector<glint_animation_spec> glint_parse_animation(const std::string
 //
 // No-op if `animName` is not found in the registry.
 
-inline void glint_keyframe_apply(const glint_keyframe_registry& registry,
-                                const std::string&             animName,
-                                float                          t,
-                                glint_easing                    easing,
-                                glint_style&                    target)
+inline void glint_keyframe_apply(const glint_keyframe_rule& rule,
+                                float                     t,
+                                glint_easing              easing,
+                                glint_style&              target)
 {
-    const auto it = registry.find(animName);
-    if (it == registry.end() || it->second.stops.empty()) return;
-
-    const auto& rule = it->second;
+    if (rule.stops.empty()) return;
     t = std::max(0.f, std::min(1.f, t));
+
+    // Without a 0% or 100% stop, that end is the element's own value.
+    const auto& first = rule.stops.front();
+    const auto& last  = rule.stops.back();
+    if (t < first.offset || t > last.offset)
+    {
+        const bool before = t < first.offset;
+        const auto& stop  = before ? first : last;
+        const float span  = before ? first.offset : 1.f - last.offset;
+        const float local = glint_ease_eval(easing, before ? t / span : (t - last.offset) / span);
+        for (const auto& [prop, val] : stop.properties)
+        {
+            const std::string own = glint_style_get_by_name(target, prop);
+            if (before) glint_style_lerp_by_name(target, prop, own, val, local);
+            else        glint_style_lerp_by_name(target, prop, val, own, local);
+        }
+        return;
+    }
 
     // Find the two adjacent stops that bracket t.
     const glint_keyframe_stop* lo = &rule.stops.front();
@@ -832,4 +855,14 @@ inline void glint_keyframe_apply(const glint_keyframe_registry& registry,
 
         glint_style_lerp_by_name(target, prop, fromVal, toVal, localT);
     }
+}
+
+inline void glint_keyframe_apply(const glint_keyframe_registry& registry,
+                                const std::string&             animName,
+                                float                          t,
+                                glint_easing                    easing,
+                                glint_style&                    target)
+{
+    const auto it = registry.find(animName);
+    if (it != registry.end()) glint_keyframe_apply(it->second, t, easing, target);
 }

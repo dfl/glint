@@ -142,13 +142,35 @@ public:
 
     // ── COLOR / BACKGROUND ───────────────────────────────────────────────────
     if (prop == "color")               { style.color = val.c_str(); return; }
+    if (prop == "background-color" || prop == "background")
+    {
+      // currentColor is the element's color, known once the styles merge.
+      std::string low = val;
+      for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      style.backgroundCurrentColor = low == "currentcolor";
+      if (style.backgroundCurrentColor) { if (prop == "background") style.background = "none"; return; }
+    }
     if (prop == "background-color")    { style.backgroundColor = val.c_str(); return; }
     if (prop == "opacity")             { style.opacity = toFloat(val); return; }
     if (prop == "background")
     {
-      const bool layered = glint_gradient::is_gradient_list(val);
+      const bool layered = glint_gradient::is_gradient_list(val) || glint_gradient::is_picture_list(val);
+      if (!layered && glint_gradient::lower(val).find("url(") != std::string::npos)
+      {
+        // One picture: the shorthand sets the longhands, unset ones to their initial values.
+        const auto l = glint_gradient::layers(val).front();
+        style.background          = "none";
+        style.backgroundLayers    = "none";
+        style.backgroundImageProp = l.image.c_str();
+        style.backgroundPosition  = l.place.empty() ? "0% 0%" : l.place;
+        style.backgroundSize      = l.size.empty() ? "auto" : l.size;
+        style.backgroundRepeat    = l.repeat;
+        if (!l.color.empty()) style.backgroundColor = l.color.c_str();
+        return;
+      }
       style.background = layered ? "none" : val.c_str();
       style.backgroundLayers = layered ? val : "none";
+      style.backgroundLayerSize.clear(); style.backgroundLayerPosition.clear(); style.backgroundLayerRepeat.clear();
       if (layered)
       {
         const auto layers = glint_gradient::layers(val);
@@ -165,9 +187,9 @@ public:
     }
     if (prop == "background-image" ||
         prop == "background-img")    { style.backgroundImageProp = val.c_str(); return; }   // -img: legacy alias
-    if (prop == "background-size")     { style.backgroundSize     = val; return; }
-    if (prop == "background-position") { style.backgroundPosition = val; return; }
-    if (prop == "background-repeat")   { style.backgroundRepeat   = val; return; }
+    if (prop == "background-size")     { style.backgroundSize     = style.backgroundLayerSize     = val; return; }
+    if (prop == "background-position") { style.backgroundPosition = style.backgroundLayerPosition = val; return; }
+    if (prop == "background-repeat")   { style.backgroundRepeat   = style.backgroundLayerRepeat   = val; return; }
 
     // ── BORDER shorthands ────────────────────────────────────────────────────
     if (prop == "border")        { style.border        = val.c_str(); return; }
@@ -177,7 +199,19 @@ public:
     if (prop == "border-left")   { style.borderLeft    = val.c_str(); return; }
 
     // ── BORDER individual ────────────────────────────────────────────────────
-    if (prop == "border-radius")              { style.borderRadius = val.c_str(); return; }
+    if (prop == "border-radius")
+    {
+      const auto t = splitCssTokens(val.substr(0, val.find('/')));   // one radius per corner
+      const auto corner = [&](size_t i) { return (t.size() > i ? t[i] : t[i % 2 && t.size() > 1 ? 1 : 0]).c_str(); };
+      style.borderTopLeftRadius = style.borderTopRightRadius = style.borderBottomRightRadius = style.borderBottomLeftRadius = "";
+      if (t.size() < 2) { style.borderRadius = val.c_str(); return; }
+      style.borderRadius            = 0.f;
+      style.borderTopLeftRadius     = corner(0);
+      style.borderTopRightRadius    = corner(1);
+      style.borderBottomRightRadius = corner(2);
+      style.borderBottomLeftRadius  = corner(3);
+      return;
+    }
     if (prop == "border-top-left-radius")     { style.borderTopLeftRadius     = val.c_str(); return; }
     if (prop == "border-top-right-radius")    { style.borderTopRightRadius    = val.c_str(); return; }
     if (prop == "border-bottom-right-radius") { style.borderBottomRightRadius = val.c_str(); return; }
@@ -202,6 +236,18 @@ public:
     if (prop == "border-left-color")   { style.borderLeftColor   = val.c_str(); return; }
 
     // ── SVG STROKE ───────────────────────────────────────────────────────────
+    // An <svg> writes these into its drawing; boxes keep glint's own meaning below.
+    if (prop == "fill" || prop.compare(0, 6, "stroke") == 0)
+    {
+      std::string rest;
+      for (size_t i = 0; i < style.svgPaint.size();)
+      {
+        const size_t end = style.svgPaint.find(';', i) + 1;
+        if (style.svgPaint.compare(i, prop.size() + 1, prop + ":") != 0) rest += style.svgPaint.substr(i, end - i);
+        i = end;
+      }
+      style.svgPaint = rest + prop + ":" + val + ";";
+    }
     if (prop == "stroke")             { style.strokeColor    = val.c_str(); return; }
     if (prop == "stroke-dasharray")   { style.strokeDasharray   = val; return; }
     if (prop == "stroke-dashoffset")  { style.strokeDashoffset  = toFloat(val); return; }
@@ -370,6 +416,33 @@ public:
       style.justifyItems = two.back();
       return;
     }
+    if (prop == "justify-self")     { style.justifySelf    = val; return; }
+    if (prop == "place-self")
+    {
+      const auto two = splitCssTokens(val);
+      if (two.empty()) return;
+      style.alignSelf   = two[0];
+      style.justifySelf = two.back();
+      return;
+    }
+    if (prop == "grid-template" && val.find_first_of("\"'") == std::string::npos)   // without named areas
+    {
+      const auto slash = val.find('/');
+      style.gridTemplateRows    = glint_gradient::trim(val.substr(0, slash));
+      style.gridTemplateColumns = slash == std::string::npos ? "none" : glint_gradient::trim(val.substr(slash + 1));
+      return;
+    }
+    if (prop == "grid-area")   // row / column / row end / column end
+    {
+      const auto t = glint_gradient::split_at(val, '/');
+      // One name: the area of that name, in rows and columns.
+      const bool named = t.size() == 1 && std::isalpha(static_cast<unsigned char>(t[0].empty() ? '0' : t[0][0])) != 0
+                      && t[0] != "auto" && t[0].find(' ') == std::string::npos;
+      style.gridRow    = t[0] + (t.size() > 2 ? " / " + t[2] : "");
+      style.gridColumn = t.size() > 1 ? t[1] + (t.size() > 3 ? " / " + t[3] : "") : named ? t[0] : "auto";
+      return;
+    }
+    if (prop == "grid-template-areas")   { style.gridTemplateAreas = val == "none" ? "" : val; return; }
     if (prop == "grid-template-columns") { style.gridTemplateColumns = val; return; }
     if (prop == "grid-template-rows")    { style.gridTemplateRows    = val; return; }
     if (prop == "grid-auto-rows")        { style.gridAutoRows        = val; return; }
@@ -459,6 +532,17 @@ public:
 
     // ── TRANSFORM / FILTER ────────────────────────────────────────────────────
     if (prop == "transform")        { style.transform       = val; return; }
+    if (prop == "transform-origin") { style.transformOrigin = val; return; }
+    if (prop == "clip-path" || prop == "-webkit-clip-path")   { style.clipPath   = val; return; }
+    if (prop == "container-type" || prop == "container")
+    {
+      // container: [name /] type
+      const size_t slash = val.find('/');
+      style.containerType = prop == "container" ? (slash == std::string::npos ? std::string("normal") : glint_gradient::trim(val.substr(slash + 1))) : val;
+      if (style.containerType == "inline-size" || style.containerType == "size") glint_style::sContainerQueries = true;
+      return;
+    }
+    if (prop == "appearance" || prop == "-webkit-appearance" || prop == "-moz-appearance") { style.appearance = val; return; }
     if (prop == "filter")           { style.filter          = val; return; }
     if (prop == "backdrop-filter")  { style.backdropFilter  = val; return; }
     // ── BLEND MODES / ISOLATION ──────────────────────────────────────────

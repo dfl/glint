@@ -33,6 +33,7 @@
 class glint_checkbox : public glint_element
 {
 public:
+  bool _paintCacheable() const override { return true; }
   // -- Public fields � set in the builder callback ---------------------------
   bool        checked      = false;
   std::string text;                                               // optional label text
@@ -152,6 +153,7 @@ private:
   public:
     glint_checkbox* owner;
     explicit BoxComp(glint_checkbox* o) : owner(o) {}
+    bool _paintCacheable() const override { return true; }
     const char* typeName() const override { return "checkbox-box"; }
 
     void drawContent(glint_canvas& g) override

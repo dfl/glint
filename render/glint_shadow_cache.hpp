@@ -10,6 +10,7 @@
 #include "include/core/SkPaint.h"
 #include "include/core/SkRRect.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -20,6 +21,7 @@ struct glint_shadow_cache
   static inline bool enabled = true;   // for tests
   static constexpr int    kMaxSide  = 1024;             // pixels
   static constexpr size_t kMaxBytes = 4 * 1024 * 1024;
+  static constexpr int    kStretch  = 256;              // larger boxes keep nine slices
 
   /** Draw `box`, blurred by sigma, in the paint's color. */
   static void draw(SkCanvas* canvas, const SkRRect& box, SkPaint paint, float sigma)
@@ -47,8 +49,30 @@ private:
     if (!box.transform(m, &px)) return false;
     const float scale = m.getScaleX(), blur = sigma * scale;
     const SkIRect area = px.getBounds().makeOutset(blur * 3 + 1, blur * 3 + 1).roundOut();
-    if (area.isEmpty() || area.width() > kMaxSide || area.height() > kMaxSide) return false;
+    if (area.isEmpty()) return false;
     px.offset(static_cast<float>(-area.x()), static_cast<float>(-area.y()));
+    // A large box: away from its corners, each row (column) of the blur is the
+    // same, so keep a narrower one and stretch its middle (nine slices).
+    float rx = 0, ry = 0;
+    for (int c = 0; c < 4; ++c)
+    {
+      rx = std::max(rx, px.radii(static_cast<SkRRect::Corner>(c)).fX);
+      ry = std::max(ry, px.radii(static_cast<SkRRect::Corner>(c)).fY);
+    }
+    const auto narrower = [&](int size, float r) {
+      const int keep = static_cast<int>(std::ceil(2 * (r + 6 * blur) + 16));
+      return size > kStretch && size > keep + 16 ? size - keep : 0;
+    };
+    const int cutX = narrower(area.width(), rx), cutY = narrower(area.height(), ry);
+    const int w = area.width() - cutX, h = area.height() - cutY;
+    if (w > kMaxSide || h > kMaxSide) return false;
+    if (cutX || cutY)
+    {
+      SkVector radii[4];
+      for (int c = 0; c < 4; ++c) radii[c] = px.radii(static_cast<SkRRect::Corner>(c));
+      const SkRect& r = px.getBounds();
+      px.setRectRadii(SkRect::MakeLTRB(r.fLeft, r.fTop, r.fRight - cutX, r.fBottom - cutY), radii);
+    }
 
     const SkRect& b = px.getBounds();
     key k{ b.fLeft, b.fTop, b.fRight, b.fBottom, blur };
@@ -64,7 +88,7 @@ private:
     if (it == s.map.end())
     {
       SkBitmap bits;
-      if (!bits.tryAllocPixels(SkImageInfo::MakeA8(area.width(), area.height()))) return false;
+      if (!bits.tryAllocPixels(SkImageInfo::MakeA8(w, h))) return false;
       bits.eraseColor(SK_ColorTRANSPARENT);
       SkCanvas into(bits);
       SkPaint p;
@@ -90,7 +114,25 @@ private:
     if (!m.invert(&back)) return false;
     SkPaint flat = paint;
     flat.setAntiAlias(false);   // the image lies on whole pixels
-    canvas->drawImageRect(it->second.image, back.mapRect(SkRect::Make(area)), SkSamplingOptions(SkFilterMode::kNearest), &flat);
+    const auto& image = it->second.image;
+    if (!cutX && !cutY)
+    {
+      canvas->drawImageRect(image, back.mapRect(SkRect::Make(area)), SkSamplingOptions(SkFilterMode::kNearest), &flat);
+      return true;
+    }
+    // Slices: before the middle, the middle row / column stretched, after it.
+    const int mx = w / 2, my = h / 2;
+    const int srcX[4] = { 0, mx, mx + 1, w }, dstX[4] = { 0, mx, mx + 1 + cutX, w + cutX };
+    const int srcY[4] = { 0, my, my + 1, h }, dstY[4] = { 0, my, my + 1 + cutY, h + cutY };
+    for (int j = 0; j < 3; ++j)
+      for (int i = 0; i < 3; ++i)
+      {
+        const SkRect src = SkRect::MakeLTRB(srcX[i], srcY[j], srcX[i + 1], srcY[j + 1]);
+        if (src.isEmpty()) continue;
+        const SkIRect dst = SkIRect::MakeLTRB(dstX[i], dstY[j], dstX[i + 1], dstY[j + 1]).makeOffset(area.x(), area.y());
+        canvas->drawImageRect(image, src, back.mapRect(SkRect::Make(dst)), SkSamplingOptions(SkFilterMode::kNearest), &flat,
+                              SkCanvas::kStrict_SrcRectConstraint);
+      }
     return true;
   }
 };

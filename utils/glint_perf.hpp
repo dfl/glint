@@ -32,6 +32,8 @@ struct glint_perf_counters
   double layoutMs  = 0.0;   // root Layout()
   double paintMs   = 0.0;   // DrawToCanvas / Draw traversal
   uint64_t layoutPasses = 0; // root Layout() runs
+  uint64_t styleChecks  = 0; // elements whose style inputs were fingerprinted in a tick
+  uint64_t elementsDrawn = 0; // elements drawn (not replayed from the paint cache)
 
   // ── Event counters (GLINT_PERF_COUNTERS only) ──────────────────────────────
   uint64_t applyCss            = 0;  // _applyCssToElement calls

@@ -266,6 +266,33 @@ private:
       return value;
     }
 
+    // min(), max() and clamp() whose terms are all lengths or all numbers
+    for (const char* f : { "min", "max", "clamp" })
+    {
+      const size_t at = mPos;
+      if (!consumeWordInsensitive(f)) continue;
+      if (!consume('(')) { mPos = at; continue; }
+      std::vector<calc_value> args;
+      do
+      {
+        args.push_back(parseSum());
+        if (!args.back().valid || args.back().dimension != args[0].dimension)
+          return calc_value::invalid();
+      } while (consume(','));
+      if (!consume(')'))
+        return calc_value::invalid();
+      auto value = args[0];
+      if (f[1] == 'l')   // clamp(lowest, preferred, highest)
+      {
+        if (args.size() != 3) return calc_value::invalid();
+        value.value = std::max(args[0].value, std::min(args[1].value, args[2].value));
+        return value;
+      }
+      for (const auto& a : args)
+        value.value = f[1] == 'i' ? std::min(value.value, a.value) : std::max(value.value, a.value);
+      return value;
+    }
+
     return parseNumberToken();
   }
 
@@ -1395,6 +1422,13 @@ public:
     return isSet ? _raw : std::string{};
   }
 
+  /** toString() without a copy. */
+  const std::string& text() const
+  {
+    static const std::string sNone;
+    return isSet ? _raw : sNone;
+  }
+
   void clear()
   {
     isSet = false;
@@ -1471,11 +1505,52 @@ private:
     return trim(out);
   }
 
+  /** Same as parsing `value` into the fields; each text is parsed once per
+   *  thread, as styles are copied (and so applied) in every style merge. */
   void apply(const std::string& value)
   {
     if (!_enabled || !_color || !_offsetX || !_offsetY || !_blur || !_spread || !_inset)
       return;
+    struct parsed
+    {
+      bool set = false, enabled = false, inset = false, hasColor = false;
+      float x = 0.f, y = 0.f, blur = 0.f, spread = 0.f;
+      sk_color color;
+      std::string raw;
+    };
+    static thread_local std::unordered_map<std::string, parsed> sParsed;
+    auto it = sParsed.find(value);
+    if (it == sParsed.end())
+    {
+      if (sParsed.size() >= 1024) sParsed.clear();   // bound memory for generated values
+      parsed p;
+      glint_box_shadow_proxy scratch(&p.enabled, &p.color, &p.x, &p.y, &p.blur, &p.spread, &p.inset);
+      scratch._parse(value);
+      p.set = scratch.isSet;
+      p.hasColor = scratch._sawColor;
+      p.raw = scratch._raw;
+      it = sParsed.emplace(value, std::move(p)).first;
+    }
+    const parsed& p = it->second;
+    if (!p.set)
+    {
+      clear();
+      return;
+    }
+    isSet = true;
+    _raw = p.raw;
+    *_enabled = p.enabled;
+    *_inset = p.inset;
+    *_offsetX = p.x;
+    *_offsetY = p.y;
+    *_blur = p.blur;
+    *_spread = p.spread;
+    if (p.hasColor) *_color = p.color;   // without a colour token the colour stays
+  }
 
+  void _parse(const std::string& value)
+  {
+    _sawColor = false;
     const std::string normalized = trim(value);
     if (normalized.empty())
     {
@@ -1536,6 +1611,7 @@ private:
     if (lengths.size() >= 3) *_blur = lengths[2];
     if (lengths.size() >= 4) *_spread = lengths[3];
     if (!colorToken.empty()) *_color = colorToken.c_str();
+    _sawColor = !colorToken.empty();
   }
 
   void resetShadowFieldsToDefaults()
@@ -1560,6 +1636,7 @@ private:
   float* _spread = nullptr;
   bool* _inset = nullptr;
   std::string _raw;
+  bool _sawColor = false;   // the last _parse() set the colour
 };
 
 // ── CSS blend mode → SkBlendMode ────────────────────────────────────────────
@@ -1588,6 +1665,9 @@ inline SkBlendMode glint_css_blend_mode(const std::string& kw)
 }
 
 // ── glint_style ────────────────────────────────────────────────────────────────
+/** position: absolute or fixed: out of the flow, placed against a containing block. */
+inline bool glint_out_of_flow(const std::string& position) { return position == "absolute" || position == "fixed"; }
+
 struct glint_style
 {
   // ── Transform helpers ─────────────────────────────────────────────────────
@@ -1603,6 +1683,11 @@ struct glint_style
 
     const std::string s = trim(token);
     if (s.empty()) return 0.f;
+    if (s.back() == ')')
+    {
+      float v = 0.f;   // calc(100% - 30px), min(), max(), clamp()
+      return glint_style_detail::tryResolveLengthExpression(s, ref, v) ? v : 0.f;
+    }
 
     const char fc = s.front();
     if (!std::isdigit(static_cast<unsigned char>(fc)) && fc != '-' && fc != '+' && fc != '.')
@@ -1663,6 +1748,23 @@ struct glint_style
    *
    * Returns identity when transform is empty / "none".
    */
+  /** transform-origin within a box of w x h. */
+  SkV2 _transformOrigin(float w, float h) const
+  {
+    SkV2 o{ w * 0.5f, h * 0.5f };
+    std::istringstream in(transformOrigin);
+    std::string t;
+    bool x = false;   // the first length is x's
+    while (in >> t)
+      if      (t == "left")   { o.x = 0.f; x = true; }
+      else if (t == "right")  { o.x = w; x = true; }
+      else if (t == "top")    o.y = 0.f;
+      else if (t == "bottom") o.y = h;
+      else if (t == "center") x = true;
+      else if (!x) { o.x = glint_length(t.c_str()).resolve(w); x = true; }
+      else { o.y = glint_length(t.c_str()).resolve(h); break; }   // a third is z
+    return o;
+  }
   SkM44 ResolveTransformMatrix(float selfW, float selfH, float cx, float cy) const
   {
     SkM44 mat; // identity
@@ -1683,13 +1785,23 @@ struct glint_style
       return v;
     };
 
-    auto parseList = [&trim](const std::string& args) -> std::vector<std::string> {
-      std::string flat = args;
-      for (char& c : flat) if (c == ',') c = ' ';
-      std::istringstream ss(flat);
+    // Split at commas and spaces outside parentheses: calc(100% - 3px) is one.
+    auto parseList = [](const std::string& args) -> std::vector<std::string> {
       std::vector<std::string> out;
       std::string tok;
-      while (ss >> tok) out.push_back(trim(tok));
+      int depth = 0;
+      for (const char c : args)
+      {
+        depth += c == '(';
+        depth -= c == ')';
+        if (depth == 0 && (c == ',' || std::isspace(static_cast<unsigned char>(c))))
+        {
+          if (!tok.empty()) out.push_back(std::move(tok));
+          tok.clear();
+        }
+        else tok += c;
+      }
+      if (!tok.empty()) out.push_back(std::move(tok));
       return out;
     };
 
@@ -1882,7 +1994,12 @@ struct glint_style
     // that perspective() also converges toward the transform-origin (element
     // center by default) rather than the screen origin.
     if (!(mat == SkM44{}))
+    {
+      const SkV2 o = _transformOrigin(selfW, selfH);
+      cx += o.x - selfW * 0.5f;
+      cy += o.y - selfH * 0.5f;
       mat = SkM44::Translate(cx, cy, 0) * mat * SkM44::Translate(-cx, -cy, 0);
+    }
     return mat;
   }
 
@@ -1894,6 +2011,7 @@ struct glint_style
 
   // Background — transparent by default, just like CSS
   sk_color backgroundColor = glint_color(0, 0, 0, 0);
+  bool backgroundCurrentColor = false;   // background-color: currentColor, the element's color
   glint_optional_float opacity{1.f}; // 0.0 – 1.0  (isSet = true when set inline)
 
   // Gradient background — takes priority over backgroundColor when non-empty.
@@ -1922,6 +2040,9 @@ struct glint_style
   // "none" takes away those of a weaker rule.
   std::string backgroundLayers;
   std::string backgroundRepeat   = "no-repeat"; // "repeat" | "no-repeat" | "repeat-x" | "repeat-y"
+  // background-size, -position and -repeat as written, for backgroundLayers
+  // ("" = as in the layers; the `background` shorthand resets them).
+  std::string backgroundLayerSize, backgroundLayerPosition, backgroundLayerRepeat;
 
   // ── background shorthand proxy ──────────────────────────────────────────────
   // Parses the CSS `background` shorthand and writes into the owning glint_style's
@@ -2757,7 +2878,7 @@ struct glint_style
   {}
 
   glint_style(const glint_style& o)
-    : color(o.color), backgroundColor(o.backgroundColor), opacity(o.opacity)
+    : color(o.color), backgroundColor(o.backgroundColor), backgroundCurrentColor(o.backgroundCurrentColor), opacity(o.opacity)
     , backgroundGradient(o.backgroundGradient)
     , backgroundGradientType(o.backgroundGradientType)
     , backgroundGradientAngle(o.backgroundGradientAngle)
@@ -2769,6 +2890,8 @@ struct glint_style
     , backgroundPosition(o.backgroundPosition)
     , backgroundLayers(o.backgroundLayers)
     , backgroundRepeat(o.backgroundRepeat)
+    , backgroundLayerSize(o.backgroundLayerSize), backgroundLayerPosition(o.backgroundLayerPosition)
+    , backgroundLayerRepeat(o.backgroundLayerRepeat)
     , borderColor(o.borderColor), borderWidth(o.borderWidth)
     , borderRadius(o.borderRadius), borderStyle(o.borderStyle), strokeDashoffset(o.strokeDashoffset)
     , fill(o.fill)
@@ -2793,8 +2916,8 @@ struct glint_style
     , left(o.left), top(o.top), right(o.right), bottom(o.bottom), width(o.width), height(o.height)
     , minWidth(o.minWidth), maxWidth(o.maxWidth), minHeight(o.minHeight), maxHeight(o.maxHeight)
     , zIndex(o.zIndex)
-    , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection), flexWrap(o.flexWrap), outline(o.outline), outlineOffset(o.outlineOffset), cssFloat(o.cssFloat), accentColor(o.accentColor)
-    , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), columnGap(o.columnGap), alignSelf(o.alignSelf), alignContent(o.alignContent), justifyItems(o.justifyItems), gridTemplateColumns(o.gridTemplateColumns), gridTemplateRows(o.gridTemplateRows), gridAutoRows(o.gridAutoRows), gridColumn(o.gridColumn), gridRow(o.gridRow), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
+    , display(o.display), pointerEvents(o.pointerEvents), cursor(o.cursor), userSelect(o.userSelect), whiteSpace(o.whiteSpace), flexDirection(o.flexDirection), flexWrap(o.flexWrap), outline(o.outline), outlineOffset(o.outlineOffset), cssFloat(o.cssFloat), accentColor(o.accentColor), justifySelf(o.justifySelf), transformOrigin(o.transformOrigin), clipPath(o.clipPath), containerType(o.containerType), appearance(o.appearance), svgPaint(o.svgPaint)
+    , justifyContent(o.justifyContent), alignItems(o.alignItems), gap(o.gap), columnGap(o.columnGap), alignSelf(o.alignSelf), alignContent(o.alignContent), justifyItems(o.justifyItems), gridTemplateColumns(o.gridTemplateColumns), gridTemplateRows(o.gridTemplateRows), gridAutoRows(o.gridAutoRows), gridTemplateAreas(o.gridTemplateAreas), gridColumn(o.gridColumn), gridRow(o.gridRow), borderSpacing(o.borderSpacing), flexGrow(o.flexGrow), flexShrink(o.flexShrink), flexBasis(o.flexBasis)
     , overflowX(o.overflowX), overflowY(o.overflowY)
     , overflow(&overflowX, &overflowY)                   // rebind to THIS
     , scrollbarWidth(o.scrollbarWidth)
@@ -2866,6 +2989,10 @@ struct glint_style
     backgroundSize           = o.backgroundSize;
     backgroundPosition       = o.backgroundPosition;
     backgroundRepeat         = o.backgroundRepeat;
+    backgroundCurrentColor   = o.backgroundCurrentColor;
+    backgroundLayerSize      = o.backgroundLayerSize;
+    backgroundLayerPosition  = o.backgroundLayerPosition;
+    backgroundLayerRepeat    = o.backgroundLayerRepeat;
     backgroundLayers         = o.backgroundLayers;
     borderColor     = o.borderColor;
     borderWidth     = o.borderWidth;
@@ -2922,6 +3049,7 @@ struct glint_style
     flexDirection   = o.flexDirection;
     flexWrap        = o.flexWrap;
     outline = o.outline; outlineOffset = o.outlineOffset; cssFloat = o.cssFloat; accentColor = o.accentColor;
+    justifySelf = o.justifySelf; transformOrigin = o.transformOrigin; clipPath = o.clipPath; containerType = o.containerType; appearance = o.appearance; svgPaint = o.svgPaint;
     justifyContent  = o.justifyContent;
     alignItems      = o.alignItems;
     gap             = o.gap;
@@ -2932,6 +3060,7 @@ struct glint_style
     gridTemplateColumns = o.gridTemplateColumns;
     gridTemplateRows    = o.gridTemplateRows;
     gridAutoRows    = o.gridAutoRows;
+    gridTemplateAreas = o.gridTemplateAreas;
     gridColumn      = o.gridColumn;
     gridRow         = o.gridRow;
     borderSpacing   = o.borderSpacing;
@@ -3115,6 +3244,14 @@ struct glint_style
   std::string flexDirection   = "row";         // "row" | "column"
   std::string outline;                         // CSS outline: "2px solid #fff"
   std::string outlineOffset;                   // in px
+  std::string transformOrigin;                 // "" is the centre
+  std::string clipPath;                        // "" | "none" | "inset(...)" | "polygon(...)" | "circle(...)" | "ellipse(...)"
+  std::string containerType;                   // "" | "normal" | "inline-size" | "size": a base for cq* units
+  // Set once any container-type makes a container: elements then look for one.
+  static inline bool sContainerQueries = false;
+  std::string appearance;                      // "none": a <select> has no arrow of its own
+  std::string svgPaint;                        // what CSS says of an <svg> or its shapes: "fill:none;stroke:red;"
+  std::string justifySelf;                     // grid items
   std::string cssFloat;                        // CSS float: only takes a <legend> off its border
   std::string accentColor;                     // CSS accent-color of checkboxes, radios and sliders; inherited
   std::string flexWrap;                        // "" / "nowrap" | "wrap" (rows only)
@@ -3131,6 +3268,7 @@ struct glint_style
   // display: grid (element/glint_element_grid.hpp)
   std::string justifyItems;
   std::string gridTemplateColumns, gridTemplateRows, gridAutoRows;
+  std::string gridTemplateAreas;   // as written: "a b" "c c"
   std::string gridColumn, gridRow;
   float gapBetween(bool columns) const { return columns && !columnGap.raw.empty() ? columnGap.toFloat() : gap.toFloat(); }
   glint_length borderSpacing = 0.f;           // table: space between/around cells ("2px" or "2px 4px": h v)
@@ -3421,9 +3559,13 @@ namespace glint_style_detail
 {
   // Rewrite relative units in `raw`; returns true when anything changed.
   // `percentIsEm` treats % as a fraction of emPx (for font-size itself).
+  // `cqwPx` / `cqhPx`: 1cqw / 1cqh (below 0: the viewport's).
   inline bool rewriteRelativeUnits(std::string& raw, float emPx, float remPx,
-                                   float vwPx, float vhPx, bool percentIsEm = false)
+                                   float vwPx, float vhPx, bool percentIsEm = false,
+                                   float cqwPx = -1.f, float cqhPx = -1.f)
   {
+    if (cqwPx < 0.f) cqwPx = vwPx;
+    if (cqhPx < 0.f) cqhPx = vhPx;
     // Fast path: px, plain numbers and keywords contain none of these.
     if (raw.find_first_of(percentIsEm ? "ercvERCV%" : "ercvERCV") == std::string::npos)
       return false;
@@ -3470,6 +3612,10 @@ namespace glint_style_detail
       else if (unit == "vh")                 scale = vhPx;
       else if (unit == "vmin")               scale = std::min(vwPx, vhPx);
       else if (unit == "vmax")               scale = std::max(vwPx, vhPx);
+      else if (unit == "cqw" || unit == "cqi") scale = cqwPx;   // horizontal writing
+      else if (unit == "cqh" || unit == "cqb") scale = cqhPx;
+      else if (unit == "cqmin")              scale = std::min(cqwPx, cqhPx);
+      else if (unit == "cqmax")              scale = std::max(cqwPx, cqhPx);
       else if (unit == "%" && percentIsEm)   scale = emPx / 100.f;
 
       if (scale < 0.f) { out.append(raw, i, k - i); i = k; continue; }   // px, %, deg...
@@ -3487,13 +3633,20 @@ namespace glint_style_detail
 
 /** Convert relative length units in `s` to px.  font-size first (em and %
  *  against the parent's font-size), then every other length against the
- *  element's own font-size.  Viewport sizes are in CSS px. */
+ *  element's own font-size.  Viewport sizes are in CSS px; the container's
+ *  (content box of the nearest container, for cq* units) too, below 0 when
+ *  there is none for that axis. */
 inline void glint_style_resolve_relative_units(glint_style& s, float parentFontPx, float rootFontPx,
-                                               float viewportW, float viewportH)
+                                               float viewportW, float viewportH,
+                                               float containerW = -1.f, float containerH = -1.f)
 {
-  using glint_style_detail::rewriteRelativeUnits;
   const float vw = viewportW / 100.f;
   const float vh = viewportH / 100.f;
+  const float cqw = containerW < 0.f ? vw : containerW / 100.f;
+  const float cqh = containerH < 0.f ? vh : containerH / 100.f;
+  const auto rewriteRelativeUnits = [&](std::string& raw, float emPx, float remPx, float vwPx, float vhPx, bool percentIsEm = false) {
+    return glint_style_detail::rewriteRelativeUnits(raw, emPx, remPx, vwPx, vhPx, percentIsEm, cqw, cqh);
+  };
 
   rewriteRelativeUnits(s.fontSize.raw, parentFontPx, rootFontPx, vw, vh, /*percentIsEm=*/true);
   const float ownFont = s.fontSize.toFloat();

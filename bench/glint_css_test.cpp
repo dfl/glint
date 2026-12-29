@@ -309,6 +309,53 @@ int main()
     check(p, "vh follows the window", p.el("v")->mRect.H() == 400.f);
     glint_style::sCssFlexDefaults = false;
   }
+  {
+    // A scroll repaints only, unless something fixed to the window shows.
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, "<style>div { height: 900px; } #f { position: fixed; top: 0; height: 20px; display: none; } #f.on { display: block; }</style>"
+                                  "<div></div><div></div><section id=f></section>");
+    p.doc.updateStyleAndLayout();
+    const auto layoutsForScroll = [&] {
+      const auto before = glint_perf().layoutPasses;
+      p.doc.OnMouseWheel(400, 300, 0.f, 40.f, glint_mouse_mod{});
+      p.doc.updateStyleAndLayout();
+      return static_cast<int>(glint_perf().layoutPasses - before);
+    };
+    check(p, "a scroll with a hidden fixed box lays out nothing", layoutsForScroll() == 0);
+    p.doc.setClass(*p.el("f"), "on");
+    p.doc.updateStyleAndLayout();
+    const int shown = layoutsForScroll();
+    check(p, "with a fixed box showing it lays out", shown > 0 && p.el("f")->mRect.T == static_cast<float>(p.doc.mCanvas.scrollTop));
+  }
+  {
+    // An idle frame looks only at the styles that may have changed.
+    std::string html = "<style>.c { width: 10px; height: 10px; } .on { background: #ff0000; }</style><div id=x class=c></div>";
+    for (int i = 0; i < 200; ++i) html += "<div class=c><span>a</span></div>";
+    Page p("");
+    glint_html_use_as_page(p.doc);
+    glint_html_load_string(p.doc, html.c_str());
+    p.doc.updateStyleAndLayout();
+    const auto checks = [&] {
+      const auto before = glint_perf().styleChecks;
+      p.doc.updateStyleAndLayout();
+      return static_cast<int>(glint_perf().styleChecks - before);
+    };
+    check(p, "an idle frame checks a few styles, not 400", checks() < 10);
+    glint_document::setInlineStyle(p.el("x"), "width", "20px");
+    p.el("x")->setDirty(false);
+    check(p, "a changed element is checked", checks() < 15 && p.el("x")->mRect.W() == 20.f);
+    p.el("x")->style.height = "30px";
+    p.el("x")->setPaintOnlyDirty();
+    p.doc.updateStyleAndLayout();
+    check(p, "also when written directly", p.el("x")->computedStyle.height.raw == "30px");
+    p.doc.setClass(*p.el("x"), "c on");
+    p.doc.updateStyleAndLayout();
+    check(p, "and after a class change", p.el("x")->computedStyle.backgroundColor.value.R == 255);
+    p.doc.setDirty();
+    check(p, "the document's setDirty() checks all", checks() > 400);
+    glint_style::sCssFlexDefaults = false;
+  }
   std::printf("%d/%d checks passed\n", gChecks - gFailures, gChecks);
   return gFailures ? 1 : 0;
 }

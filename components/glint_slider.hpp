@@ -44,6 +44,7 @@
 class glint_slider : public glint_element
 {
 public:
+    bool _paintCacheable() const override { return true; }
     // -- Configuration ---------------------------------------------------------
     float min   = 0.f;
     float max   = 1.f;
@@ -56,6 +57,9 @@ public:
     const char* trackColor = "#444444";
     const char* thumbColor = "#ffffff";
     std::string accent;         // CSS color of the track up to the thumb, if any
+    // appearance: none on the control: the page's ::-webkit-slider-thumb and
+    // ::-webkit-slider-runnable-track rules draw them, and the box is the track.
+    bool custom = false;
 
     std::function<void(float)> onChange;
 
@@ -67,10 +71,12 @@ public:
 
         mTrack = new glint_element();
         mTrack->style.position = "absolute";
+        mTrack->mPart = "-webkit-slider-runnable-track";
         addChild(mTrack);
 
         mThumb = new glint_element();
         mThumb->style.position = "absolute";
+        mThumb->mPart = "-webkit-slider-thumb";
         addChild(mThumb);
     }
 
@@ -129,6 +135,7 @@ public:
 
 private:
     bool           mDragging = false;
+    float          mThumbW   = 16.f;   // as drawn
     glint_element* mTrack    = nullptr;
     glint_element* mThumb    = nullptr;
 
@@ -150,9 +157,9 @@ private:
     float _xToValue(float x) const
     {
         const glint_rect r      = GetPaintRECT();
-        const float      usable = r.W() - thumbSize;
+        const float      usable = r.W() - mThumbW;
         if (usable <= 0.f) return min;
-        const float t = (x - r.L - thumbSize * 0.5f) / usable;
+        const float t = (x - r.L - mThumbW * 0.5f) / usable;
         return _clamp(min + std::clamp(t, 0.f, 1.f) * (max - min));
     }
 
@@ -173,33 +180,60 @@ private:
         const float w = mRect.W();
         const float h = mRect.H();
         const float t = (max > min) ? (value - min) / (max - min) : 0.f;
+        static const glint_style sNone{};
+        // A size from the page's rules, or the given one.
+        const auto own = [&](const glint_length& len, float of, float fallback) {
+            return custom && !len.raw.empty() && len.raw != "auto" ? len.resolve(of) : fallback;
+        };
 
         if (mTrack)
         {
+            const auto& css = mTrack->pageStyle();
+            const float th = own(css.height, h, custom ? h : trackHeight);
             mTrack->style.left            = 0.f;
-            mTrack->style.top             = (h - trackHeight) * 0.5f;
+            mTrack->style.top             = (h - th) * 0.5f;
             mTrack->style.width           = w;
-            mTrack->style.height          = trackHeight;
-            mTrack->style.borderRadius    = trackHeight * 0.5f;
-            mTrack->style.backgroundColor = trackColor;
-            if (accent.empty()) mTrack->style.backgroundLayers.clear();
+            mTrack->style.height          = th;
+            if (custom)
+            {
+                mTrack->style.borderRadius    = sNone.borderRadius;
+                mTrack->style.backgroundColor = sNone.backgroundColor;
+                mTrack->style.backgroundLayers.clear();
+            }
             else
             {
-                char at[32];
-                std::snprintf(at, sizeof at, "%.2fpx", w > thumbSize ? t * (w - thumbSize) + thumbSize * 0.5f : 0.f);
-                mTrack->style.backgroundLayers = "linear-gradient(90deg, " + accent + " " + at + ", transparent " + at + ")";
+                mTrack->style.borderRadius    = trackHeight * 0.5f;
+                mTrack->style.backgroundColor = trackColor;
+                if (accent.empty()) mTrack->style.backgroundLayers.clear();
+                else
+                {
+                    char at[32];
+                    std::snprintf(at, sizeof at, "%.2fpx", w > thumbSize ? t * (w - thumbSize) + thumbSize * 0.5f : 0.f);
+                    mTrack->style.backgroundLayers = "linear-gradient(90deg, " + accent + " " + at + ", transparent " + at + ")";
+                }
             }
         }
 
         if (mThumb)
         {
-            const float usable = w - thumbSize;
+            const auto& css = mThumb->pageStyle();
+            mThumbW = own(css.width, w, thumbSize);
+            const float thumbH = own(css.height, h, thumbSize);
+            const float usable = w - mThumbW;
             mThumb->style.left            = usable > 0.f ? t * usable : 0.f;
-            mThumb->style.top             = (h - thumbSize) * 0.5f;
-            mThumb->style.width           = thumbSize;
-            mThumb->style.height          = thumbSize;
-            mThumb->style.borderRadius    = thumbSize * 0.5f;
-            mThumb->style.backgroundColor = thumbColor;
+            mThumb->style.top             = (h - thumbH) * 0.5f;
+            mThumb->style.width           = mThumbW;
+            mThumb->style.height          = thumbH;
+            if (custom)
+            {
+                mThumb->style.borderRadius    = sNone.borderRadius;
+                mThumb->style.backgroundColor = sNone.backgroundColor;
+            }
+            else
+            {
+                mThumb->style.borderRadius    = thumbSize * 0.5f;
+                mThumb->style.backgroundColor = thumbColor;
+            }
         }
     }
 };

@@ -22,6 +22,19 @@ for it.
 - A `<canvas>` or image is compared in columns 32 pixels wide, and only the changed
   ones are painted. Redrawing a wide waveform to move a playhead is fine.
 - Toggle a class on the elements that change. Don't rebuild a list on each step.
+- In a page, a frame draws only the elements that changed (and their ancestors);
+  the rest replays its last recording, also after a scroll by whole device pixels.
+  Sliders, inputs, checkboxes, selects and buttons replay too (a focused text
+  field doesn't); animations, background images and `backdrop-filter` are drawn
+  each frame, so keep them out of large static areas. A component that draws
+  from its own state says so with setDirty(), and its parts' styles are only
+  checked after it was flagged or laid out (`_paintCacheable()`).
+  `glint_element::sPaintCache = false` turns this off.
+- A scroll by whole device pixels moves the pixels already painted and paints only
+  what came into view. A large blur (`box-shadow`, `filter`) or a non-rectangular
+  shape that the window or a still clip cuts through is painted whole instead: on a
+  page that scrolls, keep big blurred shadows and curved outlines off the
+  scrolling part, or inside the window.
 
 ## Canvas
 
@@ -42,8 +55,15 @@ for it.
 
 ## Measure
 
+- CI has no macOS job. Before pushing, run `tools/mac/run.sh SKIA_DIR`: it builds
+  and runs the tests (about 75 s after a header edit).
 - `bench/glint_partial_test`: partial repaints against full ones. Run it after any
   change to painting.
+- `glint_shot PAGE.html OUT.png W H SCALE scripts... @frames=120 [@click=X,Y]` times a
+  page's frames idle, scrolling and clicking, in ms and instructions, with its
+  layouts. Instructions are the number to compare.
+- A layout forced from a script (`getBoundingClientRect`, `offsetWidth`) after each
+  change runs once per read: read first, then write.
 - `uitest_host` opens the demo pages outside a DAW. Profile it with
   `/usr/bin/sample <pid> 5`.
 - Compare with a WebView by counting its WebKit processes too.
@@ -58,9 +78,39 @@ for it.
 
 ## Styles
 
-- `var()`, `color-mix(in srgb, ...)`, `::before`, `::after` and `display: grid`
-  work. Limits: no `var()` in `@keyframes`, no named grid lines or areas, no
-  `grid-auto-flow: column`, only `srgb` in `color-mix()`.
+- `var()`, `color-mix(in srgb, ...)`, `calc()`, `min()`, `max()`, `clamp()` (also over
+  `%` and `vh` together with `px`), `::before`, `::after` and `display: grid`
+  work, also `grid-template-areas` with `grid-area: name`. Limits: no named grid
+  lines, no `grid-auto-flow: column`, only `srgb` in `color-mix()`.
+- `var()` in `@keyframes` takes the animated element's variables, also after they
+  change (a theme). A rule without a `0%` or `100%` stop runs from or to the
+  element's own value; shorthands such as `background` animate their longhands.
+- `::before` and `::after` are inline unless their rules say otherwise, and flow on
+  a line with the element's own text. `background: currentColor` is the element's
+  color. A button's lines sit in the middle of its height.
+- `background-size`, `-position` and `-repeat` lists apply to gradient layers one
+  by one; the `background` shorthand resets them.
+- `background: url(a.png) -20px 0 / 80px auto`, also as a layer under gradients,
+  draws the picture. A root-relative `url(/a.png)` in a page loaded from disk is
+  `a.png` in the page's folder. `clip-path` takes `inset()`, `polygon()` (with
+  `evenodd`), `circle()`, `ellipse()` and `path()` (SVG path data in px from the box's
+  corner) of the border box; it clips painting only, not hit testing.
+- `env(name, fallback)` is the fallback, else `0px` (the safe-area insets of a
+  desktop window).
+- `position: fixed` is out of the flow and placed against the window; it stays put
+  when the page scrolls (a scroll lays out again while one shows; hidden ones cost nothing). Transforms take `calc()`, `min()`,
+  `max()` and `clamp()`, as in `translateY(calc(100% - 64px))`.
+- `container-type: inline-size` or `size` and the units `cqi`, `cqw`, `cqb`, `cqh`,
+  `cqmin`, `cqmax` work, also inside `min()`, `calc()`... Without a container they
+  are the viewport's. No `@container` rules yet.
+- A character the font has no glyph for (emoji, arrows, symbols) is drawn with
+  a system font that has one. With `line-height: normal` the line is as tall as that font
+  makes it, as in browsers.
+- With `glint_html_use_as_page`, the root's font-size is 16px (the base of `rem`),
+  unless the page sets it.
+- In a page (`glint_html_use_as_page`), a frame looks only at styles that may have
+  changed. C++ that writes an element's `style` or `innerText` directly must call
+  `setDirty()` or `setPaintOnlyDirty()` on it or an ancestor; script DOM calls do.
 - `style.setProperty('--x', v)` restyles only the elements that read variables.
   Set it on the smallest element that needs it, not on `:root`.
 - Without `sCssFlexDefaults` (see Porting a web page), `align-items: flex-start`
@@ -108,6 +158,10 @@ for it.
 - A fieldset's `<legend>` sits on its top border, as in browsers. Give the legend
   `float: left` to keep it inside the frame. Browsers can still draw that one on
   the border when the fieldset is a flex container.
+- A range input with `appearance: none` takes `::-webkit-slider-thumb` and
+  `::-webkit-slider-runnable-track` (size, background, border, radius, shadow); its
+  own box is the track. Without it, the slider keeps Glint's look. `-moz-` rules are
+  ignored, as in Chrome.
 - `accent-color` colors checkboxes, radios and the filled part of sliders. The
   boxes themselves keep Glint's look.
 - `float` does nothing else.
@@ -118,6 +172,10 @@ for it.
   `glint_shot PAGE.html OUT.png 1100 720 2 mock.js index.js`. It prints errors, the JS
   heap and the number of layouts. A script can click with
   `host.mouse("down X Y")`, `"move X Y"`, `"up X Y"` and `"wheel 0 DY"`.
+- `devicePixelRatio` can be fractional (125% or 150% scaling on Windows, zoom), as in
+  browsers. Size a canvas with `Math.round(el.clientWidth * devicePixelRatio)`, and the
+  height alike: otherwise `ImageData` indexes `(y * w + x) * 4` are fractional, write
+  nothing, and a picture built from pixels comes out transparent.
 - Fill or clip long paths (a waveform's outline) once, into a canvas of their own,
   and copy that each frame. Clipping to one per frame took a quarter of the CPU in a
   real page.
@@ -125,9 +183,35 @@ for it.
   after a click.
 - A body with a width in px keeps it: wider than the window it scrolls sideways,
   narrower it stays left, or in the middle with `margin: 0 auto`.
-- Not there yet: `unicodeRange` of a FontFace, the arrows of number fields,
-  selects as wide as their options, `:focus-visible` on a text field after a
-  click.
+- Uncaught errors and promise rejections nobody handles (an `async init()` that
+  throws) go to `onLog` as errors, with their stack. Code that runs longer than
+  `scriptBudgetMs` (5 s) in one go (a script, an event, a timer, a frame) is stopped
+  as "script ran too long"; the page goes on.
+- Events as in browsers: `contextmenu` on a right-click (ctrl-click on macOS),
+  instead of `click`; cancelled, no menu of glint's own. `keypress` after a keydown
+  that types or is Enter. `pointercancel` when the OS takes the mouse away mid-press,
+  window `resize` when the view's size changes. Mouse events have `offsetX/Y` (from
+  the padding box); `detail` of a click is 1 or 2, 0 from the keyboard or `.click()`.
+- `glint_js_runtime::runScripts(result)` runs the `<script>`s of a loaded page. The
+  host keeps `localStorage`: fill `storage` before, save in `onStorage`. `@page` after
+  SCALE does so in `glint_shot`; `@dark` draws by night, `js:CODE` prints a result.
+- The macOS view tells the page about focus (first responder of the key window),
+  dark mode and `title` tooltips, and passes keys the page did not use to the host's
+  view. `glint_view_test` checks this in an unseen window.
+- Boxes sit on whole pixels, so a column of fractional heights can end a few pixels
+  higher or lower than in a browser.
+- Scripts get `ResizeObserver` (border box, checked after each pump, event and
+  resize once laid out: never forces a layout, waits for the frame's), `MutationObserver` (attributes set through the DOM only; no `childList`),
+  `<dialog>` (`show`, `showModal`, `close`, `method="dialog"` forms, Escape; no top
+  layer or `::backdrop`) and a `navigator` without device features. A script runs
+  after the document is built (`document.readyState` is `'complete'`) and
+  `DOMContentLoaded` never fires: start at once unless `readyState` is `'loading'`.
+- There are no text nodes: `nextSibling` and `previousSibling` are the elements
+  beside it, so `insertBefore(el, saved.nextSibling)` puts an element back.
+- Not there yet: `unicodeRange` of a FontFace, selects as wide as their options,
+  `getBoundingClientRect` of most svg shapes.
+- A number field has up and down arrows at its end; they step by `step` within
+  `min` and `max` and say `input` and `change`. `appearance: textfield` hides them.
 - Tab stops at elements with `tabindex="0"`, in the order of the tree. Plain buttons
   need it too; then Enter and Space click them.
 - Screen readers get the page's controls in an embedded view, on macOS and Windows: role,

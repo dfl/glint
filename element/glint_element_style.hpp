@@ -44,6 +44,35 @@
    *  Null when no document registry exists (standalone element). */
   const glint_keyframe_registry* mKeyframeRegistryPtr_ = nullptr;
 
+  /** @keyframes with var(), resolved with this element's variables; again
+   *  when those or the rule change. */
+  struct resolved_keyframes
+  {
+    unsigned serial = 0;
+    std::shared_ptr<const std::map<std::string, std::string>> vars;
+    glint_keyframe_rule rule;
+  };
+  mutable std::unordered_map<std::string, resolved_keyframes> mResolvedKeyframes_;
+
+  /** The @keyframes rule an animation plays here; null when there is none. */
+  const glint_keyframe_rule* _keyframes(const std::string& name) const
+  {
+    if (!mKeyframeRegistryPtr_) return nullptr;
+    const auto it = mKeyframeRegistryPtr_->find(name);
+    if (it == mKeyframeRegistryPtr_->end()) return nullptr;
+    const auto& rule = it->second;
+    if (!rule.resolve) return &rule;
+    auto& r = mResolvedKeyframes_[name];
+    if (r.serial != rule.serial || r.vars != mVars_)
+    {
+      r.serial = rule.serial;
+      r.vars = mVars_;
+      r.rule = rule;
+      for (auto& stop : r.rule.stops) rule.resolve(stop, mVars_.get());
+    }
+    return &r.rule;
+  }
+
   /** Cached parse of the merged `animation:` string. Re-parsed on change. */
   std::string                       mLastAnimStr_;
   std::vector<glint_animation_spec>  mParsedAnimSpecs_;
@@ -74,6 +103,7 @@
     }
 
     mTickFrame_ = sStyleFrame;
+    ++glint_perf().styleChecks;
 
     // Incremental style: nothing the merge reads changed since the last tick
     // merge, and computedStyle still holds that merge -> nothing to do (no
@@ -307,9 +337,9 @@
       if (!mKeyframeRegistryPtr_) return false;
       for (const auto& a : mActiveAnimations_)
       {
-        const auto it = mKeyframeRegistryPtr_->find(a.spec.name);
-        if (it == mKeyframeRegistryPtr_->end()) continue;   // unknown name animates nothing
-        for (const auto& stop : it->second.stops)
+        const auto* rule = _keyframes(a.spec.name);
+        if (!rule) continue;   // unknown name animates nothing
+        for (const auto& stop : rule->stops)
           for (const auto& [key, val] : stop.properties)
             if (!paintOnly(key, val, val)) return false;
       }
@@ -331,8 +361,8 @@
       {
         if (entry.finished && !entry.spec.fillForwards) continue;
         if (entry.delayLeft > 0.f) continue;
-        glint_keyframe_apply(*mKeyframeRegistryPtr_, entry.spec.name,
-                             _animationT(entry), entry.spec.easing, target);
+        if (const auto* rule = _keyframes(entry.spec.name))
+          glint_keyframe_apply(*rule, _animationT(entry), entry.spec.easing, target);
       }
     }
     for (const auto& entry : mActiveTransitions_)
@@ -447,8 +477,8 @@
       }
 
       // ── Apply keyframe stops at the normalised t ──────────────────────────────
-      glint_keyframe_apply(*mKeyframeRegistryPtr_, entry.spec.name,
-                           _animationT(entry), entry.spec.easing, target);
+      if (const auto* rule = _keyframes(entry.spec.name))
+        glint_keyframe_apply(*rule, _animationT(entry), entry.spec.easing, target);
 
       if (!entry.finished) anyActiveAnim = true;
     }
@@ -563,7 +593,13 @@
       const char* p = v.data();
       size_t k = 0;
       for (; k + 8 <= n; k += 8) { uint64_t w; std::memcpy(&w, p + k, 8); mix(w); }
-      if (k < n) { uint64_t w = 0; std::memcpy(&w, p + k, n - k); mix(w); }
+      if (k < n)
+      {
+        // Byte by byte: a memcpy of a variable length is a library call.
+        uint64_t w = 0;
+        for (size_t i = 0; k + i < n; ++i) w |= static_cast<uint64_t>(static_cast<unsigned char>(p[k + i])) << (8 * i);
+        mix(w);
+      }
     }
     void c(const glint_color& v)
     {
@@ -590,6 +626,7 @@
     H.s(st.backgroundGradientDirection);
     H.f(st.backgroundGradientCX); H.f(st.backgroundGradientCY); H.f(st.backgroundGradientRadius);
     H.s(st.backgroundImage); H.s(st.backgroundSize); H.s(st.backgroundPosition); H.s(st.backgroundRepeat); H.s(st.backgroundLayers);
+    H.s(st.backgroundLayerSize); H.s(st.backgroundLayerPosition); H.s(st.backgroundLayerRepeat);
     H.f(st.borderWidth._val);
     H.l(st.borderTopWidth); H.l(st.borderRightWidth); H.l(st.borderBottomWidth); H.l(st.borderLeftWidth);
     H.c(st.borderColor.value);
@@ -603,12 +640,12 @@
     H.s(st.strokeLinecap); H.s(st.strokeLinejoin);
     H.f(st.strokeMiterlimit); H.of(st.strokeOpacity); H.f(st.strokeWidth);
     H.b(st.boxShadow.isSet);
-    if (st.boxShadow.isSet) H.s(st.boxShadow.toString());
+    if (st.boxShadow.isSet) H.s(st.boxShadow.text());
     H.b(st.shadowEnabled); H.c(st.shadowColor);
     H.f(st.shadowOffsetX); H.f(st.shadowOffsetY); H.f(st.shadowBlur);
     H.f(st.shadowSpread); H.b(st.shadowInset);
     H.l(st.fontSize); H.f(st.lineHeight); H.f(st.lineHeightPx);
-    H.s(st.fontFamily); H.s(st.fontStyle); H.s(st.letterSpacing); H.s(st.textTransform); H.s(st.textShadow); H.s(st.textOverflow); H.i(static_cast<int>(st.fontInherit)); H.s(st.boxShadow.toString()); H.of(st.fontWeight);
+    H.s(st.fontFamily); H.s(st.fontStyle); H.s(st.letterSpacing); H.s(st.textTransform); H.s(st.textShadow); H.s(st.textOverflow); H.i(static_cast<int>(st.fontInherit)); H.of(st.fontWeight);
     H.i(static_cast<int>(st.textAlign.value)); H.s(st.verticalAlign);
     H.s(st.textDecoration); H.c(st.selectionColor);
     H.side(st.paddingTop); H.side(st.paddingRight); H.side(st.paddingBottom); H.side(st.paddingLeft);
@@ -618,9 +655,9 @@
     H.l(st.width); H.l(st.height);
     H.l(st.minWidth); H.l(st.maxWidth); H.l(st.minHeight); H.l(st.maxHeight);
     H.i(st.zIndex);
-    H.s(st.display); H.s(st.flexDirection); H.s(st.flexWrap); H.s(st.cssFloat); H.s(st.outline); H.s(st.outlineOffset); H.s(st.accentColor); H.s(st.justifyContent);
+    H.s(st.display); H.s(st.flexDirection); H.s(st.flexWrap); H.s(st.cssFloat); H.s(st.outline); H.s(st.outlineOffset); H.s(st.accentColor); H.s(st.justifySelf); H.s(st.transformOrigin); H.s(st.clipPath); H.s(st.containerType); H.s(st.appearance); H.s(st.svgPaint); H.s(st.justifyContent);
     H.s(st.alignItems); H.l(st.gap); H.l(st.columnGap); H.s(st.alignSelf); H.s(st.alignContent); H.s(st.justifyItems);
-    H.s(st.gridTemplateColumns); H.s(st.gridTemplateRows); H.s(st.gridAutoRows); H.s(st.gridColumn); H.s(st.gridRow); H.l(st.borderSpacing); H.f(st.flexGrow); H.f(st.flexShrink); H.l(st.flexBasis);
+    H.s(st.gridTemplateColumns); H.s(st.gridTemplateRows); H.s(st.gridAutoRows); H.s(st.gridTemplateAreas); H.s(st.gridColumn); H.s(st.gridRow); H.l(st.borderSpacing); H.f(st.flexGrow); H.f(st.flexShrink); H.l(st.flexBasis);
     H.s(st.pointerEvents); H.s(st.cursor); H.s(st.userSelect); H.s(st.whiteSpace);
     H.s(st.overflowX); H.s(st.overflowY);
     H.f(st.scrollbarWidth);
@@ -651,10 +688,29 @@
       H.of(p.fontWeight); H.s(p.fontFamily); H.s(p.fontStyle); H.s(p.letterSpacing); H.s(p.textTransform); H.s(p.textShadow); H.s(p.accentColor);
       H.i(static_cast<int>(p.textAlign.value)); H.s(p.whiteSpace); H.s(p.userSelect);
     }
+    H.b(_isSpaceBetweenItems());
     float rootFontPx = 0.f, viewportW = 0.f, viewportH = 0.f;
     _relativeUnitBases(rootFontPx, viewportW, viewportH);
     H.f(rootFontPx); H.f(viewportW); H.f(viewportH);
+    if (glint_style::sContainerQueries)
+    {
+      float cw = -1.f, ch = -1.f;
+      _containerBases(cw, ch);
+      H.f(cw); H.f(ch);
+    }
     return H.h | 1ull;   // never 0 (0 = unknown)
+  }
+
+  /** Set by _requestStyleCheck(): see tickTransitionsAll(). */
+  bool mStyleCheck_ = true;
+  bool mStyleCheckSubtree_ = false;
+
+  /** Debug check for a node the tick did not look at: its inputs must be the
+   *  ones its computedStyle was merged from. */
+  void _verifyUncheckedStyle() const
+  {
+    if (!sVerifyIncrementalStyle || mComputedInputHash_ == 0) return;
+    if (_styleInputHash() != mComputedInputHash_) ++glint_perf().styleVerifyFailures;
   }
 
   /** True when computedStyle is known to equal a fresh merge (+ no animation). */
@@ -669,6 +725,14 @@
     if (!sVerifyIncrementalStyle) return;
     if (glint_style_serialize(_mergedStyle()) != glint_style_serialize(computedStyle))
       ++glint_perf().styleVerifyFailures;
+  }
+
+  /** Text of spaces alone in a flex or grid container: not an item. */
+  bool _isSpaceBetweenItems() const
+  {
+    return mParent && typeNameOverride == "#text"
+        && (_isFlexDisplay(mParent->computedStyle.display) || _isGridDisplay(mParent->computedStyle.display))
+        && innerText.find_first_not_of(" \t\r\n") == std::string::npos;
   }
 
   glint_style _mergedStyle() const
@@ -706,6 +770,8 @@
 
     // Colors & opacity
     _IW_C(color);  _IW_C(backgroundColor);  _IW_OF(opacity);
+    if (style.backgroundCurrentColor) r.backgroundCurrentColor = true;
+    else if (!ceq(style.backgroundColor.value, sD.backgroundColor.value)) r.backgroundCurrentColor = false;
     // Background gradient / img
     if (!style.backgroundGradient.empty())  r.backgroundGradient = style.backgroundGradient;
     if (!style.backgroundGradient.empty() || !style.backgroundImage.empty()) r.backgroundLayers.clear();
@@ -728,6 +794,7 @@
     _IW_F(backgroundGradientCX);     _IW_F(backgroundGradientCY);   _IW_F(backgroundGradientRadius);
     _IW_S(backgroundImage);  _IW_S(backgroundSize);
     _IW_S(backgroundPosition);  _IW_S(backgroundRepeat);
+    _IW_S(backgroundLayerSize);  _IW_S(backgroundLayerPosition);  _IW_S(backgroundLayerRepeat);
     // Border width
     if (style.borderWidth._val != sD.borderWidth._val) r.borderWidth = style.borderWidth._val;
     _IW_L(borderTopWidth);  _IW_L(borderRightWidth);
@@ -794,9 +861,9 @@
     _IW_L(minWidth);  _IW_L(maxWidth);  _IW_L(minHeight);  _IW_L(maxHeight);
     _IW_F(zIndex);
     // Flex / layout
-    _IW_S(display);  _IW_S(flexDirection);  _IW_S(flexWrap);  _IW_S(cssFloat);  _IW_S(outline);  _IW_S(outlineOffset);  _IW_S(accentColor);  _IW_S(justifyContent);
+    _IW_S(display);  _IW_S(flexDirection);  _IW_S(flexWrap);  _IW_S(cssFloat);  _IW_S(outline);  _IW_S(outlineOffset);  _IW_S(accentColor);  _IW_S(justifySelf);  _IW_S(transformOrigin);  _IW_S(clipPath);  _IW_S(containerType);  _IW_S(appearance);  _IW_S(svgPaint);  _IW_S(justifyContent);
     _IW_S(alignItems);  _IW_L(gap);  _IW_L(columnGap);  _IW_S(alignSelf);  _IW_S(alignContent);  _IW_S(justifyItems);
-    _IW_S(gridTemplateColumns);  _IW_S(gridTemplateRows);  _IW_S(gridAutoRows);  _IW_S(gridColumn);  _IW_S(gridRow);  _IW_L(borderSpacing);  _IW_F(flexGrow);  _IW_F(flexShrink);  _IW_L(flexBasis);
+    _IW_S(gridTemplateColumns);  _IW_S(gridTemplateRows);  _IW_S(gridAutoRows);  _IW_S(gridTemplateAreas);  _IW_S(gridColumn);  _IW_S(gridRow);  _IW_L(borderSpacing);  _IW_F(flexGrow);  _IW_F(flexShrink);  _IW_L(flexBasis);
     _IW_S(pointerEvents);  _IW_S(cursor);  _IW_S(userSelect);  _IW_S(whiteSpace);
     // Overflow / scrollbar
     _IW_S(overflowX);  _IW_S(overflowY);
@@ -922,6 +989,8 @@
     for (glint_length* side : { &r.left, &r.top, &r.right, &r.bottom })
       if (side->raw == "auto") side->raw.clear();   // as if not set
 
+    if (_isSpaceBetweenItems()) r.display = "none";
+
     // display: contents: no box of its own, only its children count.
     if (r.display == "contents")
     {
@@ -936,13 +1005,35 @@
       float rootFontPx = 0.f, viewportW = 0.f, viewportH = 0.f;
       _relativeUnitBases(rootFontPx, viewportW, viewportH);
       const float parentFontPx = mParent ? mParent->computedStyle.fontSize.toFloat() : 0.f;
+      float containerW = -1.f, containerH = -1.f;
+      if (glint_style::sContainerQueries) _containerBases(containerW, containerH);
       glint_style_resolve_relative_units(r, parentFontPx > 0.f ? parentFontPx : rootFontPx,
-                                         rootFontPx, viewportW, viewportH);
+                                         rootFontPx, viewportW, viewportH, containerW, containerH);
     }
 
+    if (r.backgroundCurrentColor) r.backgroundColor = r.color;
+    if (mPseudo && r.display.empty()) r.display = "inline";   // ::before / ::after, as in CSS
     return r;
   }
 
   /** Bases for rem / vw / vh: the document root's font-size and the
    *  viewport size.  Defined in glint_document.hpp (needs the document). */
   void _relativeUnitBases(float& rootFontPx, float& viewportW, float& viewportH) const;
+
+  /** Bases for cq* units: the content box of the nearest ancestor container
+   *  for each axis (`inline-size`: width, `size`: both), as last laid out;
+   *  -1 where there is none. A container laid out to a new size restyles
+   *  what is inside it (glint_document::_tickAndLayout). */
+  void _containerBases(float& width, float& height) const
+  {
+    width = height = -1.f;
+    for (const glint_element* a = mParent; a && (width < 0.f || height < 0.f); a = a->mParent)
+    {
+      const std::string& type = a->computedStyle.containerType;
+      const bool both = type == "size";
+      if (!both && type != "inline-size") continue;
+      const glint_rect box = a->getContent();
+      if (width < 0.f) width = std::max(0.f, box.W());
+      if (both && height < 0.f) height = std::max(0.f, box.H());
+    }
+  }

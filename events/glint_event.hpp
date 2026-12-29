@@ -114,6 +114,8 @@ public:
 
     int button  = 0;   // button that changed: 0=left, 1=middle, 2=right
     int buttons = 0;   // bitmask of currently held buttons: 1=left, 2=right, 4=middle
+
+    int detail = 0;    // click, dblclick: clicks in a row; 0 when no mouse made it
 };
 
 // ── glint_wheel_event ─────────────────────────────────────────────────────────

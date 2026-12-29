@@ -54,10 +54,13 @@
 class glint_select : public glint_element
 {
 public:
+  bool _paintCacheable() const override { return !mListState->open.load(); }
   // ── Public fields — set in the builder callback ───────────────────────────
   std::vector<std::string>                    options;
   std::vector<std::string>                    optionValues;         // <option value>, one per option; empty: the options themselves
   std::vector<std::string>                    optionGroups;         // <optgroup label>, one per option, or empty
+  std::vector<bool>                           optionHidden;         // not in the list; one per option, or empty
+  std::vector<bool>                           optionDisabled;       // grey in it
   int                                         selectedIndex = -1;   // -1 = nothing selected
   std::string                                 name;
   std::string                                 placeholder   = "Select…";
@@ -419,13 +422,35 @@ protected:
     if (_openList()) return;
 #endif
 
-    using P = std::pair<int, std::string>;
-    std::vector<P> items;
-    items.reserve(options.size());
     std::vector<int> disabled;
+    const auto items = menuItems(disabled);
+    const int selectedId = (selectedIndex >= 0 && selectedIndex < static_cast<int>(options.size()))
+      ? selectedIndex + 1
+      : 0;
+    const auto life = lifeToken();
+    const int result = glint_platform::showSelectMenu(0, 0, items, selectedId, disabled);
+    if (life.expired()) return;   // the page went away meanwhile
+    if (result >= 1 && result - 1 < static_cast<int>(options.size()) && result != selectedId)
+    {
+      selectedIndex = result - 1;
+      setDirty(false);
+      if (onChange) onChange(selectedIndex, options[selectedIndex]);
+    }
+  }
+
+public:
+  /** What the native menu shows: (option index + 1, text), with group labels
+   *  as disabled items. */
+  std::vector<std::pair<int, std::string>> menuItems(std::vector<int>& disabled) const
+  {
+    std::vector<std::pair<int, std::string>> items;
+    items.reserve(options.size());
     std::string group;
     for (int i = 0; i < static_cast<int>(options.size()); ++i)
     {
+      const auto is = [i](const std::vector<bool>& v) { return i < static_cast<int>(v.size()) && v[i]; };
+      if (is(optionHidden)) continue;
+      if (is(optionDisabled)) disabled.push_back(i + 1);
       const std::string g = i < static_cast<int>(optionGroups.size()) ? optionGroups[i] : std::string();
       if (g != group)
       {
@@ -435,40 +460,24 @@ protected:
       }
       items.push_back({i + 1, options[i]});
     }
-    const int selectedId = (selectedIndex >= 0 && selectedIndex < static_cast<int>(options.size()))
-      ? selectedIndex + 1
-      : 0;
-    const int result = glint_platform::showSelectMenu(0, 0, items, selectedId, disabled);
-    if (result >= 1 && result - 1 < static_cast<int>(options.size()))
-    {
-      selectedIndex = result - 1;
-      setDirty(false);
-      if (onChange) onChange(selectedIndex, options[selectedIndex]);
-    }
+    return items;
   }
+
+protected:
 
   void DrawToCanvas(SkCanvas* canvas) override
   {
+    computedStyle = _mergedStyle();
+    if (computedStyle.display == "none") return;
     if (_tickStateTransitions()) setDirty(false);
 
     const glint_style& active = mStateComputedStyle;
-    const glint_color bg  = ApplyOpacity(active.backgroundColor.value, active.opacity);
-    const glint_color brd = ApplyOpacity(active.borderColor.value,     active.opacity);
-    const float  br  = active.borderRadius.resolve(std::min(mRect.W(), mRect.H()));
-
-    if (bg.A > 0)
-    {
-      SkPaint p; p.setColor(skColor(bg)); p.setAntiAlias(true);
-      if (br > 0.f) canvas->drawRoundRect(skRect(mRect), br, br, p);
-      else          canvas->drawRect(skRect(mRect), p);
-    }
-    if (active.borderWidth > 0.f && brd.A > 0)
-    {
-      SkPaint p; p.setColor(skColor(brd)); p.setAntiAlias(true);
-      p.setStyle(SkPaint::kStroke_Style); p.setStrokeWidth(active.borderWidth);
-      if (br > 0.f) canvas->drawRoundRect(skRect(mRect), br, br, p);
-      else          canvas->drawRect(skRect(mRect), p);
-    }
+    const bool ownArrow = active.appearance.empty() || active.appearance == "auto";
+    _drawShadowSkia(canvas, active, mRect);
+    _drawBackgroundSkia(canvas, active, mRect);
+    _drawShadowSkia(canvas, active, mRect, true);
+    _drawBorderSkia(canvas, active, mRect);
+    _drawOutline(canvas, active, mRect);
 
     const float fSize = active.fontSize.toFloat() > 0.f ? active.fontSize.toFloat() : 12.f;
     SkFont       font  = skFont(fSize, computedStyle.fontFamily.c_str(), computedStyle.fontWeight,
@@ -478,7 +487,7 @@ protected:
     tp.setAntiAlias(true);
 
     const glint_rect r        = getContent();
-    const float chevronW = fSize + 4.f;
+    const float chevronW = ownArrow ? fSize + 4.f : 0.f;
     const glint_rect labelR(r.L, r.T, r.R - chevronW, r.B);
     const glint_rect chevR(r.R - chevronW, r.T, r.R, r.B);
 
@@ -490,9 +499,15 @@ protected:
     // Label (left-aligned)
     const std::string& lbl = value();
     if (!lbl.empty())
+    {
+      canvas->save();
+      canvas->clipRect(skRect(glint_rect(labelR.L, mRect.T, labelR.R, mRect.B)));
       canvas->drawString(lbl.c_str(), labelR.L, baselineY(labelR), font, tp);
+      canvas->restore();
+    }
 
     // Chevron — downward-pointing filled triangle centred in chevR
+    if (ownArrow)
     {
       const float triW = fSize * 0.45f;
       const float triH = triW * 0.6f;
