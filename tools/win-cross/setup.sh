@@ -39,3 +39,18 @@ for d in ucrt shared um winrt; do ln -s "$s/sdk/include/$d" "$f/sdk/Include/$sdk
 ln -s "$s/sdk/lib/ucrt/x86_64" "$f/sdk/Lib/$sdk_ver.0/ucrt/x64"
 ln -s "$s/sdk/lib/um/x86_64" "$f/sdk/Lib/$sdk_ver.0/um/x64"
 echo "Windows SDK $sdk_ver and CRT ready in $work"
+
+# Arial in the Wine prefix build.sh runs the tests in, as Windows has it: without
+# it Wine draws pages that ask for Arial in another font. Copied from macOS; the
+# font isn't in the repo.
+arial=/System/Library/Fonts/Supplemental/Arial.ttf
+if command -v wine >/dev/null && [ -f "$arial" ]; then
+  export WINEPREFIX="$work/wineprefix" WINEDEBUG=-all
+  [ -d "$WINEPREFIX/drive_c/windows/Fonts" ] || { wineboot -i >/dev/null 2>&1; wineserver -w; }
+  cp "$arial" "$WINEPREFIX/drive_c/windows/Fonts/arial.ttf"
+  wine reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\Fonts' /v 'Arial (TrueType)' /d arial.ttf /f >/dev/null 2>&1
+  wineserver -w
+  echo "Arial installed in $WINEPREFIX"
+else
+  echo "no Wine or no $arial: the tests will run without Arial"
+fi
