@@ -221,9 +221,17 @@ if(EXISTS "${_SKIA_LIB_ROOT}/Release/freetype.lib" OR
 endif()
 # init_skia.mjs no longer builds these (no ICU, skparagraph or skottie); glint
 # calls none of them. Link them only from a Skia bundle built before that.
+# The config folders, not _SKIA_LIB_DIR: with a multi-config generator (Visual
+# Studio) that is a generator expression, which EXISTS never finds.
 foreach(_glint_optional_skia_lib skottie sksg skparagraph skunicode_icu skunicode_core)
-  if(NOT EXISTS "${_SKIA_LIB_DIR}/${_glint_optional_skia_lib}.lib" AND
-     NOT EXISTS "${_SKIA_LIB_DIR}/lib${_glint_optional_skia_lib}.a")
+  set(_glint_have_lib FALSE)
+  foreach(_glint_skia_cfg Release Debug)
+    if(EXISTS "${_SKIA_LIB_ROOT}/${_glint_skia_cfg}/${_glint_optional_skia_lib}.lib" OR
+       EXISTS "${_SKIA_LIB_ROOT}/${_glint_skia_cfg}/lib${_glint_optional_skia_lib}.a")
+      set(_glint_have_lib TRUE)
+    endif()
+  endforeach()
+  if(NOT _glint_have_lib)
     list(REMOVE_ITEM _GLINT_SKIA_LIBRARY_NAMES ${_glint_optional_skia_lib})
   endif()
 endforeach()
