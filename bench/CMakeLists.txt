@@ -117,6 +117,10 @@ if(TARGET glint::js)
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   if(WIN32)
     target_link_libraries(glint_js_test PRIVATE glint::js glint::host_win32)
+    # MSVC gives main() one frame for all its checks, past the 1 MB default stack
+    if(MSVC)
+      target_link_options(glint_js_test PRIVATE /STACK:8388608)
+    endif()
     add_executable(glint_view_win32_test glint_view_win32_test.cpp)
     set_property(TARGET glint_view_win32_test PROPERTY
       MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
