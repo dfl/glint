@@ -382,10 +382,10 @@ public:
     return &sInstance;
   }
 
-  static void _registerActive(glint_monthpicker_window*, glint_element*) {
+  static void _registerActive(glint_monthpicker_window* w, glint_element*) {
     glint_picker_registry<glint_monthpicker_window>::setActive(w);
   }
-  static void _unregisterActive(glint_monthpicker_window*) {
+  static void _unregisterActive(glint_monthpicker_window* w) {
     glint_picker_registry<glint_monthpicker_window>::clearActive(w);
   }
 

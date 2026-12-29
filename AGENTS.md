@@ -75,6 +75,11 @@ for it.
 
 - `glint_shot page.html out.png` draws a page to a file, to put beside a browser's
   screenshot.
+- Test Linux and Windows from a Mac: `tools/linux/run.sh SKIA_SRC` builds Skia and
+  the tests in a podman container and runs them under Xvfb;
+  `tools/win-cross/setup.sh` then `tools/win-cross/build.sh SKIA_SRC` cross-compile
+  them with clang-cl and run them under Wine. `glint_js_test`'s emoji line check
+  fails in the container, with or without ICU.
 
 ## Styles
 

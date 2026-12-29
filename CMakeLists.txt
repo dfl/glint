@@ -64,7 +64,9 @@ if(NOT GLINT_DEPS_DIR)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-  if(CMAKE_OSX_SYSROOT MATCHES "iphonesimulator")
+  # CMake turns "iphonesimulator" into the SDK's path, .../iPhoneSimulator<ver>.sdk
+  string(TOLOWER "${CMAKE_OSX_SYSROOT}" _glint_osx_sysroot)
+  if(_glint_osx_sysroot MATCHES "iphonesimulator")
     set(_GLINT_SKIA_PLATFORM "ios-simulator")
   else()
     set(_GLINT_SKIA_PLATFORM "ios-device")
@@ -217,6 +219,22 @@ if(EXISTS "${_SKIA_LIB_ROOT}/Release/freetype.lib" OR
    EXISTS "${_SKIA_LIB_ROOT}/Debug/libfreetype.a")
   list(APPEND _GLINT_SKIA_LIBRARY_NAMES freetype)
 endif()
+# init_skia.mjs no longer builds these (no ICU, skparagraph or skottie); glint
+# calls none of them. Link them only from a Skia bundle built before that.
+# The config folders, not _SKIA_LIB_DIR: with a multi-config generator (Visual
+# Studio) that is a generator expression, which EXISTS never finds.
+foreach(_glint_optional_skia_lib skottie sksg skparagraph skunicode_icu skunicode_core)
+  set(_glint_have_lib FALSE)
+  foreach(_glint_skia_cfg Release Debug)
+    if(EXISTS "${_SKIA_LIB_ROOT}/${_glint_skia_cfg}/${_glint_optional_skia_lib}.lib" OR
+       EXISTS "${_SKIA_LIB_ROOT}/${_glint_skia_cfg}/lib${_glint_optional_skia_lib}.a")
+      set(_glint_have_lib TRUE)
+    endif()
+  endforeach()
+  if(NOT _glint_have_lib)
+    list(REMOVE_ITEM _GLINT_SKIA_LIBRARY_NAMES ${_glint_optional_skia_lib})
+  endif()
+endforeach()
 
 set(_GLINT_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/glint")
 set(_GLINT_INSTALL_SKIA_INCLUDE_ROOT "${CMAKE_INSTALL_INCLUDEDIR}/glint-deps/skia")
@@ -407,10 +425,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   # Do not force SK_TRIVIAL_ABI in consuming TUs or ARM64 callers will return
   # sk_sp<T> in x0 while the library expects an SRET pointer in x8.
 
-  foreach(_skia_lib skia svg skshaper skparagraph skunicode_core skunicode_icu)
+  # Glint calls no ICU code. init_skia.mjs now builds Skia without ICU,
+  # skparagraph or skottie. Dead-stripping lets Skia bundles built before
+  # that link too: their skshaper refers to ICU only from code glint never
+  # calls, and their 10 MB ICU data table is left out.
+  foreach(_skia_lib skia svg skshaper)
     target_link_libraries(glint_host_mac INTERFACE
       "${_SKIA_LIB_DIR}/lib${_skia_lib}.a")
   endforeach()
+  target_link_options(glint_host_mac INTERFACE "LINKER:-dead_strip")
 
   target_link_libraries(glint_host_mac INTERFACE
     "-framework Metal"
@@ -455,10 +478,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   target_compile_definitions(glint_host_ios_support PRIVATE
     "$<$<CONFIG:Debug>:SK_TRIVIAL_ABI=[[clang::trivial_abi]]>")
 
-  foreach(_skia_lib skia svg skshaper skparagraph skunicode_core skunicode_icu)
+  # As on macOS: no ICU, skparagraph or skottie; dead-stripping lets older
+  # Skia bundles link without them.
+  foreach(_skia_lib skia svg skshaper)
     target_link_libraries(glint_host_ios INTERFACE
       "${_SKIA_LIB_DIR}/lib${_skia_lib}.a")
   endforeach()
+  target_link_options(glint_host_ios INTERFACE "LINKER:-dead_strip")
 
   target_link_libraries(glint_host_ios INTERFACE
     "-framework Metal"

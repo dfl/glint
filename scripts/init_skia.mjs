@@ -35,10 +35,7 @@ const libraryNames = [
 const glintMacLibraryNames = [
   'skia',
   'svg',
-  'skshaper',
-  'skparagraph',
-  'skunicode_core',
-  'skunicode_icu'
+  'skshaper'
 ];
 
 const VALID_BACKENDS = ['cpu', 'opengl', 'd3d12', 'dawn', 'metal'];
@@ -502,12 +499,12 @@ skia_use_libwebp_encode = false
 skia_use_xps = false
 skia_use_dng_sdk = false
 skia_use_expat = true
-skia_use_icu = true
+skia_use_icu = false
 ${buildBackendGnFlags(backend)}
 skia_enable_svg = true
-skia_enable_skottie = true
+skia_enable_skottie = false
 skia_enable_pdf = false
-skia_enable_skparagraph = true
+skia_enable_skparagraph = false
 skia_enable_tools = false
 target_cpu = "${arch}"`;
 

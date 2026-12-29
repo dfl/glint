@@ -82,6 +82,14 @@ if(APPLE AND TARGET glint::html)
   endif()
 endif()
 
+# glint_shot on Windows: a page drawn to a file, to compare with macOS and browsers.
+if(WIN32 AND TARGET glint::html)
+  add_executable(glint_shot glint_shot.cpp)
+  set_property(TARGET glint_shot PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_libraries(glint_shot PRIVATE glint::html glint::host_win32)
+endif()
+
 # glint_css_test - layout and styles of web pages.
 if(TARGET glint::html)
   add_executable(glint_css_test glint_css_test.cpp)
