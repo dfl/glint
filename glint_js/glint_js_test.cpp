@@ -1276,7 +1276,12 @@ int main()
     if (emoji && emoji->unicharToGlyph(0x1F3B2) != 0) SkFont(emoji, 20.f).getMetrics(&em);
     const float emojiLine = -em.fAscent + em.fDescent + std::max(0.f, em.fLeading);
     if (emojiLine <= t + 2.f) std::printf("skipped  an emoji's line: no emoji font with a taller line (%.1f, text %.1f)\n", emojiLine, t);
-    else check(p, "an emoji's line is taller", e > t + 2.f && m == e);
+    else
+    {
+      char got[160];
+      std::snprintf(got, sizeof got, "an emoji's line is taller: text %.1f, emoji %.1f, mixed %.1f, emoji font's line %.1f", t, e, m, emojiLine);
+      check(p, got, e > t + 2.f && m == e);
+    }
   }
   {
     // position: fixed: out of the flow, against the window, and stays there when the page scrolls.
