@@ -1277,7 +1277,12 @@ int main()
     if (emoji && emoji->unicharToGlyph(0x1F3B2) != 0) SkFont(emoji, 20.f).getMetrics(&em);
     const float emojiLine = -em.fAscent + em.fDescent + std::max(0.f, em.fLeading);
     if (emojiLine <= t + 2.f) std::printf("skipped  an emoji's line: no emoji font with a taller line (%.1f, text %.1f)\n", emojiLine, t);
-    else check(p, "an emoji's line is taller", e > t + 2.f && m == e);
+    else
+    {
+      char got[160];
+      std::snprintf(got, sizeof got, "an emoji's line is taller: text %.1f, emoji %.1f, mixed %.1f, emoji font's line %.1f", t, e, m, emojiLine);
+      check(p, got, e > t + 2.f && m == e);
+    }
   }
   {
     // position: fixed: out of the flow, against the window, and stays there when the page scrolls.
@@ -1541,6 +1546,23 @@ int main()
            "const n = rs('narrow'), w = rs('wide');"
            "n.every((r, i) => r.width === w[i].width && Math.abs(r.height - w[i].height) <= 1) ? 'same'"
            ": n.map((r) => r.width + 'x' + r.height).join() + ' vs ' + w.map((r) => r.width + 'x' + r.height).join()", "same");
+  }
+  {
+    // A run of nowrap text moves the line on by its own width, as wrapped words
+    // do, not by its box's whole pixels.
+    std::string off;
+    for (int fs = 9; fs <= 24; ++fs)
+    {
+      Page p("");
+      glint_html_use_as_page(p.doc);
+      glint_html_load_string(p.doc, ("<style>body { margin: 0 } div { width: 300px; font-size: " + std::to_string(fs) + "px }</style>"
+        "<div>AB<span id=r>CD</span></div><div style='white-space: nowrap'>AB<span id=n style='margin-left: 10px'>CD</span></div>").c_str());
+      p.doc.updateStyleAndLayout();
+      if (p.el("n")->mRect.L - p.el("r")->mRect.L != 10.f) off += " " + std::to_string(fs) + "px";
+      glint_style::sCssFlexDefaults = false;
+    }
+    Page p;
+    check(p, ("nowrap text is as wide as wrapped text:" + off).c_str(), off.empty());
   }
   {
     // Margins of inline boxes push the runs beside them apart, in blocks and buttons.
