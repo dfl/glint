@@ -55,9 +55,8 @@ for it.
 
 ## Measure
 
-- CI's macOS job is optional, as GitHub often has no runner for it. Before pushing,
-  run `tools/mac/run.sh SKIA_DIR`: it builds and runs the tests (about 75 s after a
-  header edit).
+- CI has no macOS job. Before pushing, run `tools/mac/run.sh SKIA_DIR`: it builds
+  and runs the tests (about 75 s after a header edit).
 - `bench/glint_partial_test`: partial repaints against full ones. Run it after any
   change to painting.
 - `glint_shot PAGE.html OUT.png W H SCALE scripts... @frames=120 [@click=X,Y]` times a
