@@ -91,12 +91,10 @@ struct test_fill : glint_shader_base
 };
 bool gTestFill = glint_shader_registry::add("test_fill", [] { return std::make_unique<test_fill>(); });
 
-}  // namespace
-
-int main()
-{
-  std::setvbuf(stdout, nullptr, _IONBF, 0);   // a crash keeps what came before it
-  {
+// Each group of checks is a function of its own. As blocks of main() they
+// shared one frame, which MSVC made larger than the 1 MB stack of Windows.
+void (*const kGroups[])() = {
+  [] {
     // A page's own scripts: in order, sharing their global names; modules last.
     const std::string dir = "/tmp/glint_js_test_page/";
     std::filesystem::create_directories(dir);
@@ -112,8 +110,8 @@ int main()
     js.onLog = [&](const std::string&, const std::string& t) { errors += t; };
     check(p, "a page's scripts run", js.runScripts(page) && errors.empty());
     check(p, "in order, modules last", js.evalToString("log.join()") == "app day 1,last,late");
-  }
-  {
+  },
+  [] {
     Page p;
     expect(p, "matchMedia", "matchMedia('(prefers-color-scheme: dark)').matches + ',' + matchMedia('(min-width: 700px)').matches", "false,true");
     p.js->eval("var log = []; const dark = matchMedia('(prefers-color-scheme: dark)');"
@@ -125,8 +123,8 @@ int main()
     p.doc.prefersDarkColorScheme = false;
     p.js->mediaChanged();
     expect(p, "it says change when the answer does", "log.join()", "truetrue,falsefalse");
-  }
-  {
+  },
+  [] {
     // The host keeps what a page stores.
     Page p;
     int stored = 0;
@@ -137,16 +135,16 @@ int main()
     expect(p, "removing", "localStorage.removeItem('old'); localStorage.removeItem('old'); localStorage.getItem('old')", "null");
     check(p, "once", stored == 2 && !p.js->storage.count("old"));
     expect(p, "sessionStorage", "sessionStorage.setItem('x', 'y'); sessionStorage.getItem('x') + localStorage.getItem('x')", "ynull");
-  }
-  {
+  },
+  [] {
     Page p;
     expect(p, "TextEncoder, TextDecoder", "const u = new TextEncoder().encode('\\u00c9t\\u00e9 \\u{1f600}'); u.length + new TextDecoder().decode(u)", "10\u00c9t\u00e9 \U0001f600");
     expect(p, "decoding a part of a buffer, and bad bytes", "new TextDecoder().decode(new Uint8Array([65, 66, 67]).subarray(1)) + new TextDecoder().decode(new Uint8Array([0xff, 65]))", "BC\ufffdA");
     expect(p, "base64 and back", "atob(btoa(String.fromCharCode(...u))) === String.fromCharCode(...u)", "true");
     expect(p, "localeCompare orders as people do", "['b', 'A', 'a', 'B', '\\u00e9', 'f', 'e'].sort((a, b) => a.localeCompare(b)).join('')", "aAbBe\u00e9f");
     expect(p, "and can leave case out", "['a', 'A', '\\u00e9', '\\u00c9', 'e'].map((x, i, l) => +(x.localeCompare(l[1], undefined, { sensitivity: 'accent' }) === 0) + '' + +(x.localeCompare(l[3], undefined, { sensitivity: 'accent' }) === 0)).join()", "10,10,01,01,00");
-  }
-  {
+  },
+  [] {
     // window.focus and window.blur are the window's, not those of its fields.
     Page p("<input id=n><div id=k tabindex=0 style='width:50px;height:50px'></div>");
     p.js->eval("var log = []; window.addEventListener('blur', () => log.push('blur')); window.addEventListener('focus', () => log.push('focus'));"
@@ -158,8 +156,8 @@ int main()
     expect(p, "leaving the window", "log.join() + document.hasFocus()", "blurfalse");
     p.doc.setWindowFocus(true);
     expect(p, "and coming back", "log.join()", "blur,focus");
-  }
-  {
+  },
+  [] {
     // A <select> filled by a script.
     Page p("<select id=s></select>");
     p.js->eval(R"(var s = document.getElementById('s');
@@ -188,8 +186,8 @@ int main()
     expect(p, "no event for the page's own change", "said", "0");
     sel->setValue(2);
     expect(p, "picking one says change", "said + s.value", "1c");
-  }
-  {
+  },
+  [] {
     // Grid and shorthands, transform-origin.
     Page p(R"(<style>body { margin: 0; } #g { width: 300px; height: 200px; display: grid; grid-template: 40px 60px auto 1fr / 50px 1fr 70px; gap: 10px 20px; }
       #a { grid-column: 1 / -1; } #h { grid-area: 2 / 2; place-self: start end; width: 30px; height: 20px; margin: 5px; } #c { grid-area: 2 / 2; }
@@ -200,8 +198,8 @@ int main()
     expect(p, "grid-template: rows / columns", "[at('a'), at('b'), at('d')].join()", "0 0 300 40,0 50 50 60,230 50 70 60");
     expect(p, "grid-area, and two in one cell", "at('c')", "70 50 140 60");
     expect(p, "place-self", "at('h')", "175 55 30 20");
-  }
-  {
+  },
+  [] {
     // Text keeps its line in a box of its own width, wherever that starts.
     Page p("<style>.r { display: flex; line-height: 20px; } .r span { overflow: hidden; text-overflow: ellipsis; } .r i { flex-shrink: 0; height: 5px; }</style><div id=all></div>");
     p.js->eval("document.getElementById('all').innerHTML = Array.from({ length: 40 }, (_, i) => `<div class=r><i style='width:${i * .37}px'></i><span>${'no loop, '.repeat(1 + i % 5)}x</span></div>`).join('')");
@@ -210,8 +208,8 @@ int main()
     p.js->eval("const w = []; const el = document.querySelector('.r span'); for (let i = 1; i < 400; ++i) { el.style.fontSize = 8 + i / 50 + 'px'; el.textContent = 'no loop '.repeat(6); w.push(el.offsetHeight > el.offsetWidth / 8); }");
     expect(p, "at any size", "w.filter(Boolean).length", "0");
     expect(p, "or lacks a pixel", "[...document.querySelectorAll('span')].filter((s) => s.scrollWidth > s.clientWidth).length", "0");
-  }
-  {
+  },
+  [] {
     // A script can focus a button: keys go to it and press it.
     Page p("<form id=f><button type=button id=no>Cancel</button><button id=yes>Go</button><button id=off disabled>x</button></form>");
     p.js->eval("var log = ''; const b = document.getElementById('no'), f = document.getElementById('f');"
@@ -233,8 +231,8 @@ int main()
     expect(p, "a disabled one does not take it", "document.activeElement.id", "yes");
     p.js->eval("b.focus(); b.blur()");
     expect(p, "blur", "document.activeElement === document.body", "true");
-  }
-  {
+  },
+  [] {
     // Tab
     Page p("<style>.no { display: none; }</style><div class=no><input id=a></div><form hidden><input id=b></form>"
            "<input id=d><input id=e>");
@@ -242,16 +240,16 @@ int main()
     glint_key_press tab; tab.vk = 0x09;
     p.doc.OnKeyDown(tab);
     expect(p, "Tab skips what is not shown", "document.activeElement.id", "d");
-  }
-  {
+  },
+  [] {
     // Spaces in a container that was hidden when the page was parsed.
     Page p("<style>#f { display: flex; gap: 8px; width: 200px; } #f[hidden] { display: none; } i { width: 20px; height: 20px; }</style>"
            "<div id=f hidden><i></i> <i></i> <i></i></div>");
     p.doc.updateStyleAndLayout();
     p.js->eval("const f = document.getElementById('f'); f.hidden = false; const lefts = () => [...f.querySelectorAll('i')].map((i) => i.getBoundingClientRect().left - f.getBoundingClientRect().left).join()");
     expect(p, "are not items", "lefts()", "0,28,56");
-  }
-  {
+  },
+  [] {
     // A generated box after an element's own text, in a flex container.
     Page p("<style>button { display: flex; justify-content: space-between; align-items: center; width: 100px; height: 20px; padding: 0; background: #fff; }"
            "button::after { content: ''; width: 30px; height: 10px; background: #f00; }</style><button id=b>Ab</button><button id=n>Ab</button>");
@@ -263,8 +261,8 @@ int main()
     p.doc.updateStyleAndLayout();
     check(p, "and can change", b->mChildren.size() == 2 && b->mChildren.back()->mPseudo == 2 && b->mChildren.back()->mRect.R == b->mRect.R);
     expect(p, "to one text", "b.textContent", "Cd");
-  }
-  {
+  },
+  [] {
     // What a page paints with CSS alone; colours at points.
     Page p(R"(<style>body { margin: 0; } body > * { position: absolute; }
       #t { left: 45px; top: 0; width: 10px; height: 20px; background: #f00; transform-origin: 5px 50px; transform: rotate(var(--turn)); }
@@ -301,8 +299,8 @@ int main()
     glint_key_press tab; tab.vk = 0x09;
     p.doc.OnKeyDown(tab);
     check(p, "the page's own focus ring, and no other", at(610, 6) == "ff0000" && at(601, 10) == "ffffff");
-  }
-  {
+  },
+  [] {
     // clip-path shapes: polygon(), circle(), ellipse(), path().
     Page p(R"(<style>body { margin: 0; } body > * { position: absolute; top: 0; width: 100px; height: 100px; background: #f00; }
       #tri { left: 0; clip-path: polygon(0 0, 100% 0, 0 100%); }
@@ -341,8 +339,8 @@ int main()
     check(p, "path() with evenodd", at(805, 5) == "ff0000" && at(850, 50) == "ffffff");
     p.js->eval("document.getElementById('tri').style.clipPath = 'polygon(100% 0, 100% 100%, 0 100%)'");
     check(p, "a script changes it", at(10, 10) == "ffffff" && at(90, 90) == "ff0000");
-  }
-  {
+  },
+  [] {
     // A transform on a box with a drop-shadow applies once.
     Page p(R"(<style>body { margin: 0; } body > * { position: absolute; top: 0; width: 20px; height: 40px; background: #f00;
         filter: drop-shadow(1px 2px 1px rgba(0, 0, 0, 0.5)); transform-origin: 50% 100%; }
@@ -365,8 +363,8 @@ int main()
     check(p, "translate moves it", at(60, 65) == "ff0000" && at(60, 10) == "ffffff");
     check(p, "scaleY(-1) flips it", at(110, 75) == "ff0000" && at(110, 20) == "ffffff");
     check(p, "with the shadow, in an rgba() colour", at(121, 50) == at(171, 20) && at(171, 20) != "ffffff" && at(171, 20) != "ff0000");
-  }
-  {
+  },
+  [] {
     // background-size, -position and -repeat as longhands, one per layer.
     Page p(R"(<style>body { margin: 0; } body > * { position: absolute; top: 0; width: 80px; height: 40px; background-color: #000; }
       #l { left: 0; background-image: linear-gradient(#ff0, #ff0), linear-gradient(90deg, #0f0 1px, transparent 1px);
@@ -388,8 +386,8 @@ int main()
     check(p, "a grid that repeats", at(0, 20) == "00ff00" && at(20, 20) == "00ff00" && at(60, 20) == "00ff00");
     check(p, "a longhand after the shorthand sizes its layer", at(105, 5) == "ff0000" && at(115, 5) == "000000" && at(105, 15) == "000000");
     check(p, "the shorthand after a longhand resets it", at(250, 30) == "ff0000");
-  }
-  {
+  },
+  [] {
     // A slider's thumb and track from ::-webkit-slider-thumb and ::-webkit-slider-runnable-track.
     Page p(R"(<style>body { margin: 0; } input { position: absolute; left: 0; width: 200px; height: 8px; margin: 0; padding: 0; border: 0;
         appearance: none; background: #00f; }
@@ -413,8 +411,8 @@ int main()
     check(p, "the box is the track", at(100, 24) == "0000ff" && at(100, 19) == "ffffff");
     check(p, "a track of the page's", at(100, 64) == "00ff00" && at(100, 61) == "0000ff" && at(190, 64) == "ff0000");
     check(p, "without appearance: none, the thumb is glint's", at(8, 104) != "ff0000");
-  }
-  {
+  },
+  [] {
     // Forms: a page that answers submit itself.
     Page p("<style>form { position: absolute; left: 0; top: 0; } button { width: 50px; height: 20px; } input { width: 100px; height: 20px; }</style>"
            "<form id=f style='display:flex'><input id=n><button type=submit id=y>Yes</button><button type=button id=no>No</button></form>");
@@ -436,8 +434,8 @@ int main()
     p.js->eval("document.getElementById('y').disabled = true");
     p.click(y.MW(), y.MH());
     expect(p, "a disabled one does not", "log.length", "4");
-  }
-  {
+  },
+  [] {
     // Keys: where they are on the keyboard, and which the page left alone.
     Page p("<input id=n><button id=b>B</button><div id=k tabindex=0>k</div>");
     p.js->eval("var log = []; window.addEventListener('keydown', (e) => { log.push(e.key + ' ' + e.code + (e.metaKey ? ' meta' : '')); if (e.code === 'KeyZ') e.preventDefault(); });");
@@ -453,8 +451,8 @@ int main()
     p.js->eval("document.getElementById('n').blur()");
     p.doc.OnKeyDown(m);
     expect(p, "code is the key's place", "log[0] + ',' + log.at(-1)", "y KeyZ,b KeyB meta");
-  }
-  {
+  },
+  [] {
     // :focus-visible is for keys: a click leaves no ring, except on text fields.
     Page p("<style>div { width: 50px; height: 50px; } :focus-visible { opacity: .5; }</style><div id=a tabindex=0></div><div id=b tabindex=0></div><input id=n>");
     const auto seen = [&](const char* id) { p.doc.updateStyleAndLayout(); return static_cast<float>(p.el(id)->computedStyle.opacity) < 1.f; };
@@ -472,8 +470,8 @@ int main()
     glint_key_press up; up.vk = 0x26;
     p.doc.OnKeyDown(up);
     check(p, "and any key after the click", seen("a"));
-  }
-  {
+  },
+  [] {
     // A theme switch: labels around hidden radios.
     Page p(R"(<style>body { margin: 0; } .t { display: flex; } label { position: relative; display: grid; place-items: center; width: 40px; height: 20px; }
       input { position: absolute; opacity: 0; pointer-events: none; } label:has(:checked) { opacity: .5; } input:checked { left: 1px; }</style>
@@ -494,8 +492,8 @@ int main()
     expect(p, "the others let go", "[...document.querySelectorAll('input')].map(i => +i.checked).join('')", "100");
     p.click(100.f, 10.f);
     check(p, "and the label again", lit() == "001");
-  }
-  {
+  },
+  [] {
     Page p("<div id=a class='x y'><p>one</p><p class=k>two</p></div>");
     expect(p, "getElementById, identity", "document.getElementById('a') === document.querySelector('.x')", "true");
     expect(p, "querySelectorAll", "document.querySelectorAll('p').map(e => e.textContent).join()", "one,two");
@@ -504,8 +502,8 @@ int main()
     expect(p, "closest, matches", "document.querySelector('.k').closest('#a') === a && a.matches('div.z') && !a.matches('p')", "true");
     expect(p, "innerHTML", "a.innerHTML = '<b>q</b><i>r</i>'; a.children.length + a.textContent", "2qr");
     expect(p, "null for no match", "document.getElementById('nope')", "null");
-  }
-  {
+  },
+  [] {
     Page p("<div id=a></div><div id=b></div>");
     expect(p, "create and append",
       "var $ = i => document.getElementById(i); var e = document.createElement('span'); e.id = 'n'; e.textContent = 'hi';"
@@ -518,15 +516,15 @@ int main()
     expect(p, "cycle throws", "var r; try { $('b').appendChild(f); f.appendChild($('b')); r = 'no' } catch (x) { r = x.name } r", "TypeError");
     p.js->pump();
     p.doc.updateStyleAndLayout();
-  }
-  {
+  },
+  [] {
     Page p("<style>.w { width: 50px; }</style><div id=a style='position:absolute;left:10px;top:20px;width:100px;height:40px'></div>");
     expect(p, "getBoundingClientRect", "var a = document.getElementById('a'); var r = a.getBoundingClientRect(); [r.left, r.top, r.width, r.height].join()", "10,20,100,40");
     expect(p, "style write lays out", "a.style.width = '60px'; a.getBoundingClientRect().width + a.style.width", "6060px");
     expect(p, "clearing a style falls back to CSS", "a.classList.add('w'); a.style.width = ''; a.getBoundingClientRect().width", "50");
     expect(p, "clearing one style keeps the others from markup", "a.style.left + a.getBoundingClientRect().left", "10px10");
-  }
-  {
+  },
+  [] {
     Page p("<div id=o style='position:absolute;left:0;top:0;width:100px;height:100px'>"
            "<div id=i style='width:50px;height:50px'></div></div>");
     p.js->eval("var log = []; var $ = i => document.getElementById(i);"
@@ -543,8 +541,8 @@ int main()
     p.click(10, 10);
     p.click(10, 10);
     expect(p, "listener removes its element", "log.join() + $('i')", "pointerdown10,pointerup10,click10,oi,oonull");
-  }
-  {
+  },
+  [] {
     Page p("<div style='display:flex; flex-direction:row; align-items:center'><input id=t type=range min=60 max=200 value=160><span>160</span></div>");
     p.js->evalToString("var t = document.getElementById('t'), heard = 0; t.addEventListener('input', () => heard++)");
     const auto r = p.doc.querySelectorAll("#t")[0]->GetRECT();
@@ -561,13 +559,13 @@ int main()
     expect(p, "dragging a slider moves it in whole steps", "t.value + ',' + (heard > 0)", "75,true");
     Page plain("<input id=d type=range>");
     expect(plain, "a bare slider is 0 to 100, in the middle", "document.getElementById('d').value", "50");
-  }
-  {
+  },
+  [] {
     Page p("<input id=r type=range min=0 max=100 value=20><select id=s><option>one</option><option>two</option></select>");
     expect(p, "input value", "var r = document.getElementById('r'), n = 0; r.addEventListener('input', () => n++); r.value = 40; r.value + ',' + n", "40,0");
     expect(p, "select value", "var s = document.getElementById('s'); s.value = 'two'; s.value", "two");
-  }
-  {
+  },
+  [] {
     Page p;
     p.js->eval("var log = []; setTimeout(() => log.push('b'), 12); setTimeout(() => log.push('a'), 2);"
                "var n = 0, iv = setInterval(() => { if (++n === 3) clearInterval(iv); }, 3);"
@@ -582,15 +580,15 @@ int main()
     expect(p, "host function", "host.twice('ab')", "abab");
     ++gChecks;
     if (p.js->eval("null.x") || p.errors.find("TypeError") == std::string::npos) { ++gFailures; std::printf("FAIL  errors are reported\n"); }
-  }
-  {
+  },
+  [] {
     Page p("<div id=a></div>");
     p.js->eval("document.getElementById('a').addEventListener('click', () => {})");
     p.js.reset();
     p.click(5, 5);   // the element's listener outlives the runtime
     ++gChecks;
-  }
-  {
+  },
+  [] {
     Page p;
     float gain = 0.5f; int steps = 4; bool on = false; std::string name = "saw"; uint8_t byte = 0;
     std::atomic<float> cutoff{ 100.f }; std::atomic<bool> gate{ false };
@@ -623,8 +621,8 @@ int main()
       "var ok = true; for (let i = 0; i < 20000; i++) { const v = host.cutoff; ok = ok && (v === 1 || v === 2 || v === 600); } ok", "true");
     stop = true;
     audio.join();
-  }
-  {
+  },
+  [] {
     Page p;
     std::vector<float> scope(8, 0.f);
     const std::vector<int16_t> table{ 1, 2, 3 };
@@ -648,8 +646,8 @@ int main()
     std::vector<float> none;
     p.js->shareBuffer("none", none.data(), 0);
     expect(p, "empty buffer", "host.none.length", "0");
-  }
-  {
+  },
+  [] {
     Page p;
     p.js->eval("var count = 3; let mode = 'poly'; const cfg = { osc: { mix: 0.5, on: true }, list: [4, 5] };");
     check(p, "C++ reads JS variables", p.js->get<int>("count") == 3 && p.js->get<std::string>("mode") == "poly"
@@ -663,8 +661,8 @@ int main()
     expect(p, "JS sees set", "[mode, cfg.osc.mix, cfg.osc.on, fresh].join()", "mono,0.75,false,12");
     ++gChecks;
     if (p.js->set("cfg", 1) || p.errors.find("TypeError") == std::string::npos) { ++gFailures; std::printf("FAIL  set on a const reports\n"); }
-  }
-  {
+  },
+  [] {
     Page p("<style>canvas { width: 40px; height: 20px; }</style><div><canvas id=c width=8 height=4></canvas></div>");
     const auto px = [&](const char* what, const char* code, const std::string& want) {
       p.js->eval("var c = document.getElementById('c'), g = c.getContext('2d');"
@@ -695,8 +693,8 @@ int main()
     sc.clear(SK_ColorBLACK);
     p.doc.DrawToCanvas(sc);
     check(p, "a canvas is drawn at its CSS size", shot.getColor(38, 18) == SK_ColorRED && shot.getColor(45, 10) == SK_ColorBLACK);
-  }
-  {
+  },
+  [] {
     // Styles a page of ours needs: variables, color-mix, ::before / ::after, grid.
     Page p(R"(<style>
       :root { --a: #ff0000; --w: 30px; --half: calc(var(--w) / 2); --loop: var(--loop); }
@@ -767,8 +765,8 @@ int main()
     expect(p, "scripts don't see them", "[x.children.length, x.textContent, x.firstElementChild.tagName].join()", "2,,B");
     p.js->eval("x.textContent = 'hi'; x.classList.remove('on')");
     check(p, "after textContent and without the class", kids("x").find("::after") == std::string::npos && kids("x").find("::before") == 0);
-  }
-  {
+  },
+  [] {
     Page p(R"(<style>
       body { margin: 0; } .g { display: grid; }
       #a { width: 310px; grid-template-columns: repeat(4, 1fr); gap: 4px 10px; } #a div { height: 10px; }
@@ -810,8 +808,8 @@ int main()
     at("place-items: center", "c1", "40,25 20x10");
     at("rows with fr", "t2", "0,15 100x65");
     at("a fixed row", "t3", "0,80 100x20");
-  }
-  {
+  },
+  [] {
     // A grid's min-content width: its tracks at their smallest; minmax(0, 1fr) gives none.
     Page p(R"(<style>body { margin: 0; } .g { display: grid; width: 300px; } .m { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
       .n { display: grid; grid-template-columns: 50px auto; } .w { height: 20px; width: 400px; } .s { height: 20px; width: 120px; })</style>
@@ -819,16 +817,16 @@ int main()
       <div class=g style="grid-template-columns: min-content"><div class=n id=n><i></i><div class=s></div></div></div>)");
     check(p, "a grid of minmax(0, 1fr) fits the auto column", p.el("m")->mRect.W() == 300.f);
     check(p, "a grid's tracks at their least", p.el("n")->mRect.W() == 170.f);
-  }
-  {
+  },
+  [] {
     // env(): the safe-area insets are 0 here; else the fallback.
     Page p(R"(<style>body { margin: 0; } div { position: absolute; top: 0; left: 0; width: 100px; height: 10px; }
       #e { padding: max(10px, env(safe-area-inset-top)) env(safe-area-inset-right) 0 env(unknown, 7px); })</style><div id=e><i id=in></i></div>)");
     const auto& r = p.el("e")->mRect;
     const auto c = p.el("e")->getContent();
     check(p, "env() in padding", c.T - r.T == 10.f && c.L - r.L == 7.f && r.R - c.R == 0.f);
-  }
-  {
+  },
+  [] {
     // Siblings: a page puts an element back where it was.
     Page p("<div id=box><i id=a></i><i id=b></i><i id=c></i></div><div id=away></div>");
     expect(p, "next and previous", "const id = (e) => e ? e.id : 'null'; const b = document.getElementById('b');"
@@ -836,8 +834,8 @@ int main()
            " id(document.getElementById('c').nextSibling), id(document.getElementById('a').previousSibling)].join()", "c,a,c,a,null,null");
     expect(p, "moved and back", "const next = b.nextSibling; document.getElementById('away').append(b);"
            "document.getElementById('box').insertBefore(b, next); [...document.getElementById('box').children].map((e) => e.id).join()", "a,b,c");
-  }
-  {
+  },
+  [] {
     // Named grid areas.
     Page p(R"(<style>body { margin: 0; } div { display: grid; width: 200px; grid-template-columns: 30px minmax(0, 1fr) 40px; gap: 10px;
         grid-template-areas: "switch set clear" "modes modes modes" "band band band"; }
@@ -852,8 +850,8 @@ int main()
     };
     const std::string got = box("sw") + " " + box("st") + " " + box("cl") + " " + box("mo") + " " + box("ba");
     check(p, ("each in its area: " + got).c_str(), got == "0,0 30x10 40,0 110x10 160,0 40x10 0,20 200x10 0,40 200x20");
-  }
-  {
+  },
+  [] {
     // Flex as in CSS: items stretch, shrink and wrap; display: contents.
     glint_style::sCssFlexDefaults = true;
     Page p(R"(<style>
@@ -911,8 +909,8 @@ int main()
     check(q, "a legend sits on the border", from("l1", "f1") == "7,0 30x12" && from("c1", "f1") == "7,17 86x10" && q.el("f1")->mRect.H() == 34.f);
     check(q, "a floated legend stays inside", from("l2", "f2") == "7,7 30x12" && from("c2", "f2") == "7,19 86x10" && q.el("f2")->mRect.H() == 36.f);
     glint_style::sCssFlexDefaults = false;
-  }
-  {
+  },
+  [] {
     // What a whole app's page and script need.
     Page p(R"(<style>
       body { margin: 0; --deep: 7px; } button { width: 50px; height: 20px; }
@@ -945,8 +943,8 @@ int main()
     check(p, "a class that repaints costs no layout", layouts("document.getElementById('c').classList.add('now')") == 0);
     check(p, "a class that resizes lays out", layouts("document.getElementById('c').classList.add('wide')") == 1 && p.el("c")->mRect.W() == 80.f);
     check(p, "a class that resizes a sibling lays out", layouts("document.getElementById('c').classList.add('lit')") == 1 && p.el("n")->mRect.H() == 33.f);
-  }
-  {
+  },
+  [] {
     // glint's windows start as a flex column; a page's sections must not shrink into it.
     Page p("");
     p.doc.mCanvas.style.display = "flex";
@@ -956,8 +954,8 @@ int main()
     p.doc.updateStyleAndLayout();
     check(p, "a long page scrolls, its sections don't collide", p.el("a")->mRect.H() == 5000.f && p.el("b")->mRect.T >= p.el("a")->mRect.B);
     glint_style::sCssFlexDefaults = false;
-  }
-  {
+  },
+  [] {
     // The end of a capture reaches pages that listen for nothing else.
     Page p(R"(<style>body { margin: 0; } div { width: 50px; height: 50px; } i { display: block; width: 50px; height: 50px; }</style>
       <div id=a><i id=in></i></div><div id=b></div>)");
@@ -975,8 +973,8 @@ int main()
     p.js->eval("document.getElementById('in').addEventListener('pointerup', (e) => e.stopPropagation());");
     drag();
     expect(p, "also when a child stops the pointerup", "log.join()", "lost false,up,lost false,lost false");
-  }
-  {
+  },
+  [] {
     // A capture taken away (the OS, a modal) cancels the pointer.
     Page p("<style>body { margin: 0; } div { width: 50px; height: 50px; }</style><div id=a></div>");
     p.js->eval(R"(var log = []; const a = document.getElementById('a');
@@ -987,8 +985,8 @@ int main()
     p.doc.OnMouseDown(10, 10, mod);
     p.doc.OnMouseCaptureLost();
     expect(p, "pointercancel, then lostpointercapture", "log.join()", "pointercancel 1,lostpointercapture 1");
-  }
-  {
+  },
+  [] {
     // offsetX/Y from the padding box of the target; detail counts the clicks.
     Page p(R"(<style>body { margin: 0; } #a { margin: 20px 0 0 30px; width: 60px; height: 40px; border: 5px solid; padding: 3px; }
       #s { overflow: auto; height: 100px; } #s div { height: 300px; }</style>
@@ -1010,8 +1008,8 @@ int main()
     const float top = p.el("s")->GetPaintRECT().T;
     p.click(10, top + 10);
     expect(p, "in a scrolled box", "log.join()", "in 60");
-  }
-  {
+  },
+  [] {
     // Right-click (ctrl-click on macOS) says contextmenu, not click; it can be cancelled.
     Page p("<style>body { margin: 0; } div { width: 50px; height: 50px; }</style><div id=a></div>");
     p.js->eval(R"(var log = [], stop = false; const a = document.getElementById('a');
@@ -1034,8 +1032,8 @@ int main()
     p.js->eval("log = []");
     p.click(10, 10);
     expect(p, "a left click after it", "log.join()", "mousedown 0,mouseup 0,click 0");
-  }
-  {
+  },
+  [] {
     // keypress for keys that type and for Enter, after keydown, unless that was prevented.
     Page p("<input id=i type=text>");
     p.js->eval(R"(var log = [];
@@ -1063,8 +1061,8 @@ int main()
     press('B', "b");
     press('Q', "q");
     expect(p, "in a field; preventDefault keeps the text out", "log.join() + ' ' + document.getElementById('i').value", "b INPUT,q INPUT b");
-  }
-  {
+  },
+  [] {
     // window resize when the view's size changes.
     Page p;
     p.js->eval("var log = []; window.addEventListener('resize', () => log.push(innerWidth + 'x' + innerHeight));");
@@ -1077,8 +1075,8 @@ int main()
     p.js->mediaChanged();
     p.js->mediaChanged();
     expect(p, "resize, once per size", "log.join()", "640x480");
-  }
-  {
+  },
+  [] {
     // macOS sends a key, then its text. A page gets one keydown with both.
     Page p("<input id=i type=text>");
     p.js->eval(R"(var log = [], stop = false;
@@ -1111,8 +1109,8 @@ int main()
     p.js->eval("stop = true;");
     press('B', "b");
     expect(p, "preventDefault keeps the text out", "document.getElementById('i').value", "a");
-  }
-  {
+  },
+  [] {
     // A text field says input for each key and change when it is done.
     Page p("<input id=n type=number value=120><input id=t type=text>");
     p.js->eval(R"(var log = []; for (const id of ['n', 't']) for (const type of ['input', 'change'])
@@ -1146,8 +1144,8 @@ int main()
     key(0x23); key(0x08); type("5");
     p.js->eval("log = []; document.getElementById('t').focus()");
     expect(p, "the page can correct it", "log.join() + ' ' + document.getElementById('n').value", "change 5 20");
-  }
-  {
+  },
+  [] {
     // A number field's arrows step it within min and max.
     Page p(R"(<style>body { margin: 0; } input { position: absolute; left: 0; width: 100px; height: 24px; padding: 0; border: 0; font-size: 12px; }
       #n { top: 0; } #f { top: 40px; appearance: textfield; })</style>
@@ -1171,8 +1169,8 @@ int main()
     for (int y = 2; y < 22; ++y) for (int x = 86; x < 96; ++x) drawn |= b.getColor(x, y) != b.getColor(50, 10);
     for (int y = 42; y < 62; ++y) for (int x = 86; x < 96; ++x) plain &= b.getColor(x, y) == b.getColor(50, 50);
     check(p, "they are drawn", drawn && plain);
-  }
-  {
+  },
+  [] {
     // Text straight in a grid or flex box is an item of it.
     Page p(R"(<style>body { margin: 0; } div { width: 300px; height: 100px; line-height: 20px; }
       #g { display: grid; place-items: center; } #f { display: flex; align-items: center; justify-content: center; }</style>
@@ -1185,8 +1183,8 @@ int main()
       check(p, (std::string("text straight in a box is centred: ") + id).c_str(), !lines.empty() && std::abs((lines[0].lineBoxTop + lines[0].lineBoxBottom) / 2 - r.MH()) < 2.f &&
         std::abs(lines[0].x + lines[0].width / 2 - r.MW()) < 2.f);
     }
-  }
-  {
+  },
+  [] {
     // :focus-visible is for the keyboard: not after a click (or a page's
     // focus() during one).
     Page p(R"(<style>body { margin: 0; } button, input { position: absolute; left: 0; width: 100px; height: 20px; outline: none; border: 0; padding: 0; }
@@ -1209,8 +1207,8 @@ int main()
     p.js->eval("document.getElementById('d').addEventListener('pointerdown', () => document.getElementById('b').focus())");
     p.click(50, 130);
     check(p, "focus() from a click doesn't", ring().empty());
-  }
-  {
+  },
+  [] {
     // text-align moves a line of text and inline elements together.
     Page p(R"(<style>body { margin: 0; } div { width: 200px; line-height: 20px; } i { display: inline-block; width: 30px; height: 10px; }</style>
       <div id=n>12 <i id=n1></i></div><div id=m style="text-align: center">12 <i id=m1></i></div><div id=r style="text-align: right">12 <i id=r1></i></div>)");
@@ -1219,8 +1217,8 @@ int main()
     check(p, "a mixed line at the left stays", used > 30.f && used < 100.f);
     check(p, "a mixed line is centred", std::abs(x("m1") + 30.f - (200.f + used) / 2) < 1.5f);
     check(p, "a mixed line at the right ends there", std::abs(x("r1") + 30.f - 200.f) < 1.5f);
-  }
-  {
+  },
+  [] {
     // A page wider and taller than its window scrolls both ways; one set in
     // the middle by auto margins starts at the left edge, none of it lost.
     for (const char* margin : { "0", "0 auto" })
@@ -1240,8 +1238,8 @@ int main()
       check(p, ("and it scrolled there" + name).c_str(), p.js->evalToString("String(document.body.scrollLeft)") == "300");
       glint_style::sCssFlexDefaults = false;
     }
-  }
-  {
+  },
+  [] {
     // A page narrower than its window: in the middle with auto margins, else left.
     for (const auto& [margin, left] : { std::pair{ "0", 0.f }, std::pair{ "0 auto", 200.f } })
     {
@@ -1252,8 +1250,8 @@ int main()
       check(p, (std::string("a narrow page keeps its width (margin ") + margin + ")").c_str(), p.el("a")->mRect.L == left && p.el("a")->mRect.W() == 400.f);
       glint_style::sCssFlexDefaults = false;
     }
-  }
-  {
+  },
+  [] {
     // A page's rem is 16px, unless its root says otherwise.
     for (const auto& [root, want] : { std::pair{ "", 160.f }, std::pair{ ":root { font-size: 10px; }", 100.f } })
     {
@@ -1264,8 +1262,8 @@ int main()
       check(p, (std::string("rem with '") + root + "'").c_str(), p.el("a")->mRect.W() == want && p.el("a")->mRect.H() == want / 10.f);
       glint_style::sCssFlexDefaults = false;
     }
-  }
-  {
+  },
+  [] {
     // A line with an emoji is as tall as the emoji font's line, as in browsers.
     // Only where the emoji's font has a taller line than the text's font.
     // Each line on a page of its own, at y = 0: stacked, their fractional tops
@@ -1289,8 +1287,8 @@ int main()
       std::snprintf(got, sizeof got, "an emoji's line is taller: text %.1f, emoji %.1f, mixed %.1f, emoji font's line %.1f", t, e, m, emojiLine);
       check(p, got, e > t + 2.f && m == e);
     }
-  }
-  {
+  },
+  [] {
     // position: fixed: out of the flow, against the window, and stays there when the page scrolls.
     Page p("");
     glint_html_use_as_page(p.doc);
@@ -1317,8 +1315,8 @@ int main()
     check(p, ("and after a scroll: " + rects()).c_str(), rects() == "20 10 760 580, 5 5 50 20, 0 1500 800 100");
     check(p, "the drawer too", at(400, 580) == 0xff0000 && at(400, 560) == 0xffffff);
     glint_style::sCssFlexDefaults = false;
-  }
-  {
+  },
+  [] {
     // Scrolled to the right, then a window wider than the page: back in the middle.
     Page p("");
     glint_html_use_as_page(p.doc);
@@ -1338,8 +1336,8 @@ int main()
     check(p, ("widened, the page is in the middle " + at()).c_str(), at() == "0 1400 166");
     check(p, ("vh follows the window " + std::to_string(p.el("v")->mRect.H())).c_str(), p.el("v")->mRect.H() == 400.f);
     glint_style::sCssFlexDefaults = false;
-  }
-  {
+  },
+  [] {
     // Web fonts, packed as pages carry them. This one's A is 3 em wide.
     static const char* woff2 =
       "d09GMgABAAAAAAFUAAoAAAAAAqgAAAEMAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAAPAowRAE2AiQDDAsIAAQgBXgHKBsFAgCeBU7ZPDqkU7"
@@ -1370,8 +1368,8 @@ int main()
       check(p, (std::string("a ") + format + " font: " + width).c_str(), width == "120");
       glint_style::sCssFlexDefaults = false;
     }
-  }
-  {
+  },
+  [] {
     // ResizeObserver: the first look, then each new size, after the page's layout.
     Page p("<div id=a style='width:50px;height:20px'></div><div id=b style='width:10px;height:10px'></div>");
     p.js->eval("var log = []; var ro = new ResizeObserver((es, o) => log.push(es.map((e) => e.target.id + ' ' + e.contentRect.width + 'x' + e.contentRect.height"
@@ -1393,8 +1391,8 @@ int main()
     p.doc.updateStyleAndLayout();
     p.js->pump();
     expect(p, "nor once disconnected", "log.length", "2");
-  }
-  {
+  },
+  [] {
     // Observed sizes are read after the page's layout: a click whose listeners
     // write the page lays out once, in its frame, not after each event.
     Page p("<button id=a style='width:80px;height:20px'>go</button><div id=b style='width:10px;height:10px'></div><span id=t>x</span>");
@@ -1414,8 +1412,8 @@ int main()
     p.doc.updateStyleAndLayout();
     p.js->pump();
     expect(p, "and the observer still sees a new size after the frame", "seen", "2");
-  }
-  {
+  },
+  [] {
     // A stretched item's cross size is definite (Flexbox 9.8): % sizes inside resolve against it.
     // A canvas whose % height can't resolve yet takes its bitmap's aspect ratio (CSS 2.1 10.6.2),
     // so a page that sizes the bitmap from the box never grows the box.
@@ -1446,8 +1444,8 @@ int main()
     expect(p, "and their bitmaps follow", "['c', 'k', 'm', 'n'].map((i) => document.getElementById(i).width + 'x' + document.getElementById(i).height).join(' ')",
            "100x240 600x160 600x160 400x96");
     glint_style::sCssFlexDefaults = false;
-  }
-  {
+  },
+  [] {
     // MutationObserver: attribute changes made through the DOM, delivered after the script.
     Page p("<button id=a aria-pressed=false></button><div id=w><span id=c></span></div>");
     p.js->eval("var log = []; var a = document.getElementById('a');"
@@ -1463,8 +1461,8 @@ int main()
     expect(p, "subtree, without old values", "deep.join('|')", "c null,w null");
     p.js->eval("a.setAttribute('aria-pressed', 'false'); var taken = mo.takeRecords().length; mo.disconnect(); a.setAttribute('aria-pressed', 'true')");
     expect(p, "takeRecords, then disconnected", "taken + ' ' + log.length", "1 3");
-  }
-  {
+  },
+  [] {
     // <dialog>: hidden until open; a dialog form's buttons close it with their value.
     Page p("<dialog id=d><form method=dialog><input id=i required><button id=c value=cancel formnovalidate>C</button>"
            "<button id=s value=save>S</button><button id=n type=button>N</button></form></dialog><p id=after>x</p>");
@@ -1489,8 +1487,8 @@ int main()
     expect(p, "Escape cancels a modal one", "d.open + ' ' + log.join()", "false close save,close cancel,cancel,close cancel");
     p.js->eval("d.show(); d.close('done'); d.close('again')");
     expect(p, "close(value), once", "d.returnValue + ' ' + log.at(-1)", "done close done");
-  }
-  {
+  },
+  [] {
     // min(), max() and clamp() in lengths, also over units only layout knows (%, vh).
     Page p("");
     glint_html_use_as_page(p.doc);
@@ -1502,8 +1500,8 @@ int main()
     p.doc.updateStyleAndLayout();
     expect(p, "max() over vh and px", "['a', 'b'].map((id) => document.getElementById(id).getBoundingClientRect().height).join()", "320,500");
     expect(p, "min() and clamp() over %", "['c', 'd', 'e'].map((id) => document.getElementById(id).getBoundingClientRect().width).join()", "100,300,10");
-  }
-  {
+  },
+  [] {
     // Characters the font has no glyph for come from a system font that has one.
     const auto mgr = glint_font_registry::systemFontMgr();
     const auto emoji = mgr ? sk_sp<SkTypeface>(mgr->matchFamilyStyleCharacter(nullptr, SkFontStyle(), nullptr, 0, 0x1F4BE)) : nullptr;
@@ -1531,8 +1529,8 @@ int main()
       check(p, ("and measured with it: " + std::to_string(w("e")) + " for " + std::to_string(want)).c_str(), std::abs(w("e") - want) < 1.f);
       check(p, ("an arrow after a letter adds its own width: " + std::to_string(w("a")) + " vs " + std::to_string(w("b"))).c_str(), w("a") > w("b") + 10.f);
     }
-  }
-  {
+  },
+  [] {
     // A flex item's automatic minimum is its min-content width: nowrap text
     // and the span beside it don't shrink (CSS Flexbox 4.5).
     Page p("");
@@ -1552,8 +1550,8 @@ int main()
            "const n = rs('narrow'), w = rs('wide');"
            "n.every((r, i) => r.width === w[i].width && Math.abs(r.height - w[i].height) <= 1) ? 'same'"
            ": n.map((r) => r.width + 'x' + r.height).join() + ' vs ' + w.map((r) => r.width + 'x' + r.height).join()", "same");
-  }
-  {
+  },
+  [] {
     // A run of nowrap text moves the line on by its own width, as wrapped words
     // do, not by its box's whole pixels.
     std::string off;
@@ -1569,8 +1567,8 @@ int main()
     }
     Page p;
     check(p, ("nowrap text is as wide as wrapped text:" + off).c_str(), off.empty());
-  }
-  {
+  },
+  [] {
     // Margins of inline boxes push the runs beside them apart, in blocks and buttons.
     Page p("");
     glint_html_use_as_page(p.doc);
@@ -1586,8 +1584,8 @@ int main()
            "const x = (id) => document.getElementById(id).getBoundingClientRect().left;"
            "const w = (id) => document.getElementById(id).getBoundingClientRect().width;"
            "[x('m') - x('r'), x('m2') - x('r2'), x('p') - x('r'), x('n') - x('r'), x('bm') - x('br'), w('b2') - w('b1')].join()", "10,17,10,10,10,10");
-  }
-  {
+  },
+  [] {
     // Container query units, against the nearest container's content box, else the viewport.
     Page p("");
     glint_html_use_as_page(p.doc);
@@ -1604,8 +1602,8 @@ int main()
     check(p, ("cqi in a font size, in min() and max() with rem and px: " + std::to_string(fa) + " " + std::to_string(fc)).c_str(),
           fa == 24.f && fc == 20.f);
     expect(p, "cqw, cqh (inline-size: the viewport's height), calc(), size containers, no container", size, "200x60,210x0,20x10,80x0");
-  }
-  {
+  },
+  [] {
     // Background images: the longhands, the shorthand with a place and a size,
     // and a picture under a gradient, with a root-relative URL.
     const auto dir = std::filesystem::temp_directory_path() / "glint_js_test_bg";
@@ -1652,8 +1650,8 @@ int main()
     gGlintAsyncImageDecode = wasAsync;
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);
-  }
-  {
+  },
+  [] {
     // A rejection nobody handles is reported once, with its stack; one handled
     // before the jobs run out is not.
     Page p;
@@ -1668,8 +1666,8 @@ int main()
     p.js->eval("setTimeout(() => Promise.reject(new Error('from a timer')), 0)");
     p.runFor(5);
     { const auto e = taken(); check(p, "from a timer", e.find("from a timer") != std::string::npos); }
-  }
-  {
+  },
+  [] {
     // A script that runs too long is stopped, and the page goes on.
     Page p("<div id=b style='width:50px;height:50px'></div>");
     const auto taken = [&] { return std::exchange(p.errors, {}); };
@@ -1689,8 +1687,8 @@ int main()
     p.js->eval("setTimeout(() => n += 10, 0); for (let i = 0; i < 3; i++) Promise.resolve().then(() => n++)");
     p.runFor(5);
     expect(p, "the page keeps working", "n", "15");
-  }
-  {
+  },
+  [] {
     // var() in @keyframes takes the animated element's variables, also after they change.
     Page p;
     glint_html_load_string(p.doc, R"(<style>body { margin: 0 } #w { --c: #ff0000; --w: 40px; } #w.night { --c: #0000ff; --w: 70px; }
@@ -1718,8 +1716,8 @@ int main()
     p.js->eval("document.getElementById('w').style.setProperty('--c', '#00ffff')");
     draw();
     check(p, ("set on the parent: " + row(5) + " " + row(25)).c_str(), row(5) == "00ffff 00ffff 00ffff" && row(25) == "ffff00 ffff00 ffff00");
-  }
-  {
+  },
+  [] {
     // A flash: one 0% stop, written with the background shorthand, fades to the element's own color.
     static auto clock = std::chrono::steady_clock::now();
     gGlintAnimationClock = [] { return clock; };
@@ -1740,8 +1738,8 @@ int main()
     check(p, ("from the stop to its own: " + std::to_string(start) + " " + std::to_string(half) + " " + std::to_string(end)).c_str(),
           start > 230 && half > 100 && half < 155 && end == 0);
     gGlintAnimationClock = nullptr;
-  }
-  {
+  },
+  [] {
     // An empty inline-block ::before in currentColor, cut to a triangle, before a label in a
     // flex column; an ::after arrow after a button's label.
     Page p;
@@ -1778,14 +1776,14 @@ int main()
     const auto tr = text ? text->GetPaintRECT() : glint_rect();
     check(p, "in the middle of the button's height", std::fabs((tr.T + tr.B) * 0.5f - (t->GetPaintRECT().T + t->GetPaintRECT().B) * 0.5f) <= 1.f);
     expect(p, "the label stays the button's text", "document.getElementById('t').textContent", "EFFECTS");
-  }
-  {
+  },
+  [] {
     Page p;
     expect(p, "a script runs in a built document", "document.readyState", "complete");
     expect(p, "navigator: who, and no device features", "typeof navigator + ' ' + navigator.userAgent.includes('glint') + ' ' + navigator.language"
            " + ' ' + ('vibrate' in navigator) + ' ' + ('requestMIDIAccess' in navigator) + ' ' + ('mediaDevices' in navigator)", "object true en-US false false false");
-  }
-  {
+  },
+  [] {
     // A page drives a shader: its params from JS, and frames only while it moves
     Page p("<div id=s style='width:40px;height:40px;filter:shader(bowl, test_fill)'></div><div id=t></div>");
     auto* s = p.el("s");
@@ -1808,7 +1806,15 @@ int main()
     expect(p, "a shader that a script puts in filter is there at once",
       "var t = document.getElementById('t'); t.style.filter = 'shader(glow, test_fill)'; t.setShaderParam('glow', 'ring', 2)", "true");
     check(p, "with its param", p.el("t")->shaders.count("glow") && p.el("t")->shaders["glow"]->getFloat("ring") == 2.f);
-  }
+  },
+};
+
+}  // namespace
+
+int main()
+{
+  std::setvbuf(stdout, nullptr, _IONBF, 0);   // a crash keeps what came before it
+  for (const auto group : kGroups) group();
   std::printf("%d/%d checks passed\n", gChecks - gFailures, gChecks);
   return gFailures ? 1 : 0;
 }
