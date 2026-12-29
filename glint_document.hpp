@@ -966,6 +966,21 @@ public:
   /** Called when that or the size of the view changed. */
   std::function<void()> onMediaChange;
 
+  /** The tooltip there: title="..." of the element or the nearest around it. */
+  std::string titleAt(float x, float y)
+  {
+    bool found = false;
+    for (auto* el = elementFromPoint(x, y); el; el = el->mParent)
+      if (auto title = el->getAttribute("title", found); found) return title;
+    return {};
+  }
+
+  /** Set by a view that shows a <select>'s list itself, without blocking: under
+   *  the box (in the view), (id, text) items, the selected id, disabled ids, and
+   *  what to call with the id picked. */
+  std::function<void(const glint_rect&, std::vector<std::pair<int, std::string>>, int, std::vector<int>,
+                     std::function<void(int)>)> onShowMenu;
+
   /** Whether a media query list holds now. */
   bool matchesMedia(const std::string& query) const { return glint_css_media_matches(query, _currentMediaContext()); }
 
@@ -4608,7 +4623,7 @@ private:
         auto mgr = glint_font_registry::systemFontMgr();
         if (mgr)
         {
-          auto tf = mgr->makeFromData(fontReq.responseData);
+          auto tf = glint_typeface_from_data(mgr, fontReq.responseData);
           if (tf)
           {
             glint_font_registry::registerTypeface(graphicsFontId, tf);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../glint_core.hpp"
+#include "../glint_key_codes.hpp"
 #include "glint_win32_cursors_embedded.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -320,6 +321,7 @@ inline void routeChar(glint_document* document, WPARAM wp)
   keyPress.utf8[1] = utf8[1];
   keyPress.utf8[2] = utf8[2];
   keyPress.utf8[3] = utf8[3];
+  keyPress.textOnly = true;   // the key itself came as WM_KEYDOWN
   document->OnKeyDown(keyPress);
 }
 
@@ -339,6 +341,40 @@ inline glint_key_press virtualKeyPress(WPARAM wp)
     keyPress.ctrl = false;
     keyPress.alt = false;
   }
+  return keyPress;
+}
+
+// A WM_KEYDOWN / WM_KEYUP: also the key's place, what it types (its text
+// itself follows as WM_CHAR) and whether it is being held.
+inline glint_key_press virtualKeyPress(HWND hwnd, WPARAM wp, LPARAM lp)
+{
+  glint_key_press keyPress = virtualKeyPress(wp);
+  const bool up = (lp & (1ll << 31)) != 0;
+  keyPress.code = glint_key_code(static_cast<unsigned>(lp >> 16) & 0xFFu, (lp & (1 << 24)) != 0);
+  keyPress.repeat = !up && (lp & (1 << 30)) != 0;
+
+  wchar_t text[8] = {};
+  int count = 0;
+  MSG next = {};
+  if (!up && ::PeekMessageW(&next, hwnd, WM_CHAR, WM_CHAR, PM_NOREMOVE))
+  {
+    text[0] = static_cast<wchar_t>(next.wParam);
+    count = 1;
+  }
+  else
+  {
+    // Not translated by the host's loop. 4: leave a pending dead key alone.
+    BYTE keys[256] = {};
+    ::GetKeyboardState(keys);
+    count = ::ToUnicode(static_cast<UINT>(wp), static_cast<UINT>(lp >> 16) & 0xFFu, keys, text, 7, 4);
+  }
+  if (count == 1 && text[0] < 0x20)   // Ctrl+letter: the letter
+  {
+    const UINT plain = ::MapVirtualKeyW(static_cast<UINT>(wp), MAPVK_VK_TO_CHAR) & 0x7FFFu;
+    text[0] = plain >= 0x20 ? static_cast<wchar_t>(plain >= 'A' && plain <= 'Z' && !keyPress.shift ? plain + 32 : plain) : L'\0';
+  }
+  if (count > 0 && text[0] >= 0x20 && !(text[0] >= 0xD800 && text[0] <= 0xDFFF))
+    ::WideCharToMultiByte(CP_UTF8, 0, text, 1, keyPress.key, 32, nullptr, nullptr);
   return keyPress;
 }
 

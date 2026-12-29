@@ -6,6 +6,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A newer run on the same branch or pull request cancels this one
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
@@ -39,7 +44,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang ninja-build pkg-config libx11-dev libx11-xcb-dev libxcb1-dev libxi-dev \
             libxext-dev libxrender-dev libxrandr-dev libxfixes-dev libxcursor-dev libgl-dev libegl-dev libfreetype-dev \
-            libfontconfig-dev libgtk-3-dev libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libpulse-dev
+            libfontconfig-dev libgtk-3-dev libasound2-dev libjack-jackd2-dev libpulse-dev xvfb
           echo "CC=clang" >> "$GITHUB_ENV"
           echo "CXX=clang++" >> "$GITHUB_ENV"
       - name: Skia
@@ -63,23 +68,42 @@ jobs:
 
       - name: Build the tests
         if: ${{ !cancelled() }}
-        run: cmake --build build-tests --config Release --parallel --target glint_html_test glint_css_test glint_js_test glint_ax_test
+        run: |
+          TESTS="glint_html_test glint_css_test glint_js_test glint_ax_test glint_page_test"
+          if [ "$RUNNER_OS" = Windows ]; then TESTS="$TESTS glint_view_win32_test"; fi
+          if [ "$RUNNER_OS" = Linux ]; then TESTS="$TESTS glint_view_linux_test"; fi
+          echo "TESTS=$TESTS" >> "$GITHUB_ENV"
+          cmake --build build-tests --config Release --parallel --target $TESTS
       - name: Run the tests
         if: ${{ !cancelled() }}
         run: |
-          rc=0
-          for t in glint_html_test glint_css_test glint_js_test glint_ax_test; do
+          # The prebuilt Skia for Linux reads no WOFF2 fonts; one built by init_skia.mjs does
+          if [ "$RUNNER_OS" = Linux ]; then export GLINT_TEST_NO_WOFF2=1; fi
+          rc=0 failed=""
+          if [ "$RUNNER_OS" = Linux ]; then SHOW=(xvfb-run -a -s "-screen 0 1024x768x24"); else SHOW=(); fi
+          for t in $TESTS; do
             echo "== $t"
-            "$(find build-tests -name $t -type f -o -name $t.exe | head -1)" || { echo "exit $?"; rc=1; }
+            exe="$(find build-tests -name $t -type f -o -name $t.exe | head -1)"
+            ${SHOW[@]+"${SHOW[@]}"} "$exe" || { echo "exit $?"; rc=1; failed="$failed $exe"; }
           done
+          # Git Bash hides a Windows exit code (a crash reads as 127): run them
+          # again, naming each check, and print the code as Windows gives it.
+          if [ "$RUNNER_OS" = Windows ]; then
+            for exe in $failed; do
+              echo "== again with GLINT_TEST_TRACE: $exe"
+              GLINT_TEST_TRACE=1 powershell -NoProfile -Command "& '$(cygpath -w "$exe")' | Select-Object -Last 8; 'exit 0x{0:X8}' -f \$LASTEXITCODE" || true
+            done
+          fi
           exit $rc
 
       - name: Build the example
         if: ${{ !cancelled() }}
         run: cmake --build build-example --config Release --parallel
       - name: Test its window
-        if: ${{ !cancelled() && runner.os != 'Linux' }}
-        run: ctest --test-dir build-example -C Release --output-on-failure
+        if: ${{ !cancelled() }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then SHOW=(xvfb-run -a); else SHOW=(); fi
+          ${SHOW[@]+"${SHOW[@]}"} ctest --test-dir build-example -C Release --output-on-failure
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

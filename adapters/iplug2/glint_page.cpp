@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,8 @@ window.IPlugSendMsg = (m) => { host.send(JSON.stringify(m)); };
       return e.defaultPrevented;
     };
     const el = type === 'dragleave' ? null : document.elementFromPoint(x, y);
+    // As in browsers: dragenter on the new element, then dragleave on the old
+    if (el && el !== over && type === 'dragover') fire(el, 'dragenter');
     if (over && over !== el) fire(over, 'dragleave');
     over = type === 'dragover' ? el : null;
     return el ? fire(el, type) : false;
@@ -69,6 +72,122 @@ std::string quoted(const std::string& text)
   return out + '"';
 }
 
+// localStorage as a file: one JSON object of strings.
+
+using storage = std::map<std::string, std::string>;
+
+struct json_reader
+{
+  const std::string& s;
+  std::size_t at = 0;
+
+  bool is(char c)
+  {
+    while (at < s.size() && (s[at] == ' ' || s[at] == '\t' || s[at] == '\n' || s[at] == '\r')) ++at;
+    if (at >= s.size() || s[at] != c) return false;
+    ++at;
+    return true;
+  }
+  unsigned hex()
+  {
+    unsigned v = 0;
+    for (int i = 0; i < 4 && at < s.size(); ++i, ++at)
+    {
+      const char c = s[at];
+      v = v * 16 + static_cast<unsigned>(c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : 0);
+    }
+    return v;
+  }
+  bool string(std::string& out)
+  {
+    out.clear();
+    if (!is('"')) return false;
+    while (at < s.size())
+    {
+      const char c = s[at++];
+      if (c == '"') return true;
+      if (c != '\\') { out += c; continue; }
+      if (at >= s.size()) return false;
+      const char e = s[at++];
+      if (e != 'u') { out += e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e == 'b' ? '\b' : e == 'f' ? '\f' : e; continue; }
+      unsigned code = hex();
+      if (code >= 0xD800 && code < 0xDC00 && s.compare(at, 2, "\\u") == 0)
+      {
+        at += 2;
+        code = 0x10000 + ((code - 0xD800) << 10) + (hex() - 0xDC00);
+      }
+      if (code < 0x80) out += static_cast<char>(code);
+      else if (code < 0x800) { out += static_cast<char>(0xC0 | code >> 6); out += static_cast<char>(0x80 | (code & 63)); }
+      else if (code < 0x10000)
+      {
+        out += static_cast<char>(0xE0 | code >> 12);
+        out += static_cast<char>(0x80 | (code >> 6 & 63));
+        out += static_cast<char>(0x80 | (code & 63));
+      }
+      else
+      {
+        out += static_cast<char>(0xF0 | (code >> 18 & 7));
+        out += static_cast<char>(0x80 | (code >> 12 & 63));
+        out += static_cast<char>(0x80 | (code >> 6 & 63));
+        out += static_cast<char>(0x80 | (code & 63));
+      }
+    }
+    return false;
+  }
+  bool skip()   // a value that is no string
+  {
+    int depth = 0;
+    std::string text;
+    while (at < s.size())
+    {
+      const char c = s[at];
+      if (c == '"') { if (!string(text)) return false; continue; }
+      if (depth == 0 && (c == ',' || c == '}')) return true;
+      if (c == '{' || c == '[') ++depth;
+      if (c == '}' || c == ']') --depth;
+      ++at;
+    }
+    return false;
+  }
+};
+
+storage readStorage(const std::filesystem::path& path)
+{
+  std::string text;
+  if (path.empty() || !readFile(path, text)) return {};
+  json_reader in{ text };
+  storage out;
+  if (!in.is('{')) return {};
+  if (in.is('}')) return out;
+  do
+  {
+    std::string key, value;
+    if (!in.string(key) || !in.is(':')) return {};
+    if (in.is('"')) { --in.at; if (!in.string(value)) return {}; out[key] = value; }
+    else if (!in.skip()) return {};
+  } while (in.is(','));
+  return in.is('}') ? out : storage{};
+}
+
+// Beside it first: a crash while writing leaves the old one.
+bool writeStorage(const std::filesystem::path& path, const storage& values)
+{
+  std::string text = "{";
+  for (const auto& [key, value] : values) text += (text.size() > 1 ? ",\n " : "\n ") + quoted(key) + ": " + quoted(value);
+  text += "\n}\n";
+  std::error_code ec;
+  std::filesystem::create_directories(path.parent_path(), ec);
+  auto part = path;
+  part += ".part";
+  {
+    std::ofstream out(part, std::ios::binary | std::ios::trunc);
+    out << text;
+    if (!out.flush()) return false;
+  }
+  std::filesystem::rename(part, path, ec);
+  return !ec;
+}
+
 }  // namespace
 
 struct glint_page::impl : std::enable_shared_from_this<impl>
@@ -81,6 +200,8 @@ struct glint_page::impl : std::enable_shared_from_this<impl>
   glint_page_timer pumpTimer, messageTimer;
   std::chrono::steady_clock::time_point pumpAt;   // when pumpTimer fires
   bool running = false;               // a script is on the stack
+  std::filesystem::path storagePath;
+  storage stored;                     // as this page last read or wrote it
 
   void log(const std::string& level, const std::string& text)
   {
@@ -134,6 +255,21 @@ struct glint_page::impl : std::enable_shared_from_this<impl>
     return taken == "true";
   }
 
+  // Only what this page changed: another window may have saved since.
+  void saveStorage()
+  {
+    auto file = readStorage(storagePath);
+    for (const auto& [key, value] : stored)
+      if (!js->storage.count(key)) file.erase(key);
+    for (const auto& [key, value] : js->storage)
+    {
+      const auto old = stored.find(key);
+      if (old == stored.end() || old->second != value) file[key] = value;
+    }
+    if (!writeStorage(storagePath, file)) log("warn", "localStorage was not saved");
+    stored = js->storage;
+  }
+
   void scheduleMessages()
   {
     if (messageTimer.pending() || messages.empty()) return;
@@ -182,18 +318,20 @@ std::unique_ptr<glint_page> glint_page::open(void* parent, int w, int h, message
   return std::unique_ptr<glint_page>(new glint_page(std::move(i)));
 }
 
-bool glint_page::load(const std::string& htmlPath)
+bool glint_page::load(const std::string& htmlPath, const std::string& storagePath)
 {
   const auto path = fromUtf8(htmlPath);
   std::string html, script;
-  if (!readFile(path, html) || !readFile(std::filesystem::path(path).replace_extension(".js"), script))
+  const bool found  = readFile(path, html);
+  const bool beside = readFile(std::filesystem::path(path).replace_extension(".js"), script);
+  auto& doc = mImpl->view->document();
+  glint_html_use_as_page(doc);
+  const auto page = glint_html_load_string(doc, html, nullptr, htmlPath);
+  if (!found || !page.ok || (!beside && page.scripts.empty()))
   {
     mImpl->log("error", "cannot read " + htmlPath + " or its script");
     return false;
   }
-  auto& doc = mImpl->view->document();
-  glint_html_use_as_page(doc);
-  if (!glint_html_load_string(doc, html, nullptr, htmlPath).ok) return false;
 
   mImpl->js = std::make_unique<glint_js_runtime>(doc);
   auto& js = *mImpl->js;
@@ -204,8 +342,14 @@ bool glint_page::load(const std::string& htmlPath)
     p->scheduleMessages();
     return std::string();
   });
+  mImpl->storagePath = fromUtf8(storagePath);
+  if (!storagePath.empty())
+  {
+    mImpl->stored = js.storage = readStorage(mImpl->storagePath);
+    js.onStorage = [p = mImpl.get()] { p->saveStorage(); };
+  }
   bool ok = false;
-  mImpl->run([&] { ok = js.eval(kBridge, "bridge") && js.eval(script, "index.js"); });
+  mImpl->run([&] { ok = js.eval(kBridge, "bridge") && (beside ? js.eval(script, "index.js") : js.runScripts(page)); });
   return ok;
 }
 
@@ -223,5 +367,15 @@ void glint_page::resize(int w, int h)
   eval("window.dispatchEvent(new Event('resize'))");
 }
 
+#ifdef __linux__
+void glint_page::hide(bool hidden) { mImpl->view->show(!hidden); }
+void glint_page::place(int x, int y, float scale) { mImpl->view->place(x, y, scale); }
+void glint_page::pump()
+{
+  glint_view::pump();
+  glint_page_run_timers();
+}
+#else
 void  glint_page::hide(bool hidden) { glint_page_show(nativeView(), !hidden); }
+#endif
 void* glint_page::nativeView() const { return mImpl->view->nativeHandle(); }

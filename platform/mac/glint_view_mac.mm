@@ -1122,10 +1122,7 @@ void glint_view_mac::_setDark(bool on)
 
 std::string glint_view_mac::_titleAt(float x, float y) const
 {
-  bool found = false;
-  for (auto* el = mDocument ? mDocument->elementFromPoint(x, y) : nullptr; el; el = el->mParent)
-    if (auto title = el->getAttribute("title", found); found) return title;
-  return {};
+  return mDocument ? mDocument->titleAt(x, y) : std::string();
 }
 
 void glint_view_mac::_handleAnimationTimer()

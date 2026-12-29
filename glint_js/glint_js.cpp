@@ -764,7 +764,7 @@ struct glint_js_runtime::impl
     const uint8_t* bytes = JS_GetUint8Array(c, &n, a[1]);
     if (!bytes) return JS_EXCEPTION;
     auto mgr = glint_font_registry::systemFontMgr();
-    auto face = mgr ? mgr->makeFromData(SkData::MakeWithCopy(bytes, n)) : nullptr;
+    auto face = glint_typeface_from_data(mgr, SkData::MakeWithCopy(bytes, n));
     if (!face) return JS_FALSE;
     for (const auto& key : { family, family + "@400" })
     {

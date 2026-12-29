@@ -1,6 +1,7 @@
 #pragma once
 
-// What glint_page.cpp needs of the platform: glint_page_mac.mm, glint_page_win32.cpp.
+// What glint_page.cpp needs of the platform: glint_page_mac.mm, glint_page_win32.cpp,
+// glint_page_linux.cpp.
 
 #include <functional>
 #include <string>
@@ -23,5 +24,6 @@ private:
   void* mTimer = nullptr;
 };
 
-void glint_page_show(void* nativeView, bool shown);
+void glint_page_show(void* nativeView, bool shown);   // not on Linux
+void glint_page_run_timers();                        // Linux: those that are due
 void glint_page_print(const std::string& text);   // the system's debug log

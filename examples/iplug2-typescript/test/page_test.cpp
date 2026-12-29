@@ -92,7 +92,7 @@ static bool axPlace(glint_page& page, const char* name, double& x, double& y)
   x = p.x; y = p.y;
   return e && [view accessibilityHitTest:middle] == e;
 }
-#else
+#elif defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -128,9 +128,60 @@ static void press(glint_page& page, char kind)   // u: arrow up, t: Tab, s: Spac
   for (const UINT message : { WM_KEYDOWN, WM_KEYUP })
     ::SendMessageW(static_cast<HWND>(page.nativeView()), message, kind == 'u' ? VK_UP : kind == 't' ? VK_TAB : VK_SPACE, 0);
 }
+#else
+#include <X11/Xlib.h>
+#include <X11/keysym.h>
+#include <thread>
+static Display* gX;
+static void* makeParent(int w, int h)
+{
+  gX = XOpenDisplay(nullptr);
+  if (!gX) return nullptr;
+  const Window parent = XCreateSimpleWindow(gX, DefaultRootWindow(gX), 0, 0, w, h, 0, 0, 0);
+  XMapWindow(gX, parent);
+  XSync(gX, False);
+  return reinterpret_cast<void*>(static_cast<uintptr_t>(parent));
+}
+static void place(glint_page&) {}
+static void runOnce()
+{
+  glint_page::pump();   // the adapter does from the host's timer
+  std::this_thread::sleep_for(std::chrono::milliseconds(2));
+}
+static void send(glint_page& page, XEvent& e)
+{
+  e.xany.display = gX;
+  e.xany.window = static_cast<Window>(reinterpret_cast<uintptr_t>(page.nativeView()));
+  XSendEvent(gX, e.xany.window, False, NoEventMask, &e);
+  XSync(gX, False);
+  for (int i = 0; i < 3; ++i) runOnce();
+}
+static void mouse(glint_page& page, char kind, int x, int y)
+{
+  const double scale = std::stod(page.eval("String(window.devicePixelRatio)"));
+  const int px = static_cast<int>(std::lround(x * scale)), py = static_cast<int>(std::lround(y * scale));
+  XEvent e{};
+  if (kind == 'm') { e.type = MotionNotify; e.xmotion.x = px; e.xmotion.y = py; e.xmotion.state = Button1Mask; }
+  else
+  {
+    e.type = kind == 'd' ? ButtonPress : ButtonRelease;
+    e.xbutton.x = px; e.xbutton.y = py; e.xbutton.button = Button1; e.xbutton.state = kind == 'u' ? Button1Mask : 0;
+  }
+  send(page, e);
+}
+static void press(glint_page& page, char kind)   // u: arrow up, t: Tab, s: Space
+{
+  for (const int type : { KeyPress, KeyRelease })
+  {
+    XEvent e{};
+    e.type = type;
+    e.xkey.keycode = XKeysymToKeycode(gX, kind == 'u' ? XK_Up : kind == 't' ? XK_Tab : XK_space);
+    send(page, e);
+  }
+}
 #endif
 
-#ifndef __APPLE__
+#ifdef _WIN32
 // As Narrator sees it, from a thread of its own: "role value", "" when there is none of that name
 static bool axWith(glint_page& page, const char* name, const std::function<bool(IUIAutomationElement*)>& fn)
 {
@@ -321,7 +372,8 @@ int main(int argc, char** argv)
   check(waitFor([&] { return sent.size() == 3; }) && sent[1] == R"({"msg":"SPVFUI","paramIdx":5,"value":0.5})", "Tab and Space press the next one",
         sent.size() > 1 ? sent[1] : "nothing");
 
-  // A screen reader
+#if defined(__APPLE__) || defined(_WIN32)
+  // A screen reader. glint doesn't speak to those on Linux yet.
   check(axSee(*page, "Scope") == "AXImage", "screen reader: the scope has a name", axSee(*page, "Scope"));
   check(axSee(*page, "Drive") == "slider " + text("#knob-0 .value"), "screen reader: a knob and its value", axSee(*page, "Drive"));
   check(axSee(*page, "Clip") == "radio on" && axSee(*page, "Fold") == "radio off", "screen reader: the modes", axSee(*page, "Clip"));
@@ -338,6 +390,7 @@ int main(int argc, char** argv)
   check(axDo(*page, "Test tone", 'p') && axSee(*page, "Test tone") == "toggle on", "screen reader: presses a button", axSee(*page, "Test tone"));
   check(axDo(*page, "Soft", 'p') && axSee(*page, "Soft") == "radio on" && axSee(*page, "Clip") == "radio off", "screen reader: chooses a mode");
   check(axDo(*page, "Mix", 'f') && page->eval("document.activeElement.id") == "knob-3", "screen reader: moves the focus", page->eval("document.activeElement.id"));
+#endif
 
   // The scope is drawn in an animation frame: the page's timers run
   page->eval("{ const a = new Float32Array(256).fill(0.5); let s = ''; for (const b of new Uint8Array(a.buffer)) s += String.fromCharCode(b); SAMFD(0, 1024, btoa(s)); }");

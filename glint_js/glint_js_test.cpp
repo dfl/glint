@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -1339,6 +1340,38 @@ void (*const kGroups[])() = {
     check(p, ("widened, the page is in the middle " + at()).c_str(), at() == "0 1400 166");
     check(p, ("vh follows the window " + std::to_string(p.el("v")->mRect.H())).c_str(), p.el("v")->mRect.H() == 400.f);
     glint_style::sCssFlexDefaults = false;
+  },
+  [] {
+    // Web fonts, packed as pages carry them. This one's A is 3 em wide.
+    static const char* woff2 =
+      "d09GMgABAAAAAAFUAAoAAAAAAqgAAAEMAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAAPAowRAE2AiQDDAsIAAQgBXgHKBsFAgCeBU7ZPDqkU7"
+      "TyclmQUcQPH5wzHt7G2Pt3h2o0WZdk1j27JnLRdS8Z1iGDOLgdYg4o9ZvkBgdJxlGgCQUyiCw2wQkQ/v/G8USD+LU8qA36er4/4IDn6w3bjsUn"
+      "yuPHRrliLGoUhgGYboUes7nn3+QerwCAHpCQ0S4LtCtGUKkISY/Z/8kr7xUAZFCJhGrUAwoIRClR0cBn98VLX3j5GS9AIFj6urRp4o/IP/B9Lw"
+      "Tq1tILsgSCydJ1D9itWxMAgBy/xG/XnEBWBEgAACjGBQhNCJBUaZJFqRG6dNZG0mh05+j89nSd9tT4rZTDslNHzt3qsWbPjc7YdGTXnhV7Dtw5"
+      "teVaEjS7DAAAAA==";
+    static const char* woff =
+      "d09GRgABAAAAAAJ4AAoAAAAAAqgAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAAC4AAABgRQBHEmNtYXAAAAGgAAAAMQAAADwAdA"
+      "BcZ2x5ZgAAAdwAAAAnAAAAME0WdnhoZWFkAAAA9AAAADYAAAA2ORYsAGhoZWEAAAEsAAAAHwAAACQOdgtYaG10eAAAAZQAAAAMAAAADA+gAABs"
+      "b2NhAAAB1AAAAAgAAAAIAAwAJG1heHAAAAFMAAAAGAAAACAABQAGbmFtZQAAAgQAAABiAAAAeL2Va8Jwb3N0AAACaAAAABAAAAAoAAgAJAABAA"
+      "AAAQAAVs3ZiV8PPPUAAwPoAAAAAOdV9DIAAAAA51X0MgAAAAALVAK8AAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwL2DgYEhhTuEASiCApgBSzcC"
+      "5gB4nGNgZGBgYGZgYQDRDAxMDGgAAAEtAAx4nGNgZjVlnMDAysDCQBgwInPsgQBIKTA4Miv8t2BgYFZgOIGmXoGBAQCxwwSbAAAB9AAAAfQAAA"
+      "u4AAB4nGNgYGBiYGBgBmIRIMkIplkYNIA0G5BmBMoqMDj+/w/kg+n/D/8fBKsCAgCMDQjKAAAAAAAADAAMABh4nGNgZAACxglMexiYGRgMBRUF"
+      "Qey/Lgxgce4QhDiI/dcFAKTMCEsAeJwtijEKgDAUQ19rQVx0c5QeQrxCdxGcBUspFIe23t+vGEh4CQEMC4pXiuHLV5pWWoMynSwT48+antmleF"
+      "W7+VLtHk+/+nCnI+NIRC4qlg1P+WiX7ZS2igO3fA7yA80bEXIAAHicY2BiwA+YwVgFAAC4AC0=";
+    for (const auto& [format, file] : { std::pair{ "woff2", woff2 }, { "woff", woff } })
+    {
+      // Skia on Linux needs skia_use_freetype_woff2, which the prebuilt one was made without
+      if (format == std::string("woff2") && std::getenv("GLINT_TEST_NO_WOFF2")) { std::printf("skipped  a woff2 font\n"); continue; }
+      Page p("");
+      glint_html_use_as_page(p.doc);
+      glint_html_load_string(p.doc, (std::string("<style>span { font: 20px ") + format + ", sans-serif; }</style><span id=a>AA</span>").c_str());
+      p.js->evalToString((std::string("new FontFace('") + format + "', 'url(data:font/" + format + ";base64," + file + ")').load().then((f) => document.fonts.add(f)); 0").c_str());
+      p.js->evalToString("0");
+      p.doc.updateStyleAndLayout();
+      const auto width = p.js->evalToString("String(document.getElementById('a').getBoundingClientRect().width)");
+      check(p, (std::string("a ") + format + " font: " + width).c_str(), width == "120");
+      glint_style::sCssFlexDefaults = false;
+    }
   },
   [] {
     // ResizeObserver: the first look, then each new size, after the page's layout.

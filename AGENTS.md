@@ -220,4 +220,5 @@ for it.
   text field is read whole, without the caret; standalone windows and popups have nothing.
   `bench/glint_ax_test.cpp` shows what comes out of which markup.
 - `examples/iplug2-typescript` is a whole plugin with a page, and
-  `adapters/iplug2` the part to reuse.
+  `adapters/iplug2` the part to reuse; its `AGENTS.md` covers building an iPlug2
+  plugin on glint (CMake, the page, Windows, CI).

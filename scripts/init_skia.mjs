@@ -547,7 +547,7 @@ extra_ldflags = [ "-stdlib=libc++" ]`;
     return `${common}\ncc = "clang"\ncxx = "clang++"\nextra_cflags = [ "-stdlib=libc++" ]\nextra_ldflags = [ "-stdlib=libc++" ]`;
   }
 
-  return `${common}\ncc = "clang"\ncxx = "clang++"\nskia_use_freetype = true\nskia_use_system_freetype2 = false\nskia_use_fontconfig = true\nskia_use_system_fontconfig = true`;
+  return `${common}\ncc = "clang"\ncxx = "clang++"\nskia_use_freetype = true\nskia_use_system_freetype2 = false\nskia_use_freetype_woff2 = true\nskia_use_fontconfig = true\nskia_use_system_fontconfig = true`;
 }
 
 function copyLinuxLibraries(outDir, configName, arch) {
@@ -1107,6 +1107,9 @@ function main() {
         copyAppleLibraries(outDir, configName, arch, options.target);
       } else if (process.platform === 'linux') {
         copyLinuxLibraries(outDir, configName, arch);
+        writeBuildInfo(path.join(depsDir, 'linux', arch, configName), {
+          compiler: 'clang', config: configName, backend: options.backend, builtAt: new Date().toISOString()
+        });
       } else {
         copyLibraries(outDir, configName, arch);
         writeBuildInfo(path.join(depsDir, 'win', arch, configName), {
