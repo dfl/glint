@@ -1510,6 +1510,23 @@ int main()
            ": n.map((r) => r.width + 'x' + r.height).join() + ' vs ' + w.map((r) => r.width + 'x' + r.height).join()", "same");
   }
   {
+    // A run of nowrap text moves the line on by its own width, as wrapped words
+    // do, not by its box's whole pixels.
+    std::string off;
+    for (int fs = 9; fs <= 24; ++fs)
+    {
+      Page p("");
+      glint_html_use_as_page(p.doc);
+      glint_html_load_string(p.doc, ("<style>body { margin: 0 } div { width: 300px; font-size: " + std::to_string(fs) + "px }</style>"
+        "<div>AB<span id=r>CD</span></div><div style='white-space: nowrap'>AB<span id=n style='margin-left: 10px'>CD</span></div>").c_str());
+      p.doc.updateStyleAndLayout();
+      if (p.el("n")->mRect.L - p.el("r")->mRect.L != 10.f) off += " " + std::to_string(fs) + "px";
+      glint_style::sCssFlexDefaults = false;
+    }
+    Page p;
+    check(p, ("nowrap text is as wide as wrapped text:" + off).c_str(), off.empty());
+  }
+  {
     // Margins of inline boxes push the runs beside them apart, in blocks and buttons.
     Page p("");
     glint_html_use_as_page(p.doc);

@@ -2601,7 +2601,11 @@
         continue;
       }
 
-      const float cw = std::max(0.f, childPrefW(*child, rW));
+      // A run of text moves the line on by its own width, as wrapped words do;
+      // a box (chrome, inline-block, children) by its whole-pixel one.
+      const bool plainRun = !child->innerText.empty() && child->mChildren.empty() && !childHasInlineBoxChromeBits && !isInlineBlock
+                            && child->computedStyle.display == "inline" && child->_isPlainElement();
+      const float cw = std::max(0.f, plainRun ? child->textAdvanceW() : childPrefW(*child, rW));
       float usedH = std::max(0.f, childPrefH(*child, rH, rW));
       const float leadGap = (pendingSpace && cursorX > 0.f) ? pendingSpaceAdv : 0.f;
       const float marginL = child->computedStyle.marginLeft.resolve(rW);
