@@ -82,12 +82,21 @@ jobs:
         run: |
           # The prebuilt Skia for Linux reads no WOFF2 fonts; one built by init_skia.mjs does
           if [ "$RUNNER_OS" = Linux ]; then export GLINT_TEST_NO_WOFF2=1; fi
-          rc=0
+          rc=0 failed=""
           if [ "$RUNNER_OS" = Linux ]; then SHOW=(xvfb-run -a -s "-screen 0 1024x768x24"); else SHOW=(); fi
           for t in $TESTS; do
             echo "== $t"
-            ${SHOW[@]+"${SHOW[@]}"} "$(find build-tests -name $t -type f -o -name $t.exe | head -1)" || { echo "exit $?"; rc=1; }
+            exe="$(find build-tests -name $t -type f -o -name $t.exe | head -1)"
+            ${SHOW[@]+"${SHOW[@]}"} "$exe" || { echo "exit $?"; rc=1; failed="$failed $exe"; }
           done
+          # Git Bash hides a Windows exit code (a crash reads as 127): run them
+          # again, naming each check, and print the code as Windows gives it.
+          if [ "$RUNNER_OS" = Windows ]; then
+            for exe in $failed; do
+              echo "== again with GLINT_TEST_TRACE: $exe"
+              GLINT_TEST_TRACE=1 powershell -NoProfile -Command "& '$(cygpath -w "$exe")' | Select-Object -Last 8; 'exit 0x{0:X8}' -f \$LASTEXITCODE" || true
+            done
+          fi
           exit $rc
 
       - name: Build the example
