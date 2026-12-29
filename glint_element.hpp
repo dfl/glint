@@ -1718,7 +1718,17 @@ public:
 
     mTextMeasure.prefW      = result;
     mTextMeasure.prefWValid = true;
+    mTextMeasure.advanceW   = maxW;
+    mTextMeasure.advanceWValid = true;
     return result;
+  }
+
+  /** How far the text moves along a line: its widest line unrounded, where
+   *  preferredW() is the width of a box. */
+  float textAdvanceW() const
+  {
+    const float w = preferredW();
+    return mTextMeasure.advanceWValid ? mTextMeasure.advanceW : w;
   }
   // preferredH(availW): returns the content height for this leaf element.
   // Pass availW > 0 to simulate word-wrapping at that pixel width; 0 = no wrap (explicit \n only).
@@ -3488,6 +3498,8 @@ protected:
 
     bool  prefWValid       = false;
     float prefW            = 0.f;
+    bool  advanceWValid    = false;
+    float advanceW         = 0.f;
     bool  minContentWValid = false;
     float minContentW      = 0.f;
     PrefHSlot prefH[kPrefHSlots];

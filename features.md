@@ -306,6 +306,7 @@ Visual effects features:
 - Procedural background shader base class (`glint_bg_shader`)
 - Backdrop shader base class (`glint_backdrop_shader`) with `sampleRadius()` for displacement bounds
 - Shader dispatch through `shader(id, name)` tokens in `filter` and `backdrop-filter` parsing, including auto-creation when an element first references a registered shader name
+- From page JS (glint::js), not in browsers: `el.setShaderParam(id, name, value)` sets a param of the element's shader `id` (a number, `[x, y]` or a CSS colour) and repaints; `el.setShaderAnimated(id, on)` lets it draw frames by itself, or only when a param changes. Both return false when the element has no shader by that id
 
 ## Images, SVG, and asset handling
 

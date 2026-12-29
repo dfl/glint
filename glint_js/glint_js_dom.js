@@ -138,6 +138,10 @@
       N.setAttr(this._h, k, String(v));
       if (mutationObservers.size) attributeChanged(this, k, old);
     }
+    // Not in browsers. A shader that `filter: shader(id, name)` gave the element: its params (a number, [x, y] or a
+    // colour), and whether it draws frames by itself. False when the element has no shader by that id.
+    setShaderParam(id, name, value) { return N.shaderParam(this._h, String(id), String(name), value); }
+    setShaderAnimated(id, on) { return N.shaderAnimated(this._h, String(id), !!on); }
     removeAttribute(k) {
       const old = mutationObservers.size ? this.getAttribute(k) : null;
       N.removeAttr(this._h, k);
