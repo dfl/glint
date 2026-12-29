@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds and runs glint's tests on this Mac. CI has no macOS job (its hosted
+# Builds and runs glint's tests on this Mac. CI's macOS job is optional (its hosted
 # arm64 runners were often not there), so run this before pushing.
 #
 #   tools/mac/run.sh [SKIA_DIR] [BUILD]
