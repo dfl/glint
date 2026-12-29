@@ -1268,9 +1268,15 @@ int main()
   {
     // A line with an emoji is as tall as the emoji font's line, as in browsers.
     // Only where the emoji's font has a taller line than the text's font.
-    Page p("<style>body { margin: 0; } b { display: block; font: 20px Arial; line-height: normal; }</style><b id=t>Ab</b><b id=e>\xF0\x9F\x8E\xB2</b><b id=m>A\xF0\x9F\x8E\xB2</b>");
-    p.doc.updateStyleAndLayout();
-    const float t = p.el("t")->mRect.H(), e = p.el("e")->mRect.H(), m = p.el("m")->mRect.H();
+    // Each line on a page of its own, at y = 0: stacked, their fractional tops
+    // round their heights differently.
+    const auto height = [](const char* text) {
+      Page p((std::string("<style>body { margin: 0; } b { display: block; font: 20px Arial; line-height: normal; }</style><b id=x>") + text + "</b>").c_str());
+      p.doc.updateStyleAndLayout();
+      return p.el("x")->mRect.H();
+    };
+    const float t = height("Ab"), e = height("\xF0\x9F\x8E\xB2"), m = height("A\xF0\x9F\x8E\xB2");
+    Page p;
     const auto mgr = glint_font_registry::systemFontMgr();
     const auto emoji = mgr ? sk_sp<SkTypeface>(mgr->matchFamilyStyleCharacter(nullptr, SkFontStyle(), nullptr, 0, 0x1F3B2)) : nullptr;
     SkFontMetrics em{};
