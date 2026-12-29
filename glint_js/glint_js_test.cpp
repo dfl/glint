@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -24,6 +25,7 @@
 namespace {
 
 int gFailures = 0, gChecks = 0;
+const bool gTrace = std::getenv("GLINT_TEST_TRACE") != nullptr;   // each check's name, to find a crash
 
 struct Page
 {
@@ -60,6 +62,7 @@ struct Page
 void expect(Page& p, const char* what, const char* script, const std::string& want)
 {
   ++gChecks;
+  if (gTrace) std::printf("..  %s\n", what);
   const auto got = p.js->evalToString(script);
   if (got == want && p.errors.empty()) return;
   ++gFailures;
@@ -70,6 +73,7 @@ void expect(Page& p, const char* what, const char* script, const std::string& wa
 void check(Page& p, const char* what, bool ok)
 {
   ++gChecks;
+  if (gTrace) std::printf("..  %s\n", what);
   if (ok && p.errors.empty()) return;
   ++gFailures;
   std::printf("FAIL  %s\n  %s\n", what, p.errors.c_str());
@@ -1263,16 +1267,17 @@ int main()
   }
   {
     // A line with an emoji is as tall as the emoji font's line, as in browsers.
+    // Only where the emoji's font has a taller line than the text's font.
+    Page p("<style>body { margin: 0; } b { display: block; font: 20px Arial; line-height: normal; }</style><b id=t>Ab</b><b id=e>\xF0\x9F\x8E\xB2</b><b id=m>A\xF0\x9F\x8E\xB2</b>");
+    p.doc.updateStyleAndLayout();
+    const float t = p.el("t")->mRect.H(), e = p.el("e")->mRect.H(), m = p.el("m")->mRect.H();
     const auto mgr = glint_font_registry::systemFontMgr();
     const auto emoji = mgr ? sk_sp<SkTypeface>(mgr->matchFamilyStyleCharacter(nullptr, SkFontStyle(), nullptr, 0, 0x1F3B2)) : nullptr;
-    if (!emoji) std::printf("skipped  an emoji's line: no font has an emoji here\n");
-    else
-    {
-      Page p("<style>body { margin: 0; } b { display: block; font: 20px Arial; line-height: normal; }</style><b id=t>Ab</b><b id=e>\xF0\x9F\x8E\xB2</b><b id=m>A\xF0\x9F\x8E\xB2</b>");
-      p.doc.updateStyleAndLayout();
-      const float t = p.el("t")->mRect.H(), e = p.el("e")->mRect.H(), m = p.el("m")->mRect.H();
-      check(p, "an emoji's line is taller", e > t + 2.f && m == e);
-    }
+    SkFontMetrics em{};
+    if (emoji && emoji->unicharToGlyph(0x1F3B2) != 0) SkFont(emoji, 20.f).getMetrics(&em);
+    const float emojiLine = -em.fAscent + em.fDescent + std::max(0.f, em.fLeading);
+    if (emojiLine <= t + 2.f) std::printf("skipped  an emoji's line: no emoji font with a taller line (%.1f, text %.1f)\n", emojiLine, t);
+    else check(p, "an emoji's line is taller", e > t + 2.f && m == e);
   }
   {
     // position: fixed: out of the flow, against the window, and stays there when the page scrolls.
